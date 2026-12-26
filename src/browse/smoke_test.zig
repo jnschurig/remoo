@@ -535,7 +535,7 @@ test "empty screen: after a detach the session keeps running and another game ca
         .{ .bytes = " ", .log = "info(client): first picture" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "d", .log = "info(input): quit menu opened" },
-        .{ .bytes = "e", .out = "it keeps running" },
+        .{ .bytes = "e", .out = "; it keeps running" },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
         .{ .bytes = " ", .log = "info(client): first picture" },
