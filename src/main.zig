@@ -12,9 +12,9 @@ const host = @import("libretro/host.zig");
 const session = @import("term/session.zig");
 const detect_cmd = @import("detect_cmd.zig");
 const detect = @import("term/detect.zig");
-const play = @import("play.zig");
 const browse = @import("browse.zig");
 const App = @import("client/App.zig");
+const launch = @import("client/launch.zig");
 const CoreContext = @import("cores/Context.zig");
 const core_commands = @import("cores/commands.zig");
 const core_resolve = @import("cores/resolve.zig");
@@ -165,26 +165,23 @@ fn runCommand(init: std.process.Init) !u8 {
             break :blk code;
         },
         .play => blk: {
-            opts.play.system = .forRom(opts.play.rom, opts.play.core);
-            opts.play.save_system = .forRom(opts.play.rom, opts.play.core);
             if (opts.play.state) |st| switch (try resolveState(init, env, st, opts.play.rom, opts.play.core, opts.play.tuning.saves.dir, stderr)) {
-                .file => |f| opts.play.state_file = f,
+                .file => |f| if (st == .path) {
+                    opts.play.state = .{ .path = f };
+                },
                 .exit => |code| return code,
             };
-            opts.play.core = try resolveCore(init, cores_dir, opts.play.core, opts.play.rom, stderr) orelse return 1;
+            opts.play.core_path = try resolveCore(init, cores_dir, opts.play.core, opts.play.rom, stderr) orelse return 1;
             var diag: host.Diagnostic = .{};
-            var summary_buf: [256]u8 = undefined;
-            var summary: std.Io.Writer = .fixed(&summary_buf);
-            play.run(init.gpa, io, init.environ_map, &opts, &summary, &diag) catch |err| {
+            const logging: launch.Log = .{ .level = cfg.log.level, .file = opts.log_file, .dir = log_dir };
+            break :blk App.play(init.gpa, io, init.environ_map, &opts, logging, stdout, stderr, &diag) catch |err| {
                 if (err == error.Interrupted) return 130;
                 return commandFailed(stderr, "play", &diag, err);
             };
-            try stdout.writeAll(summary.buffered());
-            break :blk 0;
         },
         .attach => blk: {
             var diag: host.Diagnostic = .{};
-            break :blk App.attach(init.gpa, io, init.environ_map, &opts, stderr, &diag) catch |err| {
+            break :blk App.attach(init.gpa, io, init.environ_map, &opts, log_dir, stderr, &diag) catch |err| {
                 if (err == error.Interrupted) return 130;
                 return commandFailed(stderr, "attach", &diag, err);
             };
@@ -206,7 +203,7 @@ fn runCommand(init: std.process.Init) !u8 {
             const r = &opts.run;
             r.save_system = .forRom(r.rom, r.core);
             r.saves.dir = try layout.saveDir(arena, r.saves.dir, init.environ_map);
-            r.persist_dir = layout.persistDir(arena, r.persist, init.environ_map.get(layout.persist_env), r.saves.dir, dirs.homeDir(builtin.os.tag, env), builtin.os.tag) catch |err| {
+            r.persist_dir = layout.persistDir(arena, r.persist, if (r.kind == .run) init.environ_map.get(layout.persist_env) else null, r.saves.dir, dirs.homeDir(builtin.os.tag, env), builtin.os.tag) catch |err| {
                 const why = layout.persistFailedText(err) orelse return err;
                 try stderr.print("temui: {s}: {s}\n", .{ if (r.persist != null) "option '--persist'" else layout.persist_env, why });
                 try stderr.flush();
@@ -490,6 +487,7 @@ test {
     _ = @import("client/Client.zig");
     _ = @import("client/Player.zig");
     _ = App;
+    _ = launch;
     _ = @import("control/sock.zig");
     _ = @import("control/rundir.zig");
     _ = @import("control/registry.zig");
@@ -520,7 +518,6 @@ test {
     _ = @import("play/Terminal.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");
-    _ = play;
     _ = browse;
 }
 

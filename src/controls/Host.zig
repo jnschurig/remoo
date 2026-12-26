@@ -21,6 +21,7 @@ pub const Origin = enum { game_mode, tui_mode, browser };
 
 pub const Over = struct {
     engine: ?*Engine = null,
+    running: bool = false,
     name: []const u8,
     system: map.System,
 };
@@ -79,7 +80,7 @@ pub fn open(h: *Host, origin: Origin, over: ?Over, t: i96) Outcome {
     h.pinned.assertNotMoved();
     h.origin = origin;
     h.engine = if (over) |o| o.engine else null;
-    h.was_running = false;
+    h.was_running = if (over) |o| o.running else false;
     h.view.game = if (over) |o| o.name else "";
     if (h.engine) |e| {
         h.was_running = !e.paused();

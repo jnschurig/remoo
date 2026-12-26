@@ -18,7 +18,6 @@ const registry = @import("control/registry.zig");
 const ctl_cmd = @import("control/ctl.zig");
 const builtin = @import("builtin");
 const term_text = @import("term/text.zig");
-const System = map.System;
 
 pub const Command = enum { none, help, version, browse, run, detect, play, attach, core, config, saves, ls, ctl };
 
@@ -161,6 +160,7 @@ pub const Run = struct {
     server: bool = true,
     detach: bool = false,
     detached_child: bool = false,
+    await_client: bool = false,
     playable: bool = false,
     kind: registry.Kind = .run,
     persist: ?[]const u8 = null,
@@ -183,17 +183,15 @@ pub const Run = struct {
 
 pub const Play = struct {
     core: []const u8 = "",
+    core_path: []const u8 = "",
     rom: []const u8 = "",
     tuning: Tuning = .{},
     overlay: bool = false,
     paused: bool = false,
     audio: bool = true,
     keyboard: Keyboard = .auto,
-    system: System = .retropad,
-    save_system: SaveSystem = .other,
     duration_s: ?f64 = null,
     state: ?StateArg = null,
-    state_file: ?[]const u8 = null,
     system_dir: ?[]const u8 = null,
     save_dir: ?[]const u8 = null,
     option_buf: [max_core_options]env.Override = undefined,
@@ -292,7 +290,7 @@ pub const Result = union(enum) {
     err: Error,
 };
 
-const Opt = enum { headless, json, overlay, paused, no_audio, allow_unsigned, allow_downgrade, check, force, no_config, log_file, config, renderer, core, rom, frames, dump_ppm, dump_every, option, system_dir, save_dir, speed, present_fps, fps, duration, keyboard, mode_key, state, name, persist, detach, detached_child, kind, playable, no_server };
+const Opt = enum { headless, json, overlay, paused, no_audio, allow_unsigned, allow_downgrade, check, force, no_config, log_file, config, renderer, core, rom, frames, dump_ppm, dump_every, option, system_dir, save_dir, speed, present_fps, fps, duration, keyboard, mode_key, state, name, persist, detach, detached_child, await_client, kind, playable, no_server };
 
 const OptInfo = struct {
     valued: bool = false,
@@ -332,6 +330,7 @@ const opt_table: std.EnumArray(Opt, OptInfo) = .init(.{
     .persist = .{ .valued = true, .where = .run },
     .detach = .{ .where = .run },
     .detached_child = .{ .where = .run },
+    .await_client = .{ .where = .run },
     .kind = .{ .valued = true, .where = .run },
     .playable = .{ .where = .run },
     .no_server = .{ .where = .run },
@@ -466,6 +465,7 @@ pub fn parse(args: []const [:0]const u8) Result {
                 .force => force = true,
                 .detach => opts.run.detach = true,
                 .detached_child => opts.run.detached_child = true,
+                .await_client => opts.run.await_client = true,
                 .kind => opts.run.kind = std.meta.stringToEnum(registry.Kind, value) orelse
                     return .{ .err = .{ .kind = .invalid_kind, .arg = name, .value = value } },
                 .playable => opts.run.playable = true,
@@ -1337,7 +1337,7 @@ test "play: required arguments and defaults" {
     try testing.expectEqualStrings("c.so", p.core);
     try testing.expectEqualStrings("g.sfc", p.rom);
     try testing.expect(p.tuning.speed.eql(.normal));
-    try testing.expectEqual(null, p.tuning.present_fps.of(p.system));
+    try testing.expectEqual(null, p.tuning.present_fps.of(.retropad));
     try testing.expect(!p.overlay);
     try testing.expect(!p.paused);
     try testing.expectEqual(null, p.duration_s);

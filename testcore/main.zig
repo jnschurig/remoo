@@ -11,6 +11,7 @@ const ram_size = spec.ram_size;
 const pixel_format_key = spec.pixel_format_key;
 const marker_key = spec.marker_key;
 const hang_key = spec.hang_key;
+const crash_key = spec.crash_key;
 const stall_key = spec.stall_key;
 const tone_key = spec.tone_key;
 const sram_key = spec.sram_key;
@@ -64,6 +65,7 @@ const Game = struct {
     content: []const u8 = &.{},
     frame: u32 = 0,
     hang_after: u32 = 0,
+    crash_after: u32 = 0,
     stall_after: u32 = 0,
     silent: bool = false,
     no_sram: bool = false,
@@ -105,6 +107,7 @@ export fn retro_set_environment(f: c.retro_environment_t) void {
         .{ .key = pixel_format_key, .value = "Pixel format; xrgb8888|rgb565|0rgb1555" },
         .{ .key = marker_key, .value = "Print a marker on stdout at load; off|on" },
         .{ .key = hang_key, .value = "Hang forever after N frames (0 = never); 0|1|30|60|300" },
+        .{ .key = crash_key, .value = "Crash after N frames (0 = never); 0|1|30|60|300" },
         .{ .key = stall_key, .value = "Take half a second over the frame after N frames (0 = never); 0|1|30|60|300" },
         .{ .key = tone_key, .value = "Play the 440 Hz tone (off: silent samples); on|off" },
         .{ .key = sram_key, .value = "Have SRAM (off: none); on|off" },
@@ -212,6 +215,7 @@ export fn retro_load_game(info: ?*const c.struct_retro_game_info) bool {
     }
     if (optionIs(marker_key, "on")) _ = puts(spec.stdout_marker);
     if (optionValue(hang_key)) |v| game.hang_after = std.fmt.parseInt(u32, v, 10) catch 0;
+    if (optionValue(crash_key)) |v| game.crash_after = std.fmt.parseInt(u32, v, 10) catch 0;
     if (optionValue(stall_key)) |v| game.stall_after = std.fmt.parseInt(u32, v, 10) catch 0;
     if (std.c.getenv(stall_key)) |v| game.stall_after = std.fmt.parseInt(u32, std.mem.span(v), 10) catch 0;
     game.silent = optionIs(tone_key, "off");
@@ -283,6 +287,10 @@ export fn retro_run() void {
         log(c.RETRO_LOG_INFO, "temui test core: hanging after %u frames\n", .{game.frame});
         if (@import("builtin").os.tag != .windows) _ = atexit(neverReturns);
         sleepForever();
+    }
+    if (game.crash_after != 0 and game.frame >= game.crash_after) {
+        log(c.RETRO_LOG_INFO, "temui test core: crashing after %u frames\n", .{game.frame});
+        std.c.abort();
     }
     if (game.stall_after != 0 and game.frame == game.stall_after) {
         log(c.RETRO_LOG_INFO, "temui test core: stalling after %u frames\n", .{game.frame});

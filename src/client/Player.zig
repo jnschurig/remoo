@@ -14,7 +14,7 @@ const Link = @import("Link.zig");
 const Panels = @import("Panels.zig");
 const Remote = @import("Remote.zig");
 
-const log = std.log.scoped(.client);
+const log = std.log.scoped(.play);
 
 const Player = @This();
 
@@ -38,7 +38,7 @@ modes: Modes,
 fx: Modes.Effects = .{},
 panels: *Panels,
 sync: Sync,
-early: [max_early]keys.Event = undefined,
+early: [max_early]keys.Input = undefined,
 early_len: usize = 0,
 paused_before: bool = false,
 asked: ?Asked = null,
@@ -134,10 +134,13 @@ pub fn paused(p: *const Player, r: *const Remote) bool {
 
 pub fn handle(p: *Player, r: *Remote, in: keys.Input, now: i96) Allocator.Error!Outcome {
     const ctrl_c = in == .key and in.key.isCtrlC();
-    if (r.status == null and !ctrl_c) return .{};
+    if (r.status == null and !ctrl_c) {
+        p.keep(in);
+        return .{};
+    }
     if (p.panels.waiting != null) {
         if (!ctrl_c or in.key.kind != .press) {
-            if (in == .key) p.keep(in.key);
+            p.keep(in);
             return .{};
         }
         p.early_len = 0;
@@ -149,18 +152,18 @@ pub fn handle(p: *Player, r: *Remote, in: keys.Input, now: i96) Allocator.Error!
     return p.apply(r, now);
 }
 
-fn keep(p: *Player, e: keys.Event) void {
+fn keep(p: *Player, in: keys.Input) void {
     if (p.early_len == p.early.len) return log.warn("too many keys while waiting for the session; one is dropped", .{});
-    p.early[p.early_len] = e;
+    p.early[p.early_len] = in;
     p.early_len += 1;
 }
 
-pub fn nextEarly(p: *Player) ?keys.Input {
-    if (p.early_len == 0 or p.panels.waiting != null) return null;
-    const e = p.early[0];
+pub fn nextEarly(p: *Player, r: *const Remote) ?keys.Input {
+    if (p.early_len == 0 or r.status == null or p.panels.waiting != null) return null;
+    const in = p.early[0];
     p.early_len -= 1;
     @memmove(p.early[0..p.early_len], p.early[1..][0..p.early_len]);
-    return .{ .key = e };
+    return in;
 }
 
 fn afterPanel(p: *Player, r: *Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
@@ -173,6 +176,7 @@ fn afterPanel(p: *Player, r: *Remote, done: Panels.Done, now: i96) Allocator.Err
 
 fn cover(p: *Player, r: *Remote) Allocator.Error!void {
     p.paused_before = p.paused(r);
+    p.panels.was_running = !p.paused_before;
     try p.askPause(r, .{ .panel = .{ .open = true } }, true);
 }
 
@@ -321,7 +325,7 @@ const Rig = struct {
     fn took(f: *Rig, e: Remote.Event) !void {
         try f.p.take(&f.r, e, 0);
         if (e == .status) if (e.status.notice) |n| f.p.showNotice(n, 0);
-        while (f.p.nextEarly()) |in| _ = try f.p.handle(&f.r, in, 0);
+        while (f.p.nextEarly(&f.r)) |in| _ = try f.p.handle(&f.r, in, 0);
     }
 
     fn settle(f: *Rig) !void {
@@ -405,7 +409,6 @@ test "a player's switches and pauses reach the session, and the session's reach 
     var f: Rig = undefined;
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
-    try testing.expectEqual(Outcome{}, try f.key(.named(.escape)));
     try f.until("mode", .game);
     _ = try f.key(.named(.escape));
     try testing.expect(f.p.paused(&f.r));
@@ -425,6 +428,20 @@ test "a player's switches and pauses reach the session, and the session's reach 
     _ = try f.key(.char('.'));
     while (f.r.status.?.stats.frame == before) _ = try f.next();
     try testing.expectEqual(before + 1, f.r.status.?.stats.frame);
+}
+
+test "keys typed before the session answers act once it has, in their order" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try testing.expectEqual(null, f.r.status);
+    try testing.expectEqual(Outcome{}, try f.key(.named(.escape)));
+    try testing.expectEqual(Outcome{}, try f.key(.char(' ')));
+    try testing.expectEqual(null, f.p.nextEarly(&f.r));
+    try testing.expectEqual(2, f.p.early_len);
+    try f.until("mode", .tui);
+    try testing.expectEqual(0, f.p.early_len);
+    try testing.expect(f.p.modes.view().menu != null);
 }
 
 test "a terminal that stops reporting key releases pauses the game of its only client" {

@@ -12,6 +12,7 @@ const Events = @import("play/Events.zig");
 const GameSaves = @import("play/GameSaves.zig");
 const Instance = @import("control/Instance.zig");
 const detach = @import("control/detach.zig");
+const stdio = @import("play/stdio.zig");
 
 const log = std.log.scoped(.run);
 
@@ -37,6 +38,19 @@ pub fn run(
     defer events.deinit();
     session.enableHeadlessTermination(events.wakeFd(), &host.core_calls);
     defer session.disableHeadlessTermination();
+    if (opts.await_client) detach.Lifeline.hold(io) catch |err| {
+        diag.set("cannot watch over the start of the session: {t}", .{err});
+        return error.CantDetach;
+    };
+    var core_output: ?stdio.Drain = if (detached) |d| d.contain() catch |err| {
+        diag.set("cannot detach: {t}", .{err});
+        return error.CantDetach;
+    } else null;
+    defer if (core_output) |*d| {
+        session.flushContained();
+        d.finish(stdio.LogSink{});
+    };
+    if (core_output) |*d| events.opts.stdio = d.fd;
 
     var notice: GameSaves.Notice = .{};
     var saves: GameSaves = .init(gpa, io, &notice);
@@ -74,6 +88,8 @@ pub fn run(
         .events = &events,
         .engine = .init(clock, .{ .speed = opts.speed, .paused = opts.paused }),
         .saves = &saves,
+        .core_output = if (core_output) |*d| d else null,
+        .awaiting = opts.await_client and opts.playable,
         .diag = diag,
     };
     r.engine.frame_limit = opts.frames;
@@ -111,10 +127,17 @@ pub fn run(
     errdefer r.stop(.@"error");
     if (opts.playable) instance.governSaves(session.terminationRequested);
     try saves.start(clock.now());
-    if (opts.persist_dir != null or opts.playable) if (notice.take()) |n| warn(stderr, "{s}", .{n});
+    if (opts.persist_dir != null or opts.playable) if (notice.take()) |n| {
+        if (!opts.await_client) warn(stderr, "{s}", .{n});
+        if (opts.playable) instance.greetWith(n);
+    };
     if (opts.playable) {
         if (opts.state_file) |p| try saves.loadStartState(.{ .path = p, .arg = opts.state.? }, diag) else saves.loadResume();
-        if (notice.take()) |n| stderr.print("temui: {s}\n", .{n}) catch {};
+        if (notice.take()) |n| {
+            if (!opts.await_client) stderr.print("temui: {s}\n", .{n}) catch {};
+            instance.greetWith(n);
+        }
+        if (opts.await_client and opts.paused) r.engine.apply(.step, clock.now());
     } else if (opts.state_file) |p| try loadState(gpa, io, p, stderr, diag);
 
     if (opts.dump_ppm) |path| r.dump = .{
@@ -165,6 +188,8 @@ const Run = struct {
     saves: *GameSaves,
     instance: ?*Instance = null,
     dump: ?Dump = null,
+    core_output: ?*stdio.Drain,
+    awaiting: bool,
     ended: ?proto.ExitReason = null,
     diag: *host.Diagnostic,
 
@@ -175,11 +200,16 @@ const Run = struct {
                 r.diag.set("waiting for events failed: {t}", .{err});
                 return error.WaitFailed;
             };
+            if (wake.stdio_ready) if (r.core_output) |d| d.drain(stdio.LogSink{});
             if (wake.terminate) return .signal;
             const now = r.clock.now();
             if (r.instance) |i| if (wake.control) i.service(now);
             if (r.ended) |why| return why;
             r.saves.tick(now);
+            if (r.stillAwaiting(now)) {
+                r.instance.?.tick(now);
+                continue;
+            }
             const ran = try e.tick(now, if (r.dump == null) turn_budget_ns else 0);
             if (r.instance) |i| i.tick(r.clock.now());
             if (ran > 0) if (r.dump) |*d| try d.ran(e, r.diag);
@@ -187,16 +217,26 @@ const Run = struct {
         }
     }
 
+    fn stillAwaiting(r: *Run, now: i96) bool {
+        if (!r.awaiting) return false;
+        if (!r.instance.?.had_client) return true;
+        r.awaiting = false;
+        detach.Lifeline.letGo();
+        r.engine.pacer.rebaseAt(now);
+        return false;
+    }
+
     fn wait(r: *Run) !Events.Wake {
         const e = &r.engine;
         const now = r.clock.now();
-        if (e.speed() == .max and !e.paused()) {
+        if (!r.awaiting and e.speed() == .max and !e.paused()) {
             return .{
+                .stdio_ready = true,
                 .control = if (r.instance) |i| i.server.dueForPoll(now) else false,
                 .terminate = session.terminationRequested(),
             };
         }
-        var d = time.earliest(e.nextDeadline(now), r.saves.nextCheck());
+        var d = time.earliest(if (r.awaiting) null else e.nextDeadline(now), r.saves.nextCheck());
         if (r.instance) |i| d = time.earliest(d, i.nextDeadline());
         if (r.saves.writerPending()) d = time.earliest(d, now + writer_poll_ns);
         return r.events.wait(d);

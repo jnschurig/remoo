@@ -18,7 +18,7 @@ const Link = @import("Link.zig");
 const Picture = @import("Picture.zig");
 const Remote = @import("Remote.zig");
 
-const log = std.log.scoped(.client);
+const log = std.log.scoped(.play);
 
 const Panels = @This();
 
@@ -47,6 +47,7 @@ shown: ?Shown = null,
 stale: bool = false,
 dirty: bool = false,
 uncovered: bool = false,
+was_running: bool = false,
 out: Io.Writer.Allocating,
 
 pub fn init(p: *Panels, gpa: Allocator, io: Io, controls: Store, reserved: keyname.Reserved, frame: panel.Frame) void {
@@ -75,7 +76,7 @@ pub fn isOpen(p: *const Panels) bool {
 }
 
 pub fn openControls(p: *Panels, origin: Host.Origin, name: []const u8, system: map.System, now: i96) void {
-    const opened = p.controls.open(origin, .{ .name = name, .system = system }, now);
+    const opened = p.controls.open(origin, .{ .running = p.was_running, .name = name, .system = system }, now);
     std.debug.assert(opened.closed == null);
     p.redrawAll();
 }
@@ -136,6 +137,7 @@ fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Done {
                 break :why "out of memory";
             };
             p.redrawAll();
+            log.info("saves: {t} explorer opened{s}", .{ dir, if (p.was_running) ": game paused" else "" });
             return .{};
         },
         .failed => |f| f.message,
@@ -190,6 +192,7 @@ fn applyStates(p: *Panels, r: *Remote) Allocator.Error!Done {
             p.waiting = .{ .ticket = (try r.askKnown(.{ .list_states = .{} })).?, .what = .relisting };
         },
         .closed => {
+            log.info("saves: explorer closed", .{});
             done.closed = true;
             p.uncovered = true;
         },

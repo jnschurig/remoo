@@ -10,6 +10,10 @@ const host = @import("../libretro/host.zig");
 const keys = @import("../term/keys.zig");
 const session = @import("../term/session.zig");
 const text = @import("../term/text.zig");
+const fs_path = @import("../fs/path.zig");
+const working = @import("../fs/cwd.zig");
+const layout = @import("../saves/layout.zig");
+const Pacer = @import("../play/Pacer.zig");
 const state = @import("../state.zig");
 const pick = @import("../control/pick.zig");
 const process = @import("../control/process.zig");
@@ -21,13 +25,16 @@ const Terminal = @import("../play/Terminal.zig");
 const Viewer = @import("../play/Viewer.zig");
 const stats_line = @import("../play/stats_line.zig");
 const stdio = @import("../play/stdio.zig");
+const Stats = @import("../play/Stats.zig");
+const Sound = @import("Sound.zig");
 const Client = @import("Client.zig");
 const Farewell = @import("Farewell.zig");
+const launch = @import("launch.zig");
 const Link = @import("Link.zig");
 const Panels = @import("Panels.zig");
 const Player = @import("Player.zig");
 
-const log = std.log.scoped(.client);
+const log = std.log.scoped(.play);
 const is_windows = builtin.os.tag == .windows;
 
 const App = @This();
@@ -51,6 +58,12 @@ leaving: ?Farewell = null,
 clock: time.Clock,
 diag: *host.Diagnostic,
 next_log: i96,
+duration_ns: ?i96,
+end_at: ?i96 = null,
+started_at: i96,
+over_at: ?i96 = null,
+last_frame: u64 = 0,
+introduced: bool = false,
 
 const Closed = union(enum) {
     ended: Link.End,
@@ -62,6 +75,7 @@ const Closed = union(enum) {
     stopped,
     told_to_stop,
     unanswered,
+    not_started,
 
     fn sessionIsOver(c: Closed) bool {
         return switch (c) {
@@ -72,31 +86,129 @@ const Closed = union(enum) {
     }
 };
 
-pub fn attach(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *const cli.Options, stderr: *Io.Writer, diag: *host.Diagnostic) !u8 {
+pub fn attach(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *const cli.Options, log_dir: ?[]const u8, stderr: *Io.Writer, diag: *host.Diagnostic) !u8 {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var dir = switch (try rundir.open(arena, io, dirs.envFromProcess(env))) {
-        .ok => |d| d,
-        .err => |f| {
-            try stderr.print("temui: {f}\n", .{f});
-            return 1;
-        },
-    };
+    var dir = try openRuntimeDir(arena, io, env, stderr) orelse return 1;
     defer dir.deinit(arena, io);
     const running = try registry.list(arena, io, dir.dir);
     const entry = try pick.one(arena, running.entries, opts.attach.session, "session", stderr) orelse return 1;
 
-    const closed: Closed = if (entry.meta.protocol != proto.version)
-        .{ .ended = .other_protocol }
-    else
-        try show(gpa, arena, io, env, &entry.meta, dir.dir, opts, diag);
-    if (closed.sessionIsOver()) waitUntilGone(gpa, io, dir.dir, entry.id);
-    const which: pick.Which = .{ .meta = &entry.meta };
+    const o = &opts.attach;
+    const face: Face = .{ .overlay = o.overlay, .audio = o.audio, .tuning = &o.tuning };
+    const shown: Shown = if (entry.meta.protocol != proto.version) .{ .closed = .{ .ended = .other_protocol } } else shown: {
+        var term: Terminal = undefined;
+        try term.enter(arena, io, env, terminalOptions(opts, o.keyboard, "attach"), diag);
+        defer term.leave();
+        var store: state.Store = .open(gpa, io, env);
+        defer closeStore(&store);
+        break :shown try show(gpa, io, env, &term, &store, &entry.meta, dir.dir, opts, face, diag);
+    };
+    if (shown.closed.sessionIsOver()) waitUntilGone(gpa, io, dir.dir, entry.id);
+    return tell(shown.closed, .{ .meta = &entry.meta, .log_path = try (launch.Log{ .dir = log_dir }).ofSession(arena, io, entry.meta.pid) }, stderr);
+}
+
+pub fn play(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *const cli.Options, logging: launch.Log, stdout: *Io.Writer, stderr: *Io.Writer, diag: *host.Diagnostic) !u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var dir = try openRuntimeDir(arena, io, env, stderr) orelse return 1;
+    defer dir.deinit(arena, io);
+    const o = &opts.play;
+    const cwd = try working.logicalWorkingDir(arena, io, env);
+    var saves = o.tuning.saves;
+    saves.dir = try layout.saveDir(arena, saves.dir, env);
+
+    var said: Io.Writer.Allocating = .init(arena);
+    const face: Face = .{ .overlay = o.overlay, .audio = o.audio, .tuning = &o.tuning, .duration_s = o.duration_s };
+    var started: launch.Started = undefined;
+    const shown: Shown = shown: {
+        var term: Terminal = undefined;
+        try term.enter(arena, io, env, terminalOptions(opts, o.keyboard, "play"), diag);
+        defer term.leave();
+        try term.armWatchdog(diag);
+        started = try launch.start(arena, io, .{}, .{
+            .rom = o.rom,
+            .core = o.core,
+            .kind = .play,
+            .speed = o.tuning.speed,
+            .paused = o.paused,
+            .state = o.state,
+            .options = o.options(),
+            .system_dir = o.system_dir,
+            .save_dir = o.save_dir,
+            .saves = saves,
+        }, logging, cwd, dir.dir, &said.writer) orelse break :shown .{ .closed = .not_started };
+        defer started.held.letGo(io);
+        var store: state.Store = .open(gpa, io, env);
+        defer closeStore(&store);
+        store.launched(null, started.meta.rom, try fs_path.join(arena, cwd, o.core_path, builtin.os.tag));
+        break :shown try show(gpa, io, env, &term, &store, &started.meta, dir.dir, opts, face, diag);
+    };
+    if (shown.closed == .not_started) {
+        log.err("the session didn't start: {s}", .{std.mem.trimEnd(u8, said.written(), "\n")});
+        try stderr.writeAll(said.written());
+        return 1;
+    }
+    const id = started.meta.id[0..registry.id_len].*;
+    if (shown.closed.sessionIsOver() or !shown.joined) waitUntilGone(gpa, io, dir.dir, id);
+    if (shown.summary) |*s| {
+        var lines = std.mem.tokenizeScalar(u8, s.message(), '\n');
+        while (lines.next()) |line| log.info("summary: {s}", .{line});
+        try stdout.writeAll(s.message());
+    }
+    if (!shown.joined and shown.closed != .ended) return 0;
+    return tell(shown.closed, .{ .meta = &started.meta, .log_path = try logging.ofSession(arena, io, started.meta.pid) }, stderr);
+}
+
+const Face = struct {
+    overlay: bool,
+    audio: bool,
+    tuning: *const cli.Tuning,
+    duration_s: ?f64 = null,
+};
+
+const Summary = text.Message(512);
+
+const Shown = struct {
+    closed: Closed,
+    joined: bool = false,
+    summary: ?Summary = null,
+};
+
+const Session = struct {
+    meta: *const registry.Metadata,
+    log_path: ?[]const u8,
+};
+
+fn openRuntimeDir(arena: Allocator, io: Io, env: *const std.process.Environ.Map, stderr: *Io.Writer) !?rundir.RunDir {
+    switch (try rundir.open(arena, io, dirs.envFromProcess(env))) {
+        .ok => |d| return d,
+        .err => |f| {
+            log.err("no runtime directory: {f}", .{f});
+            try stderr.print("temui: {f}\n", .{f});
+            return null;
+        },
+    }
+}
+
+fn terminalOptions(opts: *const cli.Options, keyboard: cli.Keyboard, what: []const u8) Terminal.Options {
+    return .{ .renderer = opts.video_renderer, .renderer_flag = opts.renderer_flag, .icons = opts.status_line.icons, .keyboard = keyboard, .what = what };
+}
+
+fn closeStore(store: *state.Store) void {
+    store.flush();
+    store.deinit();
+}
+
+fn tell(closed: Closed, s: Session, stderr: *Io.Writer) !u8 {
+    const which: pick.Which = .{ .meta = s.meta };
     const end = switch (closed) {
         .ended => |end| end,
-        .as_asked, .terminal_gone => return 0,
+        .as_asked, .terminal_gone, .not_started => return 0,
         .detached => {
             try stderr.print("temui: detached from session {f}; it keeps running\n", .{which});
             return 0;
@@ -122,7 +234,7 @@ pub fn attach(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts:
             return 1;
         },
     };
-    const ending: Ending = .{ .meta = &entry.meta, .end = end };
+    const ending: Ending = .{ .meta = s.meta, .end = end, .log_path = s.log_path };
     if (ending.code() == 0) log.info("{f}", .{ending}) else log.err("{f}", .{ending});
     try stderr.print("temui: {f}\n", .{ending});
     return ending.code();
@@ -138,27 +250,20 @@ fn waitUntilGone(gpa: Allocator, io: Io, dir: Io.Dir, id: registry.Id) void {
 
 fn show(
     gpa: Allocator,
-    arena: Allocator,
     io: Io,
     env: *const std.process.Environ.Map,
+    term: *Terminal,
+    store: *state.Store,
     meta: *const registry.Metadata,
     dir: Io.Dir,
     opts: *const cli.Options,
+    face: Face,
     diag: *host.Diagnostic,
-) !Closed {
-    const o = &opts.attach;
-    const t = &o.tuning;
-    var term: Terminal = undefined;
-    try term.enter(arena, io, env, .{ .renderer = opts.video_renderer, .renderer_flag = opts.renderer_flag, .icons = opts.status_line.icons, .keyboard = o.keyboard, .what = "attach" }, diag);
-    defer term.leave();
-
-    var store: state.Store = .open(gpa, io, env);
-    defer {
-        store.flush();
-        store.deinit();
-    }
+) !Shown {
+    const t = face.tuning;
     const level = store.startAudio(t.volume);
     const clock = time.awake(io);
+    const started_at = clock.now();
     var client = Client.open(gpa, io, meta, clock, .{
         .can_play = term.path != .disabled,
         .timeout = .fromSeconds(connect_timeout_s),
@@ -167,13 +272,13 @@ fn show(
         .present_fps = t.present_fps,
         .picture = .{
             .dir = dir,
-            .detailed_stats = o.overlay,
+            .detailed_stats = face.overlay,
             .window = term.window(),
             .layout = opts.status_line.game,
             .icons = term.icons,
         },
         .sound = .{
-            .on = o.audio,
+            .on = face.audio,
             .buffer_ms = t.audio_buffer_ms,
             .period_ms = t.audio_period_ms,
             .volume_step = t.volume_step,
@@ -202,14 +307,16 @@ fn show(
         .io = io,
         .dir = dir,
         .meta = meta,
-        .term = &term,
-        .store = &store,
+        .term = term,
+        .store = store,
         .client = &client,
         .panels = &panels,
         .player = .init(.{ .path = term.path, .keys = t.keys }, &panels, .init(gpa, io, dirs.envFromProcess(env))),
         .clock = clock,
         .diag = diag,
         .next_log = clock.now(),
+        .duration_ns = if (face.duration_s) |d| @trunc(d * std.time.ns_per_s) else null,
+        .started_at = started_at,
     };
     defer a.player.deinit();
     if (opts.startup_notice.len > 0) a.player.modes.showNotice(opts.startup_notice, clock.now());
@@ -219,7 +326,7 @@ fn show(
         break :closed .terminal_gone;
     };
     if (closed == .terminal_gone) a.leaveAtOnce();
-    return closed;
+    return .{ .closed = closed, .joined = client.remote.joined, .summary = a.summary(closed) };
 }
 
 fn writeTerminal(_: ?*anyopaque, bytes: []const u8) error{WriteFailed}!void {
@@ -229,21 +336,30 @@ fn writeTerminal(_: ?*anyopaque, bytes: []const u8) error{WriteFailed}!void {
 fn run(a: *App) !Closed {
     while (true) {
         if (session.terminationRequested()) {
-            log.info("termination signal; closing", .{});
+            log.info("termination signal; quitting", .{});
             return .terminal_gone;
         }
         const now = a.clock.now();
         while (try a.client.next(now)) |e| {
             try a.player.take(&a.client.remote, e, now);
             switch (e) {
-                .status => |s| if (a.leaving == null) if (s.notice) |n| a.player.showNotice(n, now),
+                .status => |s| {
+                    a.last_frame = s.stats.frame;
+                    if (a.leaving == null) if (s.notice) |n| a.player.showNotice(n, now);
+                },
+                .exit => |x| {
+                    a.last_frame = x.frame;
+                    a.over_at = a.over_at orelse now;
+                },
                 .reply => |reply| if (a.answered(reply, now)) |closed| return closed,
                 .ended => |end| return a.over(end),
                 else => {},
             }
         }
+        a.introduce(now);
+        if (try a.durationOver(now)) |closed| return closed;
         if (try a.keepWaiting(now)) |closed| return closed;
-        while (a.player.nextEarly()) |in| if (try a.key(in, now)) |closed| return closed;
+        while (a.player.nextEarly(&a.client.remote)) |in| if (try a.key(in, now)) |closed| return closed;
         a.draw(now) catch |err| {
             a.diag.set("drawing failed: {t}", .{err});
             return err;
@@ -262,6 +378,62 @@ fn run(a: *App) !Closed {
     }
 }
 
+fn introduce(a: *App, now: i96) void {
+    if (a.introduced) return;
+    const st = a.client.remote.status orelse return;
+    a.introduced = true;
+    if (a.duration_ns) |d| a.end_at = now + d;
+    log.info("play: core {d:.3} fps, speed {f}, present at most {d:.3} fps{s}", .{
+        st.core_fps, SpeedText{ .speed = st.speed.value }, a.client.picture.fps orelse st.core_fps, if (st.paused) ", paused" else "",
+    });
+}
+
+const SpeedText = struct {
+    speed: Pacer.Speed,
+
+    pub fn format(s: SpeedText, w: *Io.Writer) Io.Writer.Error!void {
+        switch (s.speed) {
+            .max => try w.writeAll("max"),
+            .x => |x| try w.print("{d}x", .{x}),
+        }
+    }
+};
+
+fn durationOver(a: *App, now: i96) !?Closed {
+    if (now < a.end_at orelse return null) return null;
+    a.end_at = null;
+    if (a.leaving != null) return null;
+    log.info("--duration reached", .{});
+    return a.startLeaving(.quit, now);
+}
+
+fn summary(a: *App, closed: Closed) ?Summary {
+    const over_at = a.over_at orelse return null;
+    if (closed == .ended and (closed.ended != .exit or closed.ended.exit.reason == .@"error")) return null;
+    var s: Summary = .{};
+    s.set("{f}", .{SummaryText{
+        .frames = a.last_frame,
+        .presented = a.client.picture.stats.totals.presented,
+        .ns = over_at - a.started_at,
+        .sound = &a.client.sound,
+    }});
+    return s;
+}
+
+const SummaryText = struct {
+    frames: u64,
+    presented: u64,
+    ns: i96,
+    sound: *const Sound,
+
+    pub fn format(s: SummaryText, w: *Io.Writer) Io.Writer.Error!void {
+        var totals: Stats = .init(0);
+        totals.totals = .{ .emulated = s.frames, .presented = s.presented };
+        try totals.summary(w, s.ns);
+        try s.sound.summary(w);
+    }
+};
+
 fn draw(a: *App, now: i96) !void {
     const p = a.panels;
     const covered = p.cover();
@@ -279,6 +451,7 @@ fn wait(a: *App) !?Events.Wake {
     var deadline = time.earliest(a.client.nextDeadline(now), a.player.nextDeadline(now));
     deadline = time.earliest(deadline, a.store.deadline());
     deadline = time.earliest(deadline, a.next_log);
+    deadline = time.earliest(deadline, a.end_at);
     if (a.leaving) |*l| deadline = time.earliest(deadline, l.nextDeadline());
     if (!is_windows) deadline = time.earliest(deadline, a.term.decoder.deadline());
     a.term.events.opts.link = &a.client.remote.link;
@@ -288,7 +461,7 @@ fn wait(a: *App) !?Events.Wake {
         return err;
     };
     if (wake.terminate or wake.eof) {
-        log.info("{s}; closing", .{if (wake.terminate) "termination signal" else "terminal input closed"});
+        log.info("{s}; quitting", .{if (wake.terminate) "termination signal" else "terminal input closed"});
         return null;
     }
     return wake;
@@ -426,7 +599,11 @@ fn leaveAtOnce(a: *App) void {
         r.link.service(a.clock.now());
         while (r.next() catch return) |e| switch (e) {
             .ended => return,
-            .reply => |reply| if (reply.ticket == l.ticket) return log.info("the session heard that this client leaves", .{}),
+            .status => |s| a.last_frame = s.stats.frame,
+            .reply => |reply| if (reply.ticket == l.ticket) {
+                if (reply.result == .ok and reply.result.ok.leave.ended) a.over_at = a.clock.now();
+                return log.info("the session heard that this client leaves", .{});
+            },
             else => {},
         };
         a.io.sleep(poll, .awake) catch break;
@@ -439,6 +616,7 @@ fn answered(a: *App, reply: Link.Reply, now: i96) ?Closed {
         .ok => |ok| {
             if (ok != .leave or ok.leave.ended) {
                 a.leaving.?.answer();
+                if (ok == .leave) a.over_at = now;
                 return null;
             }
             return if (l.how == .detach) .detached else .{ .others_stay = ok.leave.clients };
@@ -487,6 +665,7 @@ fn logStats(a: *App, now: i96) void {
 const Ending = struct {
     meta: *const registry.Metadata,
     end: Link.End,
+    log_path: ?[]const u8 = null,
 
     fn code(e: Ending) u8 {
         return if (e.end == .exit and e.end.exit.reason != .@"error") 0 else 1;
@@ -504,8 +683,12 @@ const Ending = struct {
                     .quit => ": it was closed",
                     .@"error" => "; its log says why",
                 });
+                if (x.reason == .@"error") if (e.log_path) |p| try w.print(": {s}", .{p});
             },
-            .lost => try w.print("session {f} is gone: it crashed, or was killed", .{which}),
+            .lost => {
+                try w.print("session {f} is gone: it crashed, or was killed", .{which});
+                if (e.log_path) |p| try w.print("; its log: {s}", .{p});
+            },
             .garbled => try w.print("session {f} sent something that isn't the protocol", .{which}),
             .busy => try w.print("session {f} has as many clients as it takes", .{which}),
             .other_protocol => try w.print("session {f} (temui {f}) speaks another protocol than this temui: {d}, not {d}", .{ which, text.escaped(e.meta.temui), e.meta.protocol, proto.version }),
@@ -663,7 +846,9 @@ test "attach: a paused session shows its picture, and closing the client leaves 
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    const id = try in.start(&.{ "--playable", "--paused", "--rom", rom });
+    const saves = try savesIn(&in);
+    defer testing.allocator.free(saves);
+    const id = try in.start(&.{ "--playable", "--paused", "--rom", rom, "--saves.dir", saves });
     try in.expectCtl(&.{ "step", "5" }, 0, "frame 5");
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{
         .{ .bytes = "\x1b[32u", .log = first_picture ++ "5, " },
@@ -683,6 +868,10 @@ test "attach: a paused session shows its picture, and closing the client leaves 
     try pty.expectBetween(out, from, out.len, "paused");
     try in.expectCtl(&.{"info"}, 0, "paused");
     try in.expectCtl(&.{ "step", "1" }, 0, "frame 6");
+}
+
+fn savesIn(in: *const Instances) ![]u8 {
+    return Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(in.path).?, "saves" });
 }
 
 const Keys = struct {
@@ -996,7 +1185,7 @@ test "attach: a key reaches a playable core, and none reaches a watch-only one" 
         const id = try in.start(args[0 .. args.len - @intFromBool(!playable)]);
         const leave_by: []const pty.Step = &.{
             .{ .bytes = Keys.a_down, .log = first_picture },
-            .{ .bytes = Keys.a_up ++ Keys.space, .out = if (playable) flash else null, .log = if (playable) null else "info(client): stats: " },
+            .{ .bytes = Keys.a_up ++ Keys.space, .out = if (playable) flash else null, .log = if (playable) null else "info(play): stats: " },
             .{ .bytes = Keys.typed('q'), .out = menu_shown },
             .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
         };
@@ -1072,7 +1261,7 @@ test "attach: with sound it plays the session's, or says why there is none" {
     defer a.deinit();
     try a.expectEnd(0, " ended at frame 90: it has run all its frames");
     const opened = std.mem.find(u8, a.r.log_text, "info(audio): opened ") != null;
-    const none = std.mem.find(u8, a.r.log_text, "warning(client): no sound: ") != null;
+    const none = std.mem.find(u8, a.r.log_text, "warning(play): audio: none: ") != null;
     if (opened == none) {
         a.r.dump();
         return error.TestUnexpectedResult;

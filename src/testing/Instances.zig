@@ -5,6 +5,7 @@ const dirs = @import("../fs/dirs.zig");
 const rundir = @import("../control/rundir.zig");
 const registry = @import("../control/registry.zig");
 const wait = @import("wait.zig");
+const process = @import("../control/process.zig");
 const Client = @import("ControlClient.zig");
 const client = @import("../control/client.zig");
 const detach = @import("../control/detach.zig");
@@ -69,6 +70,11 @@ fn printLog(in: *const Instances) void {
 pub fn killAll(in: *const Instances) void {
     var l = in.list() catch return;
     defer l.deinit();
+    if (l.entries.len == 0) return;
+    var dir = Io.Dir.cwd().openDir(testing.io, in.path, .{}) catch return;
+    defer dir.close(testing.io);
+    defer for (l.entries) |e| if (registry.isLive(testing.allocator, testing.io, dir, e.id, .fromSeconds(1)) catch false)
+        process.end(e.meta.pid) catch {};
     for (l.entries) |e| {
         var c: Client = Client.remote(e.meta.socket) catch continue;
         defer c.close();

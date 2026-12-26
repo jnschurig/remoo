@@ -283,13 +283,7 @@ fn containPosix(mode: Contain) error{ContainFailed}!void {
     const target: c.fd_t = switch (mode) {
         .off => unreachable,
         .pipe => blk: {
-            var p: [2]c.fd_t = undefined;
-            if (c.pipe(&p) != 0) return error.ContainFailed;
-            if (!setNonblockCloexec(p[0]) or !setNonblockCloexec(p[1])) {
-                _ = c.close(p[0]);
-                _ = c.close(p[1]);
-                return error.ContainFailed;
-            }
+            const p = openStdioPipe() orelse return error.ContainFailed;
             read_end = p[0];
             break :blk p[1];
         },
@@ -308,6 +302,14 @@ fn containPosix(mode: Contain) error{ContainFailed}!void {
     saved_err = err;
     stdio_read = read_end;
     contained = true;
+}
+
+pub fn openStdioPipe() ?[2]c.fd_t {
+    var p: [2]c.fd_t = undefined;
+    if (c.pipe(&p) != 0) return null;
+    if (setNonblockCloexec(p[0]) and setNonblockCloexec(p[1])) return p;
+    for (p) |fd| _ = c.close(fd);
+    return null;
 }
 
 fn setNonblockCloexec(fd: c.fd_t) bool {
@@ -475,6 +477,16 @@ fn onHeadlessAlarm(_: posix.SIG) callconv(.c) void {
     if (n == 0) return;
     if (waitedLongEnough()) signal_safe.dieBy(@fromBackingInt(@intCast(n)));
     _ = alarm(1);
+}
+
+pub fn terminateHeadless() void {
+    if (!is_windows) {
+        _ = c.kill(c.getpid(), .TERM);
+        return;
+    }
+    if (terminationRequested()) return;
+    _ = onHeadlessCtrl(CTRL_CLOSE_EVENT);
+    ExitProcess(1);
 }
 
 pub const for_tests = struct {

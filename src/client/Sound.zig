@@ -11,7 +11,7 @@ const proto = @import("../control/proto.zig");
 const Link = @import("Link.zig");
 const Remote = @import("Remote.zig");
 
-const log = std.log.scoped(.client);
+const log = std.log.scoped(.play);
 
 const Sound = @This();
 
@@ -106,7 +106,7 @@ pub fn update(s: *Sound, r: *Remote) Allocator.Error!void {
 }
 
 fn ask(s: *Sound, r: *Remote) Allocator.Error!void {
-    if (!s.cfg.on) return;
+    if (!s.cfg.on) return log.info("audio: off (--no-audio)", .{});
     s.asking = if (r.joined) r.ask(.{ .listen = .{ .on = true } }) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.Unsupported => null,
@@ -130,7 +130,7 @@ fn answered(s: *Sound, r: *Remote, result: Link.Reply.Result) Allocator.Error!vo
     const o = s.cfg.open(s.gpa, .{ .core_rate = rate, .buffer_ms = s.cfg.buffer_ms, .period_ms = s.cfg.period_ms }, &why) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.NoAudio => {
-            log.warn("no sound: {f}", .{why});
+            log.warn("audio: none: {f}", .{why});
             s.off = .{ .no_device = why };
             return s.giveUp(r);
         },
@@ -247,6 +247,12 @@ pub fn status(s: *Sound) Viewer.AudioStatus {
     var w: Io.Writer = .fixed(&s.off_buf);
     s.off.format(&w) catch {};
     return .{ .none = w.buffered() };
+}
+
+pub fn summary(s: *const Sound, w: *Io.Writer) Io.Writer.Error!void {
+    const o = s.output orelse return w.print("audio: none ({f})\n", .{s.off});
+    try w.print("audio: {d} Hz, {d} underruns, {d} overruns\n", .{ o.rate, s.underruns, o.main.overruns });
+    if (s.underruns > 0) try w.print("The sound was interrupted: try an audio.buffer_ms above {d}\n", .{s.cfg.buffer_ms});
 }
 
 pub fn stats(s: *const Sound) ?stats_line.Audio {
@@ -480,6 +486,17 @@ test "a client hears a real session; pausing it isn't an underrun" {
     while (s.playing) try s.take(&r, try d.next(), Io.Clock.awake.now(testing.io).nanoseconds);
     try testing.expectEqual(0, s.output.?.fillFrames());
     try testing.expectEqual(0, s.underruns);
+
+    var buf: [256]u8 = undefined;
+    try testing.expect(std.mem.endsWith(u8, try summaryText(&s, &buf), " Hz, 0 underruns, 0 overruns\n"));
+    s.underruns = 2;
+    try testing.expect(std.mem.endsWith(u8, try summaryText(&s, &buf), " Hz, 2 underruns, 0 overruns\nThe sound was interrupted: try an audio.buffer_ms above 30\n"));
+}
+
+fn summaryText(s: *const Sound, buf: []u8) ![]const u8 {
+    var w: Io.Writer = .fixed(buf);
+    try s.summary(&w);
+    return w.buffered();
 }
 
 const hello = "{\"id\":1,\"ok\":true,\"result\":{\"protocol\":1,\"temui\":\"9\",\"instance\":{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"playable\":true,\"protocol\":1,\"temui\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"},\"commands\":[\"hello\",\"info\",\"join\",\"leave\",\"set_mode\",\"hold\",\"panel\",\"listen\"]}}\n";
@@ -541,6 +558,8 @@ test "no sound: turned off, not offered, or no sample rate" {
     var off: Sound = .init(testing.allocator, testing.io, .{ .on = false });
     defer off.deinit();
     try testing.expectEqualStrings("turned off with --no-audio", off.status().none);
+    var buf: [128]u8 = undefined;
+    try testing.expectEqualStrings("audio: none (turned off with --no-audio)\n", try summaryText(&off, &buf));
 
     var p: Peer = undefined;
     try p.init();

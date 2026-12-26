@@ -106,6 +106,8 @@ sound: std.ArrayList(i16) = .empty,
 sound_at: u64 = 0,
 notice: term_text.Message(256) = .{},
 notices: u32 = 0,
+greeting: GameSaves.Notice = .{},
+had_client: bool = false,
 last_token: GameSaves.Token = 0,
 shown: u64 = 0,
 published: ?struct { seq: u64, at: proto.ShmFrame } = null,
@@ -224,6 +226,12 @@ pub fn governSaves(i: *Instance, interrupted: *const fn () bool) void {
         .rom = i.meta.rom,
     };
     i.saves.govern(i.same_saves.others(), i.same_saves.waitForEnding(ending_patience, interrupted));
+}
+
+pub fn greetWith(i: *Instance, text: []const u8) void {
+    const earlier = i.greeting;
+    i.greeting.set("{s}", .{text});
+    if (earlier.pending) i.greeting.putBefore(earlier.msg.message());
 }
 
 pub fn beginEnding(i: *Instance) void {
@@ -628,6 +636,8 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
             log.info("client {d} joined; {d} now", .{ from.number, i.players.count() });
             i.server.setJoined(from, true);
             i.saves.attach(i.now);
+            i.had_client = true;
+            if (i.greeting.take()) |text| i.saves.notice.putBefore(text);
             const known = if (i.told[from.slot]) |t| t.from.number == from.number else false;
             if (!known) i.told[from.slot] = .{ .from = from, .notices = i.notices };
             i.followPlayers();

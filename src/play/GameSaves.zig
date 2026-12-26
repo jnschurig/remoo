@@ -93,12 +93,18 @@ pub const StartState = struct {
 };
 
 pub const Notice = struct {
-    msg: text.Message(160) = .{},
+    msg: text.Message(256) = .{},
     pending: bool = false,
 
     pub fn set(n: *Notice, comptime fmt: []const u8, args: anytype) void {
         n.msg.set(fmt, args);
         n.pending = true;
+    }
+
+    pub fn putBefore(n: *Notice, earlier: []const u8) void {
+        if (!n.pending) return n.set("{s}", .{earlier});
+        const later = n.msg;
+        n.set("{s}; {s}", .{ earlier, later.message() });
     }
 
     pub fn take(n: *Notice) ?[]const u8 {

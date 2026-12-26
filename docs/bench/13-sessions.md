@@ -2,7 +2,7 @@
 
 Roadmap item [13](../roadmap/13-attach-detach-viewer.md). Decisions: [D6](../decisions.md#d6-control-protocol--versioned-ndjson-over-a-local-unix-socket), [D8](../decisions.md#d8-timing-and-speed--decoupled-emulation-and-presentation), [D10](../decisions.md#d10-audio--miniaudio-one-audible-client-per-session). Raw data: [`13-data/`](13-data/).
 
-So far this holds only the baseline: `play` as it was before item 13, with the game in its own process.
+So far this holds the baseline, `play` as it was before item 13 with the game in its own process, and the key delay of `play` as a client.
 
 ## Baseline: key press to drawn frame
 
@@ -14,6 +14,15 @@ So far this holds only the baseline: `play` as it was before item 13, with the g
 Sound costs about 7 ms today. With sound the game is paced by the audio buffer, and drawing by a timer of its own, so a finished frame can wait for that timer.
 
 Item 13's limit: the median through a client is at most 2 ms higher, and sound adds nothing measurable.
+
+## `play` as a client: key press to drawn frame
+
+| `play`, 60 fps, in ms | Min | Median | p95 | Max | Medians of the 5 rounds |
+|---|--:|--:|--:|--:|---|
+| `--no-audio` | 0.36 | **9.58** | 16.70 | 18.51 | 9.54 to 9.73 |
+| With audio | 0.53 | **9.74** | 16.79 | 18.62 | 8.80 to 9.83 |
+
+The limit holds: neither median is higher than before. With sound it is 7 ms lower, because the session runs on the wall clock and a frame is drawn as soon as it arrives. Measured on 2026-12-26 on the same machine ([`delay-client.txt`](13-data/delay-client.txt)).
 
 ## Baseline: the control server
 

@@ -124,7 +124,7 @@ test "play: the quit menu's q quits normally" {
     try expectContains(r.log_text, "info(play): keyboard: disabled (no kitty keyboard protocol detected)");
     try expectBetween(r.out.items, 0, leave, "\x1b[97;41mGAME MODE DISABLED\x1b[0m");
     try expectContains(r.log_text, "info(input): menu opened");
-    try expectContains(r.log_text, "info(input): quit (no resume state)");
+    try expectContains(r.log_text, "info(input): quit\n");
     if (std.mem.find(u8, r.log_text, "--duration reached") != null) return error.QuitByDuration;
 }
 
@@ -152,7 +152,7 @@ test "play: game input disabled, `i` rechecks the protocol: refused, then found 
     try expectContains(r.log_text, "debug(input): game mode refused: game input disabled");
     try expectContains(r.log_text, "info(input): the kitty keyboard protocol is active: game input enabled");
     try expectContains(r.log_text, "info(input): mode: game");
-    try expectContains(r.log_text, "info(input): quit (no resume state)");
+    try expectContains(r.log_text, "info(input): quit\n");
     if (std.mem.find(u8, r.log_text, "--duration reached") != null) return error.QuitByDuration;
 }
 
@@ -177,16 +177,16 @@ test "play: a bracketed paste is discarded; the keys after it act" {
     if (std.mem.find(u8, r.log_text, "Ctrl-C") != null) return error.PastedCtrlCActed;
 }
 
-test "play: a core stuck in retro_run quits on two Ctrl-Cs via the watchdog" {
+test "play: two Ctrl-Cs stop a session whose core is stuck in retro_run" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
     var r = try runPlay(gpa, &.{ "--duration", "15", "--option", testcore.hang_key ++ "=30" }, &.{
         .{ .bytes = "\x03\x03", .log = "temui test core: hanging after 30 frames" },
     });
     defer r.deinit(gpa);
-    try r.expectExit(130);
+    try r.expectExit(1);
     const out = r.out.items;
-    const not_responding = std.mem.find(u8, out, "temui: not responding; quit") orelse {
+    const not_responding = std.mem.find(u8, out, " didn't answer, so it was stopped") orelse {
         r.dump();
         return error.NoMessage;
     };
@@ -315,7 +315,7 @@ test "play: a configured leader opens the menu and names itself; one that shadow
         try r.expectExit(0);
         const first = std.mem.find(u8, r.log_text, "info(input): menu opened").?;
         try testing.expect(std.mem.findPos(u8, r.log_text, first + 1, "info(input): menu opened") == null);
-        try expectContains(r.log_text, "info(input): quit (no resume state)");
+        try expectContains(r.log_text, "info(input): quit\n");
         if (std.mem.find(u8, r.log_text, "shadows") != null) return error.TestUnexpectedResult;
     }
     {
@@ -501,9 +501,10 @@ test "play: slots, quick keys and named states survive a restart; Ctrl-C twice q
     });
     defer second.deinit(gpa);
     try second.expectExit(0);
-    try expectContains(second.log_text, "info(input): quit (the game resumes next time)");
+    try expectContains(second.log_text, "info(input): quit\n");
     try testing.expect(sd.exists(resume_file));
     try testing.expect(sd.exists(resume_file ++ ".bak"));
+    try expectContains(second.out.items, "Resumed");
     try expectContains(second.out.items, "save state");
     try expectContains(second.out.items, "load state");
 }
@@ -548,7 +549,7 @@ fn resumed(in: *const Instances) !void {
 }
 
 fn killed(in: *const Instances) !void {
-    try in.expectCtl(&.{"kill"}, 0, "");
+    try in.expectCtl(&.{ "kill", "--force" }, 0, "");
 }
 
 test "play: an instance that ls lists and ctl drives, also behind the controls screen and the explorer" {
@@ -558,6 +559,7 @@ test "play: an instance that ls lists and ctl drives, also behind the controls s
     defer sd.deinit(gpa);
     var in: Instances = try .init();
     defer in.deinit();
+    defer in.killAll();
     const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(env);
     var r = try runPlayEnv(gpa, &.{env}, false, &.{ "--saves.dir", sd.path, "--keyboard", "legacy" }, &.{
@@ -684,6 +686,7 @@ test "play: kill quits as the player would" {
     defer sd.deinit(gpa);
     var in: Instances = try .init();
     defer in.deinit();
+    defer in.killAll();
     const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(env);
     var r = try runPlayEnv(gpa, &.{env}, false, &.{ "--saves.dir", sd.path }, &.{
@@ -697,15 +700,69 @@ test "play: kill quits as the player would" {
     _ = try summaryFrames(r.out.items, try r.leaveAt());
 }
 
-test "play: without a usable runtime directory it says so and plays on" {
+test "play: without a usable runtime directory it says why and exits 1" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
     var r = try runPlayEnv(gpa, &.{"TEMUI_RUNTIME_DIR=not/absolute"}, false, &.{ "--duration", "1.5" }, &.{});
     defer r.deinit(gpa);
+    try r.expectExit(1);
+    try expectContains(r.out.items, "temui: TEMUI_RUNTIME_DIR must be an absolute path");
+    try testing.expect(std.mem.find(u8, r.out.items, "\x1b[?1049h") == null);
+}
+
+test "play: a core that crashes leaves the terminal restored and the session's log named" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var r = try runPlay(gpa, &.{ "--duration", "15", "--option", testcore.crash_key ++ "=30" }, &.{});
+    defer r.deinit(gpa);
+    try r.expectExit(1);
+    const leave = try r.leaveAt();
+    try expectBetween(r.out.items, leave, r.out.items.len, " is gone: it crashed, or was killed; its log: ");
+    try expectBetween(r.out.items, leave, r.out.items.len, "play.log.session");
+    try expectContains(r.log_text, "temui test core: crashing after 30 frames");
+}
+
+test "play: a session that can't start says why once the terminal is restored" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var r = try runPlay(gpa, &.{ "--state", "7" }, &.{});
+    defer r.deinit(gpa);
+    try r.expectExit(1);
+    const said = std.mem.find(u8, r.out.items, "temui: ") orelse return error.NoReason;
+    if (r.leaveAt()) |leave| try testing.expect(leave < said) else |_| {}
+}
+
+test "play: a client that is killed leaves its session running, without the terminal" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
+    defer gpa.free(env);
+    var r = try runPlayEnv(gpa, &.{env}, false, &.{}, &.{
+        .{ .bytes = "", .log = "info(play): stats: ", .signal = .KILL },
+    });
+    defer r.deinit(gpa);
+    try expectKilledBy(&r, .KILL);
+    try testing.expect(r.terminal_closed);
+    try in.expectCtl(&.{"info"}, 0, "frame ");
+}
+
+test "play: $TEMUI_PERSIST is for run; play leaves the directory alone" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", gpa);
+    defer gpa.free(dir);
+    const env = try gpa.printSentinel("TEMUI_PERSIST={s}", .{dir}, 0);
+    defer gpa.free(env);
+    var r = try runPlayEnv(gpa, &.{env}, false, &.{ "--duration", "0.5" }, &.{});
+    defer r.deinit(gpa);
     try r.expectExit(0);
-    try expectContains(r.log_text, "warning(play): no control socket: TEMUI_RUNTIME_DIR must be an absolute path");
-    try expectContains(r.out.items, "No control socket");
-    try expectContains(r.log_text, "info(play): stats: emu ");
+    var it = tmp.dir.iterate();
+    try testing.expectEqual(null, try it.next(testing.io));
 }
 
 fn runRun(gpa: std.mem.Allocator, sd: *const SavesDir, extra: []const [:0]const u8) !Run {

@@ -83,6 +83,19 @@ fn daysFromCivil(year: u64, month: u64, day: u64) u64 {
     return era * 146097 + doe - 719468;
 }
 
+pub fn newestOf(arena: std.mem.Allocator, io: Io, dir_path: []const u8, pid: u32) !?[]const u8 {
+    var dir = try Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+    defer dir.close(io);
+    var newest: ?Name = null;
+    var it = dir.iterate();
+    while (try it.next(io)) |e| {
+        const name = Name.parse(e.name) orelse continue;
+        if (name.pid == pid and (newest == null or Name.lessThan(newest.?, name))) newest = name;
+    }
+    var buf: [Name.max_len]u8 = undefined;
+    return try Io.Dir.path.join(arena, &.{ dir_path, (newest orelse return null).format(&buf) });
+}
+
 pub const Limits = struct {
     max_files: usize = 20,
     max_bytes: u64 = 50 * 1000 * 1000,
@@ -155,6 +168,22 @@ fn expectFormat(want: []const u8, n: Name) !void {
 }
 
 const t0: u64 = 1795473946;
+
+test "newestOf: a process's latest file, none of another's" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", arena.allocator());
+    for ([_]Name{ .{ .start = 5, .pid = 7 }, .{ .start = 9, .pid = 7 }, .{ .start = 9, .pid = 7, .seq = 2 }, .{ .start = 99, .pid = 8 } }) |n| {
+        var buf: [Name.max_len]u8 = undefined;
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = n.format(&buf), .data = "" });
+    }
+    var buf: [Name.max_len]u8 = undefined;
+    const want: Name = .{ .start = 9, .pid = 7, .seq = 2 };
+    try testing.expectStringEndsWith((try newestOf(arena.allocator(), testing.io, dir, 7)).?, want.format(&buf));
+    try testing.expectEqual(null, try newestOf(arena.allocator(), testing.io, dir, 1));
+}
 
 test "format" {
     try expectFormat("temui-20261123T224546Z-12345.log", .{ .start = t0, .pid = 12345 });

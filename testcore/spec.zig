@@ -13,6 +13,7 @@ pub const content_crc_row = 160;
 pub const pixel_format_key = "temui_test_pixel_format";
 pub const marker_key = "temui_test_stdout_marker";
 pub const hang_key = "temui_test_hang_after";
+pub const crash_key = "temui_test_crash_after";
 pub const stall_key = "temui_test_stall_after";
 pub const tone_key = "temui_test_tone";
 pub const sram_key = "temui_test_sram";

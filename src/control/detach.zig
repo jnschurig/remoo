@@ -3,6 +3,9 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const File = std.Io.File;
 const registry = @import("registry.zig");
+const session = @import("../term/session.zig");
+const stdio = @import("../play/stdio.zig");
+const temui_log = @import("../log.zig");
 const win = std.os.windows;
 
 const is_windows = builtin.os.tag == .windows;
@@ -19,6 +22,18 @@ pub const Started = union(enum) {
 pub const Options = struct {
     exe: ?[]const u8 = null,
     environ: ?*const std.process.Environ.Map = null,
+    held: ?*Held = null,
+};
+
+pub const Held = struct {
+    lifeline: ?File = null,
+    pid: ?u32 = null,
+    crashed: bool = false,
+
+    pub fn letGo(h: *Held, io: Io) void {
+        if (h.lifeline) |f| f.close(io);
+        h.lifeline = null;
+    }
 };
 
 pub fn launch(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
@@ -52,11 +67,13 @@ pub fn start(gpa: std.mem.Allocator, io: Io, args: []const []const u8, o: Option
     var child = std.process.spawn(io, .{
         .argv = argv.items,
         .environ_map = o.environ,
-        .stdin = .ignore,
+        .stdin = if (o.held == null) .ignore else .pipe,
         .stdout = .pipe,
         .stderr = .pipe,
         .create_no_window = true,
     }) catch |err| return failed(stderr, "cannot start {s}: {t}", .{ exe, err });
+
+    if (o.held) |h| h.pid = pidOf(&child);
 
     var warnings: Warnings = .{ .io = io, .pipe = child.stderr.?, .text = .init(gpa) };
     defer warnings.text.deinit();
@@ -76,6 +93,7 @@ pub fn start(gpa: std.mem.Allocator, io: Io, args: []const []const u8, o: Option
     }) |i| {
         child.stdout.?.close(io);
         child.stderr.?.close(io);
+        if (o.held) |h| h.lifeline = child.stdin.?;
         return .{ .id = i };
     }
     switch (try child.wait(io)) {
@@ -83,7 +101,10 @@ pub fn start(gpa: std.mem.Allocator, io: Io, args: []const []const u8, o: Option
             if (code != 0) return .{ .failed = code };
             return failed(stderr, "the detached run ended without saying that it listens", .{});
         },
-        else => |term| return failed(stderr, "the detached run ended before it listened: {any}", .{term}),
+        else => |term| {
+            if (o.held) |h| h.crashed = true;
+            return failed(stderr, "the detached run ended before it listened: {any}", .{term});
+        },
     }
 }
 
@@ -122,9 +143,50 @@ fn keepStdio() void {
     for ([_]File{ .stdin(), .stdout(), .stderr() }) |f| _ = SetHandleInformation(f.handle, HANDLE_FLAG_INHERIT, 0);
 }
 
+fn pidOf(child: *const std.process.Child) u32 {
+    return if (is_windows) GetProcessId(child.id.?) else @intCast(child.id.?);
+}
+
+pub const Lifeline = struct {
+    var let_go: std.atomic.Value(bool) = .init(false);
+
+    pub fn hold(io: Io) std.Thread.SpawnError!void {
+        const t = try std.Thread.spawn(.{}, watch, .{io});
+        t.detach();
+    }
+
+    pub fn letGo() void {
+        let_go.store(true, .release);
+    }
+
+    fn watch(io: Io) void {
+        var buf: [64]u8 = undefined;
+        var r = File.stdin().readerStreaming(io, &buf);
+        _ = r.interface.discardRemaining() catch {};
+        if (let_go.load(.acquire)) return;
+        std.log.scoped(.run).info("whoever started this session is gone, and nobody has joined it: ending it", .{});
+        session.terminateHeadless();
+    }
+};
+
 pub const Child = struct {
     stdout: *File.Writer,
     stderr: *File.Writer,
+    contained: bool = false,
+
+    pub fn contain(c: *Child) error{ContainFailed}!?stdio.Drain {
+        if (is_windows or !temui_log.isActive()) return null;
+        const pipe = session.openStdioPipe() orelse return error.ContainFailed;
+        for ([_]*File.Writer{ c.stdout, c.stderr }, [_]std.c.fd_t{ 1, 2 }) |w, fd| {
+            const own = std.c.fcntl(fd, std.c.F.DUPFD_CLOEXEC, @as(c_int, 3));
+            if (own < 0) return error.ContainFailed;
+            w.file = .{ .handle = own, .flags = .{ .nonblocking = false } };
+            if (std.c.dup2(pipe[1], fd) < 0) return error.ContainFailed;
+        }
+        _ = std.c.close(pipe[1]);
+        c.contained = true;
+        return .{ .fd = pipe[0] };
+    }
 
     pub fn announce(c: *Child, id: []const u8) error{ WriteFailed, NoNullDevice }!void {
         const null_device = try openNull();
@@ -142,7 +204,8 @@ pub const Child = struct {
             _ = SetStdHandle(STD_ERROR_HANDLE, null_device.handle);
             return;
         }
-        for ([_]std.c.fd_t{ 1, 2 }) |fd| _ = std.c.dup2(null_device.handle, fd);
+        const said = if (c.contained) [_]std.c.fd_t{ c.stdout.file.handle, c.stderr.file.handle } else [_]std.c.fd_t{ 1, 2 };
+        for (said) |fd| _ = std.c.dup2(null_device.handle, fd);
         if (null_device.handle > 2) _ = std.c.close(null_device.handle);
     }
 };
@@ -165,6 +228,7 @@ const FILE_SHARE_WRITE = 2;
 const OPEN_EXISTING = 3;
 const STD_OUTPUT_HANDLE: win.DWORD = @bitCast(@as(i32, -11));
 const STD_ERROR_HANDLE: win.DWORD = @bitCast(@as(i32, -12));
+extern "kernel32" fn GetProcessId(process: win.HANDLE) callconv(.winapi) win.DWORD;
 extern "kernel32" fn SetHandleInformation(h: win.HANDLE, mask: win.DWORD, flags: win.DWORD) callconv(.winapi) win.BOOL;
 extern "kernel32" fn SetStdHandle(which: win.DWORD, h: win.HANDLE) callconv(.winapi) win.BOOL;
 extern "kernel32" fn CreateFileW(name: [*:0]const u16, access: win.DWORD, share: win.DWORD, attrs: ?*anyopaque, creation: win.DWORD, flags: win.DWORD, template: ?win.HANDLE) callconv(.winapi) win.HANDLE;
