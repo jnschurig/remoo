@@ -5,6 +5,8 @@ const proto = @import("../control/proto.zig");
 const keys = @import("../term/keys.zig");
 const map = @import("../controls/map.zig");
 const Store = @import("../controls/Store.zig");
+const States = @import("../saves/States.zig");
+const text = @import("../term/text.zig");
 const Modes = @import("../play/Modes.zig");
 const Link = @import("Link.zig");
 const Remote = @import("Remote.zig");
@@ -21,8 +23,11 @@ pub const Outcome = struct {
     toggle_stats: bool = false,
     force_present: bool = false,
     redraw: bool = false,
+    audio: ?Modes.AudioCmd = null,
     unavailable: bool = false,
 };
+
+const max_notice = 512;
 
 const Asked = struct { ticket: Link.Ticket, paused: bool };
 
@@ -32,6 +37,8 @@ controls: *const Store,
 asked: ?Asked = null,
 answered: ?bool = null,
 passed_over: bool = false,
+slots: [9]States.Slot = @splat(.empty),
+shown: [max_notice]u8 = undefined,
 
 pub fn init(modes: Modes.Config, controls: *const Store) Player {
     var cfg = modes;
@@ -54,6 +61,7 @@ pub fn take(p: *Player, r: *const Remote, event: Remote.Event) void {
             if (p.asked == null) p.follow(r, null) else p.passed_over = true;
         },
         .reply => |reply| {
+            if (reply.cmd == .list_states) return p.takeSlots(reply.result);
             const asked = p.asked orelse return;
             if (reply.ticket != asked.ticket) return;
             p.asked = null;
@@ -65,6 +73,28 @@ pub fn take(p: *Player, r: *const Remote, event: Remote.Event) void {
         },
         else => {},
     }
+}
+
+fn takeSlots(p: *Player, result: Link.Reply.Result) void {
+    p.slots = @splat(.empty);
+    const list = switch (result) {
+        .ok => |ok| ok.list_states,
+        .failed => return,
+    };
+    for (list.slots) |s| if (s.slot == .n and s.slot.n >= 1 and s.slot.n <= p.slots.len) {
+        p.slots[s.slot.n - 1] = if (s.time) |t| .{ .saved = t } else .unreadable;
+    };
+}
+
+pub fn showNotice(p: *Player, notice: []const u8, now: i96) void {
+    var w: Io.Writer = .fixed(&p.shown);
+    if (p.modes.notice) |old| {
+        const at = @intFromPtr(old.text.ptr);
+        const ours = at >= @intFromPtr(&p.shown) and at < @intFromPtr(&p.shown) + p.shown.len;
+        if (!ours) w.print("{s}; ", .{text.utf8Cut(old.text, p.shown.len / 2)}) catch unreachable;
+    }
+    w.writeAll(text.utf8Cut(notice, p.shown.len - w.end)) catch unreachable;
+    p.modes.showNotice(w.buffered(), now);
 }
 
 fn follow(p: *Player, r: *const Remote, newer: ?proto.Mode) void {
@@ -120,10 +150,16 @@ pub fn apply(p: *Player, r: *Remote) Allocator.Error!Outcome {
         .end_session => out.leave = .end,
         .end_for_all => out.leave = .end_for_all,
         .detach => out.leave = .detach,
-        .state => |s| if (s != .read_slots) {
-            out.unavailable = true;
+        .state => |cmd| switch (cmd) {
+            .save_slot => |n| _ = try ask(r, .{ .save_state = .{ .slot = .{ .n = n } } }),
+            .load_slot => |n| _ = try ask(r, .{ .load_state = .{ .slot = .{ .n = n } } }),
+            .quick_save => _ = try ask(r, .{ .save_state = .{ .slot = .{ .named = .quick } } }),
+            .quick_load => _ = try ask(r, .{ .load_state = .{ .slot = .{ .named = .quick } } }),
+            .read_slots => _ = try ask(r, .{ .list_states = .{} }),
+            .open_explorer => out.unavailable = true,
         },
-        .audio, .sync, .open_controls => out.unavailable = true,
+        .audio => |cmd| out.audio = cmd,
+        .sync, .open_controls => out.unavailable = true,
         .open_browser, .close_game => unreachable,
     };
     return out;
@@ -149,6 +185,8 @@ const wait = @import("../testing/wait.zig");
 const Instances = @import("../testing/Instances.zig");
 const Driven = @import("../testing/Driven.zig");
 const Config = @import("../config/Config.zig");
+const testcore = @import("testcore_spec");
+const rep = @import("../testing/strings.zig").rep;
 const rom = @import("test_options").testcore_rom;
 
 const Rig = struct {
@@ -184,8 +222,64 @@ const Rig = struct {
         f.in.deinit();
     }
 
+    fn next(f: *Rig) !Remote.Event {
+        const e = try f.d.next();
+        f.p.take(&f.r, e);
+        if (e == .status) if (e.status.notice) |n| f.p.showNotice(n, 0);
+        return e;
+    }
+
     fn until(f: *Rig, comptime field: []const u8, want: @FieldType(proto.Status, field)) !void {
-        while (f.r.status == null or f.p.asked != null or !std.meta.eql(@field(f.r.status.?, field), want)) f.p.take(&f.r, try f.d.next());
+        while (f.r.status == null or f.p.asked != null or !std.meta.eql(@field(f.r.status.?, field), want)) _ = try f.next();
+    }
+
+    fn untilNotice(f: *Rig, want: []const u8) !void {
+        while (!std.mem.eql(u8, f.p.modes.view().notice orelse "", want)) {
+            const e = f.next() catch |err| {
+                std.debug.print("waiting for '{s}', shown is '{s}'\n", .{ want, f.p.modes.view().notice orelse "" });
+                return err;
+            };
+            try testing.expect(e != .ended);
+        }
+        f.p.modes.notice = null;
+    }
+
+    fn untilReply(f: *Rig, cmd: proto.Command) !Link.Reply.Result {
+        while (true) switch (try f.next()) {
+            .reply => |reply| if (reply.cmd == cmd) return reply.result,
+            else => {},
+        };
+    }
+
+    fn typed(f: *Rig, s: []const u8) !Outcome {
+        var last: Outcome = .{};
+        for (s) |c| last = try f.key(.char(c));
+        return last;
+    }
+
+    fn counter(f: *Rig) !u32 {
+        _ = try f.r.ask(.{ .read_ram = .{ .space = "save_ram", .addr = 0, .len = 4 } });
+        return testcore.sramFrames((try f.untilReply(.read_ram)).ok.read_ram.data.bytes);
+    }
+
+    fn stepOnce(f: *Rig) !u64 {
+        _ = try f.key(.char('.'));
+        return (try f.untilReply(.step)).ok.step.frame;
+    }
+
+    fn startPaused(f: *Rig, tmp: *testing.TmpDir, dir: []const u8, extra: []const []const u8) !void {
+        const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(root);
+        const saves = try Io.Dir.path.join(testing.allocator, &.{ root, dir });
+        defer testing.allocator.free(saves);
+        var args: std.ArrayList([]const u8) = .empty;
+        defer args.deinit(testing.allocator);
+        try args.appendSlice(testing.allocator, &.{ "--playable", "--paused", "--rom", rom, "--saves.dir", saves });
+        try args.appendSlice(testing.allocator, extra);
+        try f.init(args.items);
+        errdefer f.deinit();
+        try f.until("paused", true);
+        _ = try f.stepOnce();
     }
 
     fn key(f: *Rig, e: keys.Event) !Outcome {
@@ -232,4 +326,133 @@ test "a terminal that stops reporting key releases pauses the game of its only c
     try f.until("paused_by", .pause);
     try testing.expectEqual(proto.Mode.game, f.r.status.?.mode.?);
     try testing.expectEqual(proto.Mode.tui, f.p.modes.view().mode);
+}
+
+test "the save and load menus: a slot restores its exact frame, and the menus know when it was saved" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var f: Rig = undefined;
+    try f.startPaused(&tmp, "saves", &.{});
+    defer f.deinit();
+    _ = try f.typed(" s");
+    try testing.expect((try f.untilReply(.list_states)) == .ok);
+    for (f.p.slots) |s| try testing.expect(s == .empty);
+    const saved = try f.counter();
+    _ = try f.typed("3");
+    try testing.expect(f.p.modes.view().menu == null);
+    try f.untilNotice("Saved slot 3");
+    _ = try f.stepOnce();
+    try testing.expectEqual(saved + 1, try f.counter());
+
+    _ = try f.typed(" l");
+    try testing.expect((try f.untilReply(.list_states)) == .ok);
+    try testing.expect(f.p.slots[2] == .saved and f.p.slots[3] == .empty);
+    _ = try f.typed("3");
+    try f.untilNotice("Loaded slot 3");
+    try testing.expectEqual(saved, try f.counter());
+    try testing.expect(f.p.paused(&f.r));
+    _ = try f.stepOnce();
+    try testing.expectEqual(saved + 1, try f.counter());
+    _ = try f.typed(" l4");
+    try f.untilNotice("slot 4 is empty");
+}
+
+test "the quick keys: nothing saved yet, then saved and loaded" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var f: Rig = undefined;
+    try f.startPaused(&tmp, "saves", &.{});
+    defer f.deinit();
+    const ctrl_s: keys.Event = .{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true } };
+    const ctrl_l: keys.Event = .{ .key = .{ .char = 'l' }, .mods = .{ .ctrl = true } };
+    _ = try f.key(ctrl_l);
+    try f.untilNotice("no quick save");
+    const saved = try f.counter();
+    _ = try f.key(ctrl_s);
+    try f.untilNotice("Quick saved");
+    _ = try f.stepOnce();
+    _ = try f.key(ctrl_l);
+    try f.untilNotice("Quick loaded");
+    try testing.expectEqual(saved, try f.counter());
+}
+
+test "a core without save states, and saving that is off, say so" {
+    const cases = [_]struct { dir: []const u8, option: []const u8, why: []const u8 }{
+        .{ .dir = "saves", .option = testcore.serialize_key ++ "=off", .why = "this core doesn't support save states" },
+        .{ .dir = "file/saves", .option = testcore.serialize_key ++ "=on", .why = "saving is off (see the log)" },
+    };
+    for (cases) |c| {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "file", .data = "" });
+        var f: Rig = undefined;
+        try f.startPaused(&tmp, c.dir, &.{ "--option", c.option });
+        defer f.deinit();
+        for ([_][]const u8{ "save", "load" }) |verb| {
+            var buf: [96]u8 = undefined;
+            _ = try f.typed(if (verb[0] == 's') " s1" else " l1");
+            try f.untilNotice(try std.mem.print(&buf, "Can't {s}: {s}", .{ verb, c.why }));
+        }
+    }
+}
+
+test "reset asks first, writes the SRAM, and shows a paused game's first frame" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var f: Rig = undefined;
+    try f.startPaused(&tmp, "saves", &.{});
+    defer f.deinit();
+    const frame = try f.stepOnce();
+    const before = try f.counter();
+    _ = try f.typed(" r");
+    try testing.expect(f.p.modes.view().box.?.modal);
+    _ = try f.key(.named(.enter));
+    try testing.expect((try f.untilReply(.reset)) == .ok);
+    try testing.expectEqual(frame + 1, (try f.untilReply(.step)).ok.step.frame);
+    try testing.expect(f.p.paused(&f.r));
+    const d: wait.Deadline = .start(testing.io, "the SRAM to be written");
+    while (true) : (try d.tick()) {
+        const sram = tmp.dir.readFileAlloc(testing.io, "saves/saves/other/testcore.srm", testing.allocator, .limited(1 << 20)) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => |e| return e,
+        };
+        defer testing.allocator.free(sram);
+        if (testcore.sramFrames(sram) == before) break;
+    }
+}
+
+test "the framerate menu stays open: speed, pause and step; the audio menu's keys stay with the client" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    _ = try f.typed(" f+");
+    try f.until("speed", .{ .value = .{ .x = 2 } });
+    _ = try f.typed("p");
+    try f.until("paused_by", .pause);
+    const frame = f.r.status.?.stats.frame;
+    try testing.expectEqual(frame + 1, try f.stepOnce());
+    _ = try f.typed("0p");
+    try f.until("paused", false);
+    try testing.expect(f.r.status.?.speed.value.eql(.normal));
+    try testing.expectEqualStrings("framerate", f.p.modes.view().menu_title.?);
+    _ = try f.key(.named(.escape));
+    try testing.expectEqual(Modes.AudioCmd.volume_up, (try f.typed(" ak")).audio.?);
+    try testing.expectEqual(Modes.AudioCmd.toggle_mute, (try f.typed("m")).audio.?);
+    try testing.expect(f.p.modes.view().audio_menu);
+}
+
+test "a notice is shown after one that isn't the session's, and replaces one that is" {
+    var cfg: Config = try .init(testing.allocator);
+    defer cfg.deinit();
+    const controls: Store = .init(&cfg, null);
+    var p: Player = .init(.{ .path = .kitty }, &controls);
+    p.modes.showNotice("config.lua: unknown key x", 0);
+    p.showNotice("first", 0);
+    try testing.expectEqualStrings("config.lua: unknown key x; first", p.modes.view().notice.?);
+    p.showNotice("second", 0);
+    try testing.expectEqualStrings("second", p.modes.view().notice.?);
+    p.modes.showNotice(rep("é", 400), 0);
+    p.showNotice(rep("ü", 400), 0);
+    try testing.expect(std.unicode.utf8ValidateSlice(p.modes.view().notice.?));
 }

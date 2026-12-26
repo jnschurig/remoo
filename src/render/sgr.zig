@@ -11,6 +11,7 @@ pub const no_dim = "\x1b[22m";
 pub const strike = "\x1b[9m";
 pub const no_strike = "\x1b[29m";
 pub const alert_style = "\x1b[97;41m";
+pub const warning_fg = "\x1b[38;5;203m";
 
 pub fn cup(w: *std.Io.Writer, row: u32, col: u32) !void {
     try w.print("\x1b[{d};{d}H", .{ row, col });

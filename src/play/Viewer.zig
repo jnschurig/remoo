@@ -50,6 +50,8 @@ pub const Source = struct {
     view: Modes.View,
     game: []const u8 = "",
     audio: AudioStatus = .{ .on = .{ .volume = 100, .muted = false } },
+    clients: u32 = 0,
+    saving: statusline.Saving = .unsaid,
     slots: *const [9]States.Slot = &no_slots,
 };
 
@@ -57,6 +59,7 @@ const no_slots: [9]States.Slot = @splat(.empty);
 
 pub const AudioStatus = union(enum) {
     none: []const u8,
+    elsewhere,
     on: statusline.Volume,
 };
 
@@ -219,6 +222,7 @@ fn slotLine(buf: *[menu_line_len]u8, key: u8, slot: States.Slot) []const u8 {
 fn audioHeader(buf: *[menu_header_len]u8, a: AudioStatus) []const u8 {
     return switch (a) {
         .on => |s| std.mem.print(buf, "volume {d} %{s}", .{ s.volume, if (s.muted) " · muted" else "" }) catch unreachable,
+        .elsewhere => "the sound plays in another terminal",
         .none => |why| blk: {
             const prefix = "no audio: ";
             const cut = text.utf8Cut(why, buf.len - prefix.len);
@@ -451,8 +455,11 @@ fn drawStatus(v: *Viewer, w: *std.Io.Writer, src: Source, overflow: []const []co
         .held_pause = src.view.held_pause,
         .audio = switch (src.audio) {
             .none => .none,
+            .elsewhere => .elsewhere,
             .on => |a| .{ .on = a },
         },
+        .clients = src.clients,
+        .saving = src.saving,
         .icons = v.icons,
     }, v.status_layout, v.window_cols);
     const line = row_text.text;
@@ -868,7 +875,12 @@ test "the audio menu: its header, redrawn when the volume changes; the reason wi
     try testing.expect(contains(h.row(&buf, v.drawn.?.menu.?.rect.row + 1), "no audio: no audio device"));
     try testing.expect(contains(h.row(&buf, 12), "no audio"));
 
-    try v.update(viewSource(1, menu_view), &h.stats, 4);
+    src.audio = .elsewhere;
+    try v.update(src, &h.stats, 4);
+    try testing.expect(contains(h.row(&buf, v.drawn.?.menu.?.rect.row + 1), "the sound plays in"));
+    try testing.expect(contains(h.row(&buf, 12), "audio elsewhere"));
+
+    try v.update(viewSource(1, menu_view), &h.stats, 5);
     try testing.expectEqual(Modes.menu_items.len, v.drawn.?.menu.?.lines.len);
 }
 

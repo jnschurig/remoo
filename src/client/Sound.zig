@@ -3,8 +3,10 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Output = @import("../audio/Output.zig");
 const pace = @import("../audio/pace.zig");
+const Modes = @import("../play/Modes.zig");
 const Viewer = @import("../play/Viewer.zig");
 const stats_line = @import("../play/stats_line.zig");
+const state = @import("../state.zig");
 const proto = @import("../control/proto.zig");
 const Link = @import("Link.zig");
 const Remote = @import("Remote.zig");
@@ -224,9 +226,22 @@ const Follower = struct {
     }
 };
 
+pub fn adjust(s: *Sound, cmd: Modes.AudioCmd) ?state.Audio {
+    const o = s.output orelse return null;
+    if (s.elsewhere) return null;
+    switch (cmd) {
+        .toggle_mute => log.info("sound: {s}", .{if (o.toggleMute()) "muted" else "unmuted"}),
+        .volume_up, .volume_down => {
+            const unmuted = if (cmd == .volume_up) o.volumeUp() else o.volumeDown();
+            log.info("sound: {s}volume {d} %", .{ if (unmuted) "unmuted, " else "", o.volumePercent() });
+        },
+    }
+    return .{ .volume_pct = o.volumePercent(), .muted = o.isMuted() };
+}
+
 pub fn status(s: *Sound) Viewer.AudioStatus {
     if (s.output) |o| {
-        if (s.elsewhere) return .{ .none = "it plays in another terminal" };
+        if (s.elsewhere) return .elsewhere;
         return .{ .on = .{ .volume = o.volumePercent(), .muted = o.isMuted() } };
     }
     var w: Io.Writer = .fixed(&s.off_buf);
@@ -568,7 +583,8 @@ test "when another client takes the sound this one falls silent, and starts over
         try p.say(&r.link, try told("elsewhere", &buf));
         try takeAll(&r, &s);
         try testing.expect(!s.playing);
-        try testing.expectEqualStrings("it plays in another terminal", s.status().none);
+        try testing.expect(s.status() == .elsewhere);
+        try testing.expectEqual(null, s.adjust(.volume_down));
         try p.say(&r.link, try told("here", &buf));
         try takeAll(&r, &s);
         try testing.expect(s.status() == .on);
@@ -576,4 +592,22 @@ test "when another client takes the sound this one falls silent, and starts over
     }
     try testing.expectEqual(0, s.underruns);
     try testing.expectEqual(0, s.restarts);
+}
+
+test "the audio keys change the client's own level, to be remembered" {
+    var p: Peer = undefined;
+    try p.init();
+    defer p.deinit();
+    var r: Remote = try .open(testing.allocator, &p.meta(), true, wait.default_timeout, 0);
+    defer r.deinit();
+    var s: Sound = .init(testing.allocator, testing.io, .{ .volume = 60, .volume_step = 10, .open = deviceless });
+    defer s.deinit();
+    try testing.expectEqual(null, s.adjust(.volume_up));
+    try joinedPeer(&p, &r, &s);
+    try p.say(&r.link, listening);
+    try takeAll(&r, &s);
+    try testing.expectEqual(state.Audio{ .volume_pct = 70 }, s.adjust(.volume_up).?);
+    try testing.expectEqual(state.Audio{ .volume_pct = 70, .muted = true }, s.adjust(.toggle_mute).?);
+    try testing.expectEqual(state.Audio{ .volume_pct = 60 }, s.adjust(.volume_down).?);
+    try testing.expectEqual(Viewer.AudioStatus{ .on = .{ .volume = 60, .muted = false } }, s.status());
 }

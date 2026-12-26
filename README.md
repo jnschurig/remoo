@@ -319,7 +319,7 @@ return {
   video = { renderer = { default = "auto", wezterm = "halfblock" } },
   status_line = {
     icons = "nerdfont",
-    game = { right = { "audio", "basic_stats" } },
+    game = { right = { "saving", "audio", "basic_stats" } },
   },
   log = { level = os.getenv("TEMUI_DEBUG") and "debug" or "info" },
 }
@@ -340,7 +340,7 @@ return {
 | `video.present_fps` | the core's fps | Draw at most this many frames per second: a number, or a table of system = number (`snes`, `nes`, `gb`, `retropad`) with an optional `default`, such as `{ snes = 60.1, nes = 60.1 }` |
 | `emulation.speed` | `1` | Starting speed: a multiple such as `0.25` or `4`, or `"max"` |
 | `status_line.icons` | `"auto"` | `"nerdfont"` (󰕾/󰖁 for the audio), `"ascii"`, or `"auto"`: Nerd Font icons in Ghostty, Rex, kitty 0.36+ and WezTerm, which ship the symbols |
-| `status_line.game`, `status_line.browser` | the layouts shown by `config init` | Component lists for `left`, `center` and `right` (a segment left out keeps its default): `mode`, `flags`, `hint`, `game`, `audio`, `counts`, `detailed_stats`, `basic_stats` |
+| `status_line.game`, `status_line.browser` | the layouts shown by `config init` | Component lists for `left`, `center` and `right` (a segment left out keeps its default): `mode`, `flags`, `clients` (how many terminals show the session, when it is more than one), `hint`, `game`, `saving` (whether progress is saved automatically), `audio`, `counts`, `detailed_stats`, `basic_stats` |
 | `controls.snes`, `controls.nes`, `controls.gb`, `controls.retropad` | the [defaults](#controls) | The system's controllers, a list of `{ keys = { button = key } }` (see below) |
 | `saves.dir` | the data directory | Where game saves and save states live (see [Saves and states](#saves-and-states)). `~` is expanded; it must be absolute |
 | `saves.autosave_interval` | `10` | Seconds between checks that write a changed game save, 0–86400; `0`: only on reset, switching ROMs and quitting |
@@ -380,7 +380,7 @@ temui run --headless --core snes9x --rom game.sfc --frames 600 \
 
 While it runs it listens on a control socket in a per-user runtime directory (`--name` gives it a name there, `--paused` starts it before the first frame, `--no-server` turns this off). Without a usable runtime directory it warns and runs on; a name that another live instance has is an error.
 
-`temui attach <session>` shows a running instance in the current terminal, with its sound; `temui ls` lists them, and `<session>` is an id, the start of one, a name or a pid. It changes nothing about the game: a paused one stays paused. `--fps N` limits how often it draws. Ctrl-C twice closes it, and the game goes on. The keys don't reach the game yet.
+`temui attach <session>` shows a running instance in the current terminal, with its sound; `temui ls` lists them, and `<session>` is an id, the start of one, a name or a pid. It changes nothing about the game: a paused one stays paused. `--fps N` limits how often it draws. The keys are those of `play` (a session started without `--playable` can only be watched). Space `q` `d` detaches it and the game goes on; Ctrl-C twice or Space `q` `q` ends it, unless another terminal shows it too.
 
 ```sh
 temui run --headless --detach --playable --name mine --rom game.sfc

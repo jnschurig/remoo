@@ -205,6 +205,7 @@ Saves the game's state, and replies when the file is written. Give one of:
 
 - Slots and names go to the instance's save directory, `persist` in [`info`](#info). A headless run without `--persist` has none: `no_save_dir`. A `path` always works.
 - A core that can't save states is `unsupported`; a file that can't be written is `io_error`.
+- **To a [client](#join)** the reply comes as soon as the state is taken, so that its buttons don't wait for the disk. The `notice` of a [`status` event](#status) says when the file is written, or that it couldn't be. `export_sram` does the same.
 
 ### `load_state`
 

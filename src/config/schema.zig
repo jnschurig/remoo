@@ -1052,7 +1052,7 @@ test "every key: its default" {
         .{ "video.present_fps", "nil" },
         .{ "emulation.speed", "1" },
         .{ "status_line.icons", "\"auto\"" },
-        .{ "status_line.game", "{ left = { \"mode\", \"flags\", \"hint\" }, center = { \"game\", \"detailed_stats\" }, right = { \"audio\", \"basic_stats\" } }" },
+        .{ "status_line.game", "{ left = { \"mode\", \"flags\", \"clients\", \"hint\" }, center = { \"game\", \"detailed_stats\" }, right = { \"saving\", \"audio\", \"basic_stats\" } }" },
         .{ "status_line.browser", "{ left = { \"mode\", \"flags\", \"hint\" }, center = { \"game\" }, right = { \"counts\" } }" },
         .{ "log.level", "\"info\"" },
         .{ "cores.buildbot_url", "nil" },

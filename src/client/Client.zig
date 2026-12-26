@@ -8,6 +8,7 @@ const PresentFps = @import("../config/Config.zig").PresentFps;
 const Modes = @import("../play/Modes.zig");
 const Viewer = @import("../play/Viewer.zig");
 const stats_line = @import("../play/stats_line.zig");
+const States = @import("../saves/States.zig");
 const Remote = @import("Remote.zig");
 const Picture = @import("Picture.zig");
 const Sound = @import("Sound.zig");
@@ -69,13 +70,14 @@ fn ready(c: *Client) Allocator.Error!void {
     log.info("session {s}: {s}{s}", .{ s.id, c.label, if (c.remote.watchOnly()) ", watching only" else "" });
 }
 
-pub fn update(c: *Client, modes: Modes.View, now: i96) !void {
+pub fn update(c: *Client, modes: Modes.View, slots: *const [9]States.Slot, now: i96) !void {
     try c.sound.update(&c.remote);
     try c.picture.update(&c.remote, .{
         .view = modes,
         .game = c.label,
         .audio = c.sound.status(),
         .sound = c.sound.stats(),
+        .slots = slots,
     }, now);
     if (c.drawn or c.picture.seq == 0) return;
     c.drawn = true;
@@ -126,7 +128,7 @@ test "a client shows a paused session's picture, in the session's mode, and leav
         const patience: wait.Deadline = .start(testing.io, "the session's picture");
         while (!c.drawn) {
             while (try c.next(clock.now())) |e| try testing.expect(e != .ended);
-            try c.update(modes.view(), clock.now());
+            try c.update(modes.view(), &Picture.Around.no_slots, clock.now());
             if (patience.expired()) return error.TestTimeout;
             const w = try ev.wait(time.earliest(c.nextDeadline(clock.now()), patience.at.nanoseconds));
             if (w.link) c.remote.link.service(clock.now());

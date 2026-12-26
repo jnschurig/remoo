@@ -641,6 +641,7 @@ fn stateKey(m: *Modes, dir: StateDir, e: keys.Event, out: *Effects) void {
 }
 
 fn quickKey(m: *const Modes, e: keys.Event) ?StateCmd {
+    if (m.watching) return null;
     if (leader.matches(m.config.keys.quick_save, e)) return .quick_save;
     if (leader.matches(m.config.keys.quick_load, e)) return .quick_load;
     return null;
@@ -2543,7 +2544,7 @@ test "watching: no game mode, no key for the core, and only what applies in the 
     var h: Harness = .init(of_session);
     h.m.watch();
     h.m.follow(.game, true);
-    for ([_]keys.Event{ press('l'), press('i'), named(.enter), named(.escape), ctrl(']') }) |e| try testing.expectEqual(0, h.key(e, 0).len);
+    for ([_]keys.Event{ press('l'), press('i'), named(.enter), named(.escape), ctrl(']'), ctrl('s'), ctrl('l') }) |e| try testing.expectEqual(0, h.key(e, 0).len);
     try testing.expect(h.m.view().watching and !h.m.view().held_pause);
     try testing.expect(has(h.key(press('p'), 1), .{ .engine = .pause }));
     try testing.expect(has(h.key(press('p'), 2), .{ .engine = .@"resume" }));

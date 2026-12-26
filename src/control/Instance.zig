@@ -714,20 +714,27 @@ fn step(i: *Instance, from: Server.Ref, n: u64) Server.Answer {
 fn saveState(i: *Instance, arena: Allocator, from: Server.Ref, target: layout.StateArg) Allocator.Error!Server.Answer {
     const file = i.saves.statePath(arena, target) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        error.NoSaveDir, error.SavingOff => |e| nowhere(e),
+        error.NoSaveDir, error.SavingOff => |e| i.nowhere("save", e),
     };
     const shown_path = try utf8(i.gpa, file);
     var kept = false;
     defer if (!kept) i.gpa.free(shown_path);
-    i.last_token += 1;
-    i.saves.saveTo(target, i.last_token) catch |err| return switch (err) {
+    const token = i.tokenFor(from);
+    i.saves.saveTo(target, token) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        error.NoSaveDir, error.SavingOff => |e| nowhere(e),
+        error.NoSaveDir, error.SavingOff => |e| nowhereAnswer(e),
         error.Unsupported => |e| refuse(.unsupported, States.saveFailedReason(e)),
         error.SerializeFailed, error.NoDirectory => |e| fileFailed(arena, shown_path, States.saveFailedReason(e)),
     };
+    if (token == null) return .{ .ok = .{ .save_state = .{ .path = try arena.dupe(u8, shown_path), .frame = i.engine.frame_number } } };
     kept = true;
     return i.answerOnceWritten(from, .state, shown_path);
+}
+
+fn tokenFor(i: *Instance, from: Server.Ref) ?GameSaves.Token {
+    if (i.players.has(from)) return null;
+    i.last_token += 1;
+    return i.last_token;
 }
 
 fn answerOnceWritten(i: *Instance, from: Server.Ref, what: @FieldType(Save, "what"), owned_path: []const u8) Server.Answer {
@@ -741,7 +748,7 @@ fn listStates(i: *Instance, arena: Allocator) Allocator.Error!Server.Answer {
     const l = i.saves.listStates(arena) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.NoSaveDir => refuse(.no_save_dir, no_state_dir_text),
-        error.SavingOff => |e| nowhere(e),
+        error.SavingOff => |e| nowhereAnswer(e),
     };
     var slots: std.ArrayList(proto.StateList.InSlot) = .empty;
     for (States.unnamed, l.times) |which, t| try slots.append(arena, .{ .slot = proto.Slot.of(which).?, .time = switch (t) {
@@ -758,12 +765,12 @@ fn deleteState(i: *Instance, arena: Allocator, target: layout.StateArg) Allocato
     const file = i.saves.statePath(arena, target) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.NoSaveDir => refuse(.no_save_dir, no_state_dir_text),
-        error.SavingOff => |e| nowhere(e),
+        error.SavingOff => |e| nowhereAnswer(e),
     };
     const shown_path = try utf8(arena, file);
     i.saves.deleteState(target.which) catch |err| return switch (err) {
         error.NoSaveDir => refuse(.no_save_dir, no_state_dir_text),
-        error.SavingOff => nowhere(error.SavingOff),
+        error.SavingOff => nowhereAnswer(error.SavingOff),
         error.Empty => fileFailed(arena, shown_path, States.loadFailedReason(error.Empty)),
         else => fileFailed(arena, shown_path, reason.of(err)),
     };
@@ -776,13 +783,14 @@ fn exportSram(i: *Instance, arena: Allocator, from: Server.Ref, path: []const u8
     const owned_path = try i.gpa.dupe(u8, path);
     var kept = false;
     defer if (!kept) i.gpa.free(owned_path);
-    i.last_token += 1;
-    i.saves.exportSram(path, replace, i.last_token) catch |err| return switch (err) {
+    const token = i.tokenFor(from);
+    i.saves.exportSram(path, replace, token) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.NoSram => |e| refuse(.unsupported, GameSaves.exportFailedReason(e)),
         error.Exists => refuse(.exists, try arena.print("{s} exists already; send \"replace\": true to replace it", .{path})),
         error.IsDirectory, error.NoDirectory => |e| fileFailed(arena, path, GameSaves.exportFailedReason(e)),
     };
+    if (token == null) return .{ .ok = .{ .export_sram = .{ .path = path, .frame = i.engine.frame_number } } };
     kept = true;
     return i.answerOnceWritten(from, .sram, owned_path);
 }
@@ -799,19 +807,24 @@ fn importSram(i: *Instance, arena: Allocator, path: []const u8) Allocator.Error!
 fn loadState(i: *Instance, arena: Allocator, target: layout.StateArg) Allocator.Error!Server.Answer {
     const file = i.saves.statePath(arena, target) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        error.NoSaveDir, error.SavingOff => |e| nowhere(e),
+        error.NoSaveDir, error.SavingOff => |e| i.nowhere("load", e),
     };
     const shown_path = try utf8(arena, file);
     i.saves.loadFrom(target, i.engine) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        error.NoSaveDir, error.SavingOff => |e| nowhere(e),
+        error.NoSaveDir, error.SavingOff => |e| nowhereAnswer(e),
         error.Unsupported => |e| refuse(.unsupported, States.loadFailedReason(e)),
         else => |e| fileFailed(arena, shown_path, States.loadFailedReason(e)),
     };
     return .{ .ok = .{ .load_state = .{ .path = shown_path, .frame = i.engine.frame_number } } };
 }
 
-fn nowhere(err: error{ NoSaveDir, SavingOff }) Server.Answer {
+fn nowhere(i: *Instance, verb: []const u8, err: error{ NoSaveDir, SavingOff }) Server.Answer {
+    i.saves.sayNowhere(verb, err);
+    return nowhereAnswer(err);
+}
+
+fn nowhereAnswer(err: error{ NoSaveDir, SavingOff }) Server.Answer {
     return switch (err) {
         error.NoSaveDir => refuse(.no_save_dir, "this run has no save directory: give a 'path', or start it with --persist"),
         error.SavingOff => refuse(.io_error, "saving is off for this game; the instance's log says why"),
@@ -1973,6 +1986,37 @@ test "save_state answers once the file is written; load_state goes back to it" {
     try f.askf(&c, "{{\"id\":7,\"cmd\":\"load_state\",\"path\":{s}}}", .{by_path}, "\"frame\":5}");
     try testing.expectEqual(5, testcore.sramFrames(host.memory(lr.RETRO_MEMORY_SAVE_RAM).?));
     try testing.expectEqual(null, f.saves.takeResult());
+}
+
+test "a client's save is answered before its file is written, so its buttons don't wait for the disk" {
+    var f: Fixture = undefined;
+    try f.init(.{ .playable = true, .saves = .on });
+    defer f.deinit();
+    const Disk = struct {
+        var free: std.atomic.Value(bool) = .init(false);
+
+        fn awaitFree() void {
+            wait.untilSet(testing.io, "the write to be let through", &free) catch {};
+        }
+    };
+    const path = try f.jsonPath("x.srm");
+    defer testing.allocator.free(path);
+    var c = try joined(&f);
+    defer c.close();
+    try f.askf(&c, "{{\"id\":1,\"cmd\":\"step\",\"n\":3}}", .{}, "\"frame\":3}");
+    Disk.free.store(false, .release);
+    @import("../saves/Writer.zig").before_write_in_tests = Disk.awaitFree;
+    defer @import("../saves/Writer.zig").before_write_in_tests = null;
+    defer Disk.free.store(true, .release);
+    try f.askf(&c, "{{\"id\":2,\"cmd\":\"save_state\",\"slot\":1}}", .{}, "slot1.state\",\"frame\":3}");
+    try f.askf(&c, "{{\"id\":3,\"cmd\":\"export_sram\",\"path\":{s}}}", .{path}, "\"frame\":3}");
+    try f.askf(&c, "{{\"id\":4,\"cmd\":\"hold\",\"port\":0,\"buttons\":[\"a\"]}}", .{}, "\"frame\":4}");
+    try testing.expectError(error.FileNotFound, f.tmp.dir.statFile(testing.io, "saves/states/snes/Game/slot1.state", .{}));
+    c.statuses = true;
+    Disk.free.store(true, .release);
+    f.saves.settle();
+    try c.expect("\"notice\":\"Exported SRAM to x.srm\"");
+    _ = try f.tmp.dir.statFile(testing.io, "saves/states/snes/Game/slot1.state", .{});
 }
 
 test "states that can't be saved or loaded" {

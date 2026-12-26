@@ -49,7 +49,6 @@ leaving: ?Farewell = null,
 clock: time.Clock,
 diag: *host.Diagnostic,
 next_log: i96,
-notice: [max_notice]u8 = undefined,
 
 const Closed = union(enum) {
     ended: Link.End,
@@ -222,14 +221,14 @@ fn run(a: *App) !Closed {
         while (try a.client.next(now)) |e| {
             a.player.take(&a.client.remote, e);
             switch (e) {
-                .status => |s| if (a.leaving == null) if (s.notice) |n| a.showNotice(n, now),
+                .status => |s| if (a.leaving == null) if (s.notice) |n| a.player.showNotice(n, now),
                 .reply => |reply| if (a.answered(reply, now)) |closed| return closed,
                 .ended => |end| return a.over(end),
                 else => {},
             }
         }
         if (try a.keepWaiting(now)) |closed| return closed;
-        a.client.update(a.player.modes.view(), now) catch |err| {
+        a.client.update(a.player.modes.view(), &a.player.slots, now) catch |err| {
             a.diag.set("drawing failed: {t}", .{err});
             return err;
         };
@@ -301,7 +300,8 @@ fn act(a: *App, o: Player.Outcome, t: i96) !?Closed {
     if (o.force_present) v.forcePresent();
     if (o.redraw) v.statusChanged();
     if (o.recheck_keyboard and !is_windows) a.term.recheckKeyboard(t);
-    if (o.unavailable) a.showNotice("Not available in 'attach' yet", t);
+    if (o.audio) |cmd| if (a.client.sound.adjust(cmd)) |level| a.store.setAudio(level, t);
+    if (o.unavailable) a.player.showNotice("Not available in 'attach' yet", t);
     return if (o.leave) |how| a.startLeaving(how, t) else null;
 }
 
@@ -439,17 +439,11 @@ fn answered(a: *App, reply: Link.Reply, now: i96) ?Closed {
                 .set_speed => "change the speed",
                 else => |c| @tagName(c),
             }, f.message }) catch {};
-            a.showNotice(w.buffered(), now);
+            a.player.showNotice(w.buffered(), now);
         },
         else => log.debug("{t} refused: {s}", .{ reply.cmd, f.message }),
     }
     return null;
-}
-
-fn showNotice(a: *App, notice: []const u8, now: i96) void {
-    const cut = text.utf8Cut(notice, a.notice.len);
-    @memcpy(a.notice[0..cut.len], cut);
-    a.player.modes.showNotice(a.notice[0..cut.len], now);
 }
 
 fn logStats(a: *App, now: i96) void {
@@ -953,6 +947,8 @@ test "attach: ending a session that others show asks first; Esc cancels, Enter e
     }));
     defer a.deinit();
     try a.r.expectExit(0);
+    try pty.expectContains(a.r.out.items, "2 clients");
+    try pty.expectContains(a.r.out.items, "no autosave");
     var told = false;
     while (other.line() catch null) |l| told = told or std.mem.find(u8, l, "\"event\":\"exit\"") != null;
     try testing.expect(told);

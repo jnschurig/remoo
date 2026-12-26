@@ -463,8 +463,15 @@ pub fn loadStartState(gs: *GameSaves, st: StartState, diag: *host.Diagnostic) er
 
 pub fn statesOrNotice(gs: *GameSaves, verb: []const u8) ?*States {
     if (gs.saving) |*s| if (s.states) |*st| return st;
-    gs.notice.set("Can't {s}: saving is off (see the log)", .{verb});
+    gs.sayNowhere(verb, error.SavingOff);
     return null;
+}
+
+pub fn sayNowhere(gs: *GameSaves, verb: []const u8, err: error{ NoSaveDir, SavingOff }) void {
+    gs.notice.set("Can't {s}: {s}", .{ verb, switch (err) {
+        error.NoSaveDir => "this run has no save directory",
+        error.SavingOff => "saving is off (see the log)",
+    } });
 }
 
 pub fn save(gs: *GameSaves, which: layout.Which) void {
@@ -474,7 +481,7 @@ pub fn save(gs: *GameSaves, which: layout.Which) void {
 pub fn saveTo(gs: *GameSaves, target: layout.StateArg, token: ?Token) SaveError!void {
     const st = gs.statesOrNotice("save") orelse return error.SavingOff;
     if (target == .which and st.root == null) {
-        gs.notice.set("Can't save: this run has no save directory", .{});
+        gs.sayNowhere("save", error.NoSaveDir);
         return error.NoSaveDir;
     }
     try gs.makeRoomForResult();
@@ -633,7 +640,7 @@ pub fn loadFrom(gs: *GameSaves, target: layout.StateArg, engine: *Engine) LoadEr
     var nb: States.Notice = undefined;
     var l = gs.readState(st, target) catch |err| {
         switch (err) {
-            error.NoSaveDir => gs.notice.set("Can't load: there is no save directory", .{}),
+            error.NoSaveDir => |e| gs.sayNowhere("load", e),
             else => |e| gs.notice.set("{s}", .{States.loadFailedText(&nb, target, e)}),
         }
         return err;

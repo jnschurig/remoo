@@ -40,7 +40,7 @@ pub const Around = struct {
     sound: ?stats_line.Audio = null,
     slots: *const [9]States.Slot = &no_slots,
 
-    const no_slots: [9]States.Slot = @splat(.empty);
+    pub const no_slots: [9]States.Slot = @splat(.empty);
 };
 
 gpa: Allocator,
@@ -233,6 +233,8 @@ pub fn update(p: *Picture, r: *Remote, around: Around, now: i96) !void {
         .view = around.view,
         .game = around.game,
         .audio = around.audio,
+        .clients = status.clients,
+        .saving = if (status.saving) |s| .of(s.sram, s.state) else .unsaid,
         .slots = around.slots,
     }, &p.stats, now);
 }
