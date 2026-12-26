@@ -77,7 +77,7 @@ pub fn killAll(in: *const Instances) void {
     var l = in.list() catch return;
     defer l.deinit();
     if (l.entries.len == 0) return;
-    var dir = Io.Dir.cwd().openDir(testing.io, in.path, .{}) catch return;
+    var dir = Io.Dir.cwd().openDir(testing.io, in.path, .{ .iterate = true }) catch return;
     defer dir.close(testing.io);
     defer for (l.entries) |e| if (registry.isLive(testing.allocator, testing.io, dir, e.id, .fromSeconds(1)) catch false)
         process.end(e.meta.pid) catch {};
