@@ -14,6 +14,7 @@ pub const Label = enum {
     tui,
     controls,
     states,
+    sram,
     sessions,
     watching,
     empty,
@@ -174,6 +175,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .path => "PATH",
             .controls => "CONTROLS",
             .states => "STATES",
+            .sram => "SRAM",
             .sessions => "SESSIONS",
             .watching => "watching",
             .empty => "TUI",
@@ -216,7 +218,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .empty => try w.print("e: ROM browser  ?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .controls, .states, .sessions => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
-            .game, .search, .path => {},
+            .game, .search, .path, .sram => {},
         },
         .game => if (!st.detailed) {
             _ = try text.writeEscaped(w, st.game, std.math.maxInt(usize), .{ .plain = true });

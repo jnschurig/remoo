@@ -13,6 +13,7 @@ const effects = @import("../ui/effects.zig");
 const KeySpec = keytable.KeySpec;
 const path = @import("../fs/path.zig");
 const pathinput = @import("pathinput.zig");
+const PathPrompt = @import("PathPrompt.zig");
 const Listing = @import("Listing.zig");
 const fs_reason = @import("../fs/reason.zig");
 const catalog = @import("../cores/catalog.zig");
@@ -29,7 +30,7 @@ const truncated_text = std.fmt.comptimePrint(
     "This directory has too many entries; only the first {d} were read",
     .{(Listing.Options{}).max_entries},
 );
-pub const no_matches_text = "no matches";
+pub const no_matches_text = PathPrompt.no_matches_text;
 pub const install_hint = "Enter installs, any other key cancels";
 const installing_hint = "Esc cancels";
 pub const unsigned_note = "macOS builds are unsigned: trusted on first download.";
@@ -269,12 +270,6 @@ pub const Context = enum { browse, search, path };
 
 const Search = struct {
     prev: ?[]u8,
-};
-
-const PathPrompt = struct {
-    text: std.ArrayList(u8) = .empty,
-    cycle: ?pathinput.Cycle = null,
-    msg: ?[]u8 = null,
 };
 
 gpa: Allocator,
@@ -893,49 +888,30 @@ fn openSearch(b: *Browser, out: *Effects) Allocator.Error!void {
 }
 
 fn typeChar(b: *Browser, c: u21, out: *Effects) Allocator.Error!void {
-    var buf: [4]u8 = undefined;
-    const n = std.unicode.utf8Encode(c, &buf) catch return;
     switch (b.context()) {
         .search => {
+            var buf: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(c, &buf) catch return;
             try b.filter.appendSlice(b.gpa, buf[0..n]);
             try b.applyFilter(out);
         },
         .path => {
-            const pp = &b.path_prompt.?;
-            try pp.text.appendSlice(b.gpa, buf[0..n]);
-            b.promptEdited(pp);
+            try b.path_prompt.?.typeChar(b.gpa, c);
             out.push(.redraw);
         },
         .browse => unreachable,
     }
 }
 
-const Edit = enum { backspace, clear, delete_word };
-
-fn editPrompt(b: *Browser, edit: Edit, out: *Effects) Allocator.Error!void {
-    const buf = switch (b.context()) {
-        .search => &b.filter,
-        .path => &b.path_prompt.?.text,
-        .browse => unreachable,
-    };
-    const keep = switch (edit) {
-        .backspace => text.lastCodePointStart(buf.items),
-        .clear => 0,
-        .delete_word => pathinput.deleteWord(buf.items, b.config.os),
-    };
-    if (keep == buf.items.len) return;
-    buf.shrinkRetainingCapacity(keep);
+fn editPrompt(b: *Browser, edit: PathPrompt.Edit, out: *Effects) Allocator.Error!void {
     if (b.path_prompt) |*pp| {
-        b.promptEdited(pp);
-        out.push(.redraw);
-    } else try b.applyFilter(out);
-}
-
-fn promptEdited(b: *Browser, pp: *PathPrompt) void {
-    if (pp.cycle) |*c| c.deinit(b.gpa);
-    pp.cycle = null;
-    if (pp.msg) |m| b.gpa.free(m);
-    pp.msg = null;
+        if (pp.apply(b.gpa, edit, b.config.os)) out.push(.redraw);
+        return;
+    }
+    const keep = PathPrompt.keptBy(edit, b.filter.items, b.config.os);
+    if (keep == b.filter.items.len) return;
+    b.filter.shrinkRetainingCapacity(keep);
+    try b.applyFilter(out);
 }
 
 fn accept(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
@@ -961,28 +937,19 @@ fn accept(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
 
 fn complete(b: *Browser, dir: pathinput.Cycle.Direction, now: i96, out: *Effects) Allocator.Error!void {
     const pp = &b.path_prompt.?;
-    if (pp.cycle) |*c| if (c.continues(pp.text.items)) {
-        const t = try c.step(b.gpa, dir);
-        pp.text.clearRetainingCapacity();
-        try pp.text.appendSlice(b.gpa, t);
-        out.push(.redraw);
-        return;
-    };
-    b.promptEdited(pp);
+    if (try pp.step(b.gpa, dir)) return out.push(.redraw);
+    pp.edited(b.gpa);
     const base = b.baseDir() orelse return b.noBaseDir(out);
-    const cd = try pathinput.completionDir(b.gpa, pp.text.items, base, b.config.home, b.config.os);
-    errdefer b.gpa.free(cd.dir);
-    const snapshot = try b.gpa.dupe(u8, pp.text.items);
-    errdefer b.gpa.free(snapshot);
+    const req = try pp.request(b.gpa, base, b.config.home, b.config.os);
     b.supersedePending(out);
     b.pending = .{
-        .path = cd.dir,
+        .path = req.dir,
         .select = .first,
         .since = now,
-        .completion = .{ .text = snapshot, .prefix_len = cd.prefix.len },
+        .completion = .{ .text = req.text, .prefix_len = req.prefix_len },
     };
-    log.debug("complete in {f}", .{text.escaped(cd.dir)});
-    out.push(.{ .complete = cd.dir });
+    log.debug("complete in {f}", .{text.escaped(req.dir)});
+    out.push(.{ .complete = req.dir });
     out.push(.redraw);
 }
 
@@ -994,19 +961,8 @@ fn completionReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Error
     const pp = if (b.path_prompt) |*x| x else return;
     if (!std.mem.eql(u8, pp.text.items, req.text)) return;
 
-    var c = try pathinput.complete(b.gpa, req.text, req.text[req.text.len - req.prefix_len ..], &l, b.config.os);
     out.push(.redraw);
-    if (c.candidates.len == 0) {
-        c.deinit();
-        return b.setPromptMsg("{s}", .{no_matches_text});
-    }
-    pp.text.clearRetainingCapacity();
-    pp.text.appendSlice(b.gpa, c.text) catch |err| {
-        c.deinit();
-        return err;
-    };
-    if (c.candidates.len == 1) return c.deinit();
-    pp.cycle = .init(c);
+    try pp.complete(b.gpa, req.text, req.prefix_len, &l, b.config.os);
 }
 
 fn baseDir(b: *const Browser) ?[]const u8 {
@@ -1021,10 +977,7 @@ fn noBaseDir(b: *Browser, out: *Effects) Allocator.Error!void {
 }
 
 fn setPromptMsg(b: *Browser, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-    const pp = &b.path_prompt.?;
-    const m = try b.gpa.print(fmt, args);
-    if (pp.msg) |old| b.gpa.free(old);
-    pp.msg = m;
+    try b.path_prompt.?.say(b.gpa, fmt, args);
 }
 
 fn applyFilter(b: *Browser, out: *Effects) Allocator.Error!void {
@@ -1115,10 +1068,9 @@ pub fn promptMessage(b: *const Browser) ?[]const u8 {
     return pp.msg;
 }
 
-pub fn candidates(b: *const Browser) ?struct { items: []const pathinput.Candidate, current: ?usize } {
-    const pp = b.path_prompt orelse return null;
-    const c = pp.cycle orelse return null;
-    return .{ .items = c.completion.candidates, .current = c.index };
+pub fn candidates(b: *const Browser) ?PathPrompt.Candidates {
+    const pp = if (b.path_prompt) |*x| x else return null;
+    return pp.candidates();
 }
 
 fn selectedIndex(b: *const Browser) ?usize {
@@ -1221,8 +1173,7 @@ fn dropSearch(b: *Browser) void {
 
 fn dropPathPrompt(b: *Browser) void {
     const pp = if (b.path_prompt) |*x| x else return;
-    b.promptEdited(pp);
-    pp.text.deinit(b.gpa);
+    pp.deinit(b.gpa);
     b.path_prompt = null;
 }
 

@@ -159,6 +159,10 @@ fn orphan(job: *Job) void {
 pub fn pending(r: *const Reader) bool {
     if (r.current) |c| if (!c.isFinished()) return true;
     if (r.abandoned) |a| if (!a.isFinished()) return true;
+    return anyOrphaned();
+}
+
+pub fn anyOrphaned() bool {
     return orphans_alive.load(.acquire) > 0;
 }
 

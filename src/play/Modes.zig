@@ -84,11 +84,12 @@ pub const StateCmd = union(enum) {
     quick_load,
     read_slots,
     open_explorer: StateDir,
+    open_sram: StateDir,
 };
 
 pub const Effects = effects.Effects(Effect, map.max_controllers + 16);
 
-pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, slot, named_states, help };
+pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, slot, named_states, sram, help };
 
 const Menu = enum { leader, framerate, sync, audio, save, load, quit };
 
@@ -166,8 +167,10 @@ pub const audio_items = [_]MenuItem{
     .{ .key = 'k', .label = "volume up (or ↑)", .action = .volume_up, .direct = false },
     .{ .key = 'j', .label = "volume down (or ↓)", .action = .volume_down, .direct = false },
 };
-pub const state_items = blk: {
-    var out: [10]MenuItem = undefined;
+pub const save_items = stateItems("export SRAM…");
+pub const load_items = stateItems("import SRAM…");
+fn stateItems(comptime sram: []const u8) [11]MenuItem {
+    var out: [11]MenuItem = undefined;
     for (out[0..9], 1..) |*item, n| item.* = .{
         .key = '0' + n,
         .label = std.fmt.comptimePrint("slot {d}", .{n}),
@@ -175,8 +178,9 @@ pub const state_items = blk: {
         .direct = false,
     };
     out[9] = .{ .key = 'e', .label = "named states…", .action = .named_states, .direct = false };
-    break :blk out;
-};
+    out[10] = .{ .key = 's', .label = sram, .action = .sram, .direct = false };
+    return out;
+}
 const quit_item: MenuItem = .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false };
 const sessions_item: MenuItem = .{ .key = 'b', .label = "session browser", .action = .sessions, .direct = false };
 pub const quit_items = [_]MenuItem{ quit_item, sessions_item };
@@ -186,7 +190,7 @@ pub const session_items = [_]MenuItem{
     .{ .key = 'd', .label = "detach: it keeps running", .action = .detach, .direct = false },
     sessions_item,
 };
-pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, state_items.len, session_items.len);
+pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, save_items.len, session_items.len);
 
 const game_disabled_text = [_][]const u8{
     "Game input needs the kitty keyboard protocol",
@@ -401,7 +405,8 @@ pub fn view(m: *const Modes) View {
             .framerate => &framerate_items,
             .sync => &sync_items,
             .audio => &audio_items,
-            .save, .load => &state_items,
+            .save => &save_items,
+            .load => &load_items,
             .quit => m.quitItems(),
         } else null,
         .menu_title = if (m.menu_open) |k| switch (k) {
@@ -664,12 +669,13 @@ fn audioKey(m: *Modes, e: keys.Event, paused: bool, out: *Effects) void {
 
 fn stateKey(m: *Modes, dir: StateDir, e: keys.Event, out: *Effects) void {
     const c = m.menuChar(e, out) orelse return;
-    const item = itemFor(&state_items, c) orelse return;
+    const item = itemFor(if (dir == .save) &save_items else &load_items, c) orelse return;
     m.closeMenu(out);
     const n: u8 = @intCast(c - '0');
     out.push(.{ .state = switch (item.action) {
         .slot => if (dir == .save) .{ .save_slot = n } else .{ .load_slot = n },
         .named_states => .{ .open_explorer = dir },
+        .sram => .{ .open_sram = dir },
         else => unreachable,
     } });
     log.info("state menu: {t} {u}", .{ dir, c });
@@ -720,7 +726,7 @@ fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
             log.info("{t} opened", .{a});
             out.push(.{ .state = .read_slots });
         },
-        .slot, .named_states => unreachable,
+        .slot, .named_states, .sram => unreachable,
         .mute => out.push(.{ .audio = .toggle_mute }),
         .volume_up => out.push(.{ .audio = .volume_up }),
         .volume_down => out.push(.{ .audio = .volume_down }),
@@ -1646,8 +1652,8 @@ test "every menu item has a distinct key; only the menus other than the leader's
         for (audio_items[0..i]) |b| try testing.expect(a.key != b.key);
         try testing.expect(!a.direct);
     }
-    for (state_items, 0..) |a, i| {
-        for (state_items[0..i]) |b| try testing.expect(a.key != b.key);
+    for (save_items, 0..) |a, i| {
+        for (save_items[0..i]) |b| try testing.expect(a.key != b.key);
         try testing.expect(!a.direct);
     }
     for (session_items, 0..) |a, i| {
@@ -2368,7 +2374,7 @@ test "state menus: Space s and Space l open them in both modes; a slot key acts 
         try testing.expect(has(fx, .{ .state = .read_slots }) and has(fx, .layers_changed));
         var v = h.m.view();
         try testing.expectEqual(dir, v.state_menu.?);
-        try testing.expectEqual(state_items.len, v.menu.?.len);
+        try testing.expectEqual(save_items.len, v.menu.?.len);
         try testing.expect(!v.audio_menu);
         try testing.expectEqual(was_paused, h.paused);
         fx = h.key(press('3'), 30);
@@ -2392,6 +2398,16 @@ test "state menus: e opens the explorer; other keys do nothing and leave the men
     _ = h.key(press(' '), 4);
     _ = h.key(press('s'), 5);
     try testing.expectEqual(StateCmd{ .open_explorer = .save }, stateFx(h.key(press('E'), 6)).?);
+}
+
+test "state menus: s opens the SRAM prompt that fits the menu" {
+    for ([_]StateDir{ .save, .load }) |dir| {
+        var h: Harness = .init(.{ .path = .kitty });
+        _ = h.key(press(' '), 0);
+        _ = h.key(press(if (dir == .save) 's' else 'l'), 1);
+        try testing.expectEqual(StateCmd{ .open_sram = dir }, stateFx(h.key(press('s'), 2)).?);
+        try testing.expect(h.m.view().menu == null);
+    }
 }
 
 test "state menus: Esc and the leader back out one layer; Ctrl-C closes them for the prompt" {

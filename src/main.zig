@@ -19,6 +19,7 @@ const core_commands = @import("cores/commands.zig");
 const core_resolve = @import("cores/resolve.zig");
 const startup = @import("config/startup.zig");
 const config_lua = @import("config/lua.zig");
+const Reader = @import("browse/Reader.zig");
 const config_load = @import("config/load.zig");
 const config_command = @import("config/command.zig");
 const layout = @import("saves/layout.zig");
@@ -41,7 +42,7 @@ fn panicRestoring(msg: []const u8, first_trace_addr: ?usize) noreturn {
 
 pub fn main(init: std.process.Init) !u8 {
     const code = try runCommand(init);
-    if (config_lua.hasStuckThread()) exitWithoutCleanup(code);
+    if (config_lua.hasStuckThread() or Reader.anyOrphaned()) exitWithoutCleanup(code);
     return code;
 }
 
@@ -418,6 +419,8 @@ test {
     _ = @import("saves/States.zig");
     _ = @import("saves/Explorer.zig");
     _ = @import("saves/ExplorerView.zig");
+    _ = @import("saves/SramPrompt.zig");
+    _ = @import("saves/SramPromptView.zig");
     _ = saves_import;
     _ = @import("cores/store.zig");
     _ = @import("state.zig");
@@ -427,6 +430,7 @@ test {
     _ = @import("browse/Listing.zig");
     _ = @import("browse/Reader.zig");
     _ = @import("browse/pathinput.zig");
+    _ = @import("browse/PathPrompt.zig");
     _ = @import("browse/Browser.zig");
     _ = @import("browse/View.zig");
     _ = @import("browse/Sessions.zig");

@@ -22,6 +22,7 @@ const Remote = @import("Remote.zig");
 const Roms = @import("Roms.zig");
 const Player = @import("Player.zig");
 const SessionsPanel = @import("SessionsPanel.zig");
+const SramPanel = @import("SramPanel.zig");
 
 const log = std.log.scoped(.play);
 const app_log = std.log.scoped(.app);
@@ -35,13 +36,14 @@ pub const Done = struct {
     controls: bool = false,
     sessions: bool = false,
     leave: ?Player.Leave = null,
+    show_reset: bool = false,
 };
 
 pub const Under = struct { behind: panel.Behind, seq: u64 = 0, aspect: ?f64 = null, live: bool = false };
 
 const Waiting = struct {
     ticket: Link.Ticket,
-    what: union(enum) { listing: common.StateDir, exists, relisting },
+    what: union(enum) { listing: common.StateDir, exists, relisting, sram_export, sram_import },
 };
 
 const Shown = struct { seq: u64, aspect: ?f64 };
@@ -50,6 +52,7 @@ gpa: Allocator,
 controls: Host,
 states: Explorer,
 states_view: ExplorerView,
+sram: SramPanel,
 roms: ?*Roms = null,
 sessions: SessionsPanel,
 fx: Explorer.Effects = .{},
@@ -69,6 +72,7 @@ pub fn init(p: *Panels, gpa: Allocator, io: Io, env: ?dirs.Env, controls: Store,
         .controls = undefined,
         .states = .init(gpa, reserved),
         .states_view = .init(frame),
+        .sram = .init(gpa, io, env, reserved.leader, frame),
         .sessions = .init(gpa, io, env, reserved.leader, frame),
         .out = .init(gpa),
     };
@@ -78,12 +82,13 @@ pub fn init(p: *Panels, gpa: Allocator, io: Io, env: ?dirs.Env, controls: Store,
 pub fn deinit(p: *Panels) void {
     p.controls.deinit();
     p.states.deinit();
+    p.sram.deinit();
     p.sessions.deinit();
     p.out.deinit();
 }
 
 pub fn cover(p: *const Panels) bool {
-    return p.states.is_open or p.controls.isOpen() or p.sessions.isOpen() or p.romsOpen();
+    return p.states.is_open or p.sram.isOpen() or p.controls.isOpen() or p.sessions.isOpen() or p.romsOpen();
 }
 
 pub fn isOpen(p: *const Panels) bool {
@@ -109,6 +114,7 @@ pub fn openRoms(p: *Panels, now: i96) Allocator.Error!void {
 pub fn sessionChanged(p: *Panels) void {
     p.stopWaiting();
     p.states.is_open = false;
+    p.sram.close();
     if (p.controls.isOpen()) p.controls.gameGone();
     p.sessions.view.game = "";
     p.was_running = false;
@@ -123,12 +129,14 @@ pub fn openSessions(p: *Panels, game: []const u8, only: ?SameSaves.Place, now: i
 
 pub fn tick(p: *Panels, now: i96) Allocator.Error!Done {
     try p.sessions.tick(now);
+    try p.sram.tick(now);
     const roms = p.roms orelse return .{};
     return p.romsDid(try roms.tick(now));
 }
 
 pub fn nextDeadline(p: *const Panels, now: i96) ?i96 {
-    return time.earliest(p.sessions.nextDeadline(now), if (p.roms) |r| r.nextDeadline(now) else null);
+    const own = time.earliest(p.sessions.nextDeadline(now), p.sram.nextDeadline(now));
+    return time.earliest(own, if (p.roms) |r| r.nextDeadline(now) else null);
 }
 
 fn romsDid(p: *Panels, did: Roms.Did) Done {
@@ -151,6 +159,34 @@ pub fn openStates(p: *Panels, r: *Remote, dir: common.StateDir, name: []const u8
     p.waiting = .{ .ticket = ticket, .what = .{ .listing = dir } };
 }
 
+pub fn openSram(p: *Panels, dir: common.StateDir, file: []const u8, name: []const u8) Allocator.Error!void {
+    try p.sram.open(dir, file, name);
+    p.redrawAll();
+}
+
+fn applySram(p: *Panels, r: *Remote, did: SramPanel.Did) Allocator.Error!Done {
+    if (did.@"export") |e| if (try r.askKnown(.{ .export_sram = .{ .path = e.path, .replace = e.replace } })) |ticket| {
+        p.waiting = .{ .ticket = ticket, .what = .sram_export };
+    };
+    if (did.import) |file| if (try r.askKnown(.{ .import_sram = .{ .path = file } })) |ticket| {
+        p.waiting = .{ .ticket = ticket, .what = .sram_import };
+    };
+    if (did.closed) p.uncovered = true;
+    return .{ .closed = did.closed, .handoff = did.handoff };
+}
+
+fn sramAnswered(p: *Panels, result: Link.Reply.Result) Allocator.Error!Done {
+    switch (result) {
+        .ok => |ok| {
+            p.sram.close();
+            p.uncovered = true;
+            return .{ .closed = true, .show_reset = ok == .import_sram };
+        },
+        .failed => |f| if (f.known() == .exists) p.sram.exists() else try p.sram.failed(f.message),
+    }
+    return .{};
+}
+
 pub fn stopWaiting(p: *Panels) void {
     p.waiting = null;
     p.deleting = null;
@@ -171,6 +207,7 @@ pub fn handle(p: *Panels, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
         p.uncovered = true;
         return .{ .closed = true };
     }
+    if (p.sram.isOpen()) return p.applySram(r.?, try p.sram.handle(in));
     if (!p.states.is_open) return p.romsDid(try p.roms.?.handle(in, now));
     p.fx.clear();
     p.states.handle(in, &p.fx) catch p.outOfMemory();
@@ -207,6 +244,7 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
             .failed => true,
         }, &p.fx),
         .relisting => p.relist(reply.result),
+        .sram_export, .sram_import => return p.sramAnswered(reply.result),
     }
     return p.applyStates(r);
 }
@@ -293,6 +331,7 @@ pub fn resize(p: *Panels, cols: u32, rows: u32) void {
     p.controls.resize(cols, rows);
     p.states_view.frame.resize(cols, rows);
     p.sessions.view.frame.resize(cols, rows);
+    p.sram.view.frame.resize(cols, rows);
     if (p.roms) |r| r.view.frame.resize(cols, rows);
     p.redrawAll();
 }
@@ -302,12 +341,18 @@ pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]cons
         .{ &p.controls.view.frame, &p.controls.view.notice }
     else if (p.states.is_open)
         .{ &p.states_view.frame, &p.states_view.notice }
+    else if (p.sram.isOpen())
+        .{ &p.sram.view.frame, &p.sram.view.notice }
     else if (p.sessions.isOpen())
         .{ &p.sessions.view.frame, &p.sessions.view.notice }
     else
         .{ &p.roms.?.view.frame, &p.roms.?.view.notice };
     if (p.sessions.dirty) {
         p.sessions.dirty = false;
+        p.dirty = true;
+    }
+    if (p.sram.dirty) {
+        p.sram.dirty = false;
         p.dirty = true;
     }
     if (p.roms) |r| if (r.dirty) {
@@ -333,6 +378,8 @@ pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]cons
     const w = &p.out.writer;
     if (p.states.is_open) {
         try p.states_view.draw(w, &p.states);
+    } else if (p.sram.isOpen()) {
+        try p.sram.view.draw(w, &p.sram.prompt);
     } else if (p.sessions.isOpen()) {
         try p.sessions.view.draw(w, &p.sessions.list);
     } else try p.roms.?.view.draw(w, &p.roms.?.browser);

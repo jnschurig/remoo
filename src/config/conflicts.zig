@@ -92,7 +92,7 @@ pub fn find(k: Key, mappings: *const map.Mappings) Conflicts {
         };
         for (Modes.framerate_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .framerate_menu);
         for (Modes.audio_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .audio_menu);
-        for (Modes.state_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .state_menu);
+        for (Modes.save_items ++ Modes.load_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .state_menu);
         for (Modes.session_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .quit_menu);
         for (Browser.menu_items_loaded) |item| if (item.key == c) out.add(item.label, .browser_menu);
     };
@@ -161,7 +161,7 @@ test "conflicts: what each leader shadows" {
     try expectConflicts("k", "Leader k shadows: b (game); volume up (or ↑) (audio menu); up (browser)");
     try expectConflicts("q", "Leader q shadows: quit / close (menu); quit temui (quit menu); quit (browser menu)");
     try expectConflicts("c", "Leader c shadows: controls (menu, browser menu)");
-    try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu)");
+    try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu); export SRAM… (state menu); import SRAM… (state menu)");
     try expectConflicts("l", "Leader l shadows: a (game); load state (menu); into directory (browser)");
     try expectConflicts("1", "Leader 1 shadows: slot 1 (state menu)");
     try expectConflicts("e", "Leader e shadows: up (game); ROM browser (TUI, menu); named states… (state menu)");

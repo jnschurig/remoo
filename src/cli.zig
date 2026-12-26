@@ -841,7 +841,8 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\         mode while paused)   o  Detailed stats
         \\         + or =  Faster          -  Slower            0  Normal speed
         \\         i, Enter  Back to game  Space  Menu (q: quit)   Esc  Back out
-        \\  Saves: Space s / Space l, then 1-9 (a slot) or e (named states);
+        \\  Saves: Space s / Space l, then 1-9 (a slot), e (named states) or
+        \\         s (export SRAM to a file, import it from one);
         \\         Ctrl-S / Ctrl-L quick save and load (--input.quick_save, quick_load)
         \\  Quit:  Space q, or Ctrl-C: at once while a resume state is written
         \\         (saves.resume), else Space q q (or Enter), or Ctrl-C twice.

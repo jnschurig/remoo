@@ -110,7 +110,7 @@ const Layers = struct {
 
 const menu_line_len = 48;
 comptime {
-    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.state_items ++ Modes.session_items) |item| {
+    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.save_items ++ Modes.load_items ++ Modes.session_items) |item| {
         std.debug.assert("k  ".len + item.label.len <= menu_line_len);
     }
 }
@@ -924,12 +924,12 @@ test "the state menus: a header, each slot's time or empty, empty slots faint in
     const t: i64 = 1_765_000_000;
     slots[2] = .{ .saved = t };
     slots[4] = .unreadable;
-    var load_view: Modes.View = .{ .mode = .tui, .menu = &Modes.state_items, .state_menu = .load, .box = null };
+    var load_view: Modes.View = .{ .mode = .tui, .menu = &Modes.load_items, .state_menu = .load, .box = null };
     var src = viewSource(1, load_view);
     src.slots = &slots;
     try v.update(src, &h.stats, 0);
     const m = v.drawn.?.menu.?;
-    try testing.expectEqual(Modes.state_items.len + 1, m.lines.len);
+    try testing.expectEqual(Modes.load_items.len + 1, m.lines.len);
     var tb: localtime.Buf = undefined;
     var want: [32]u8 = undefined;
     try testing.expectEqualStrings("load state", m.lines[0]);
@@ -937,6 +937,7 @@ test "the state menus: a header, each slot's time or empty, empty slots faint in
     try testing.expectEqualStrings(try std.mem.print(&want, "3  {s}", .{localtime.format(&tb, t)}), m.lines[3]);
     try testing.expectEqualStrings("5  unreadable", m.lines[5]);
     try testing.expectEqualStrings("e  named states…", m.lines[10]);
+    try testing.expectEqualStrings("s  import SRAM…", m.lines[11]);
     for (slots, 1..) |slot, line| try testing.expectEqual(slot == .empty, m.faint.isSet(line));
     try testing.expectEqual(7, m.faint.count());
     const out = h.take();
@@ -946,10 +947,12 @@ test "the state menus: a header, each slot's time or empty, empty slots faint in
     try testing.expect(contains(h.row(&buf, m.rect.row + 1), "load state"));
 
     load_view.state_menu = .save;
+    load_view.menu = &Modes.save_items;
     src = viewSource(1, load_view);
     src.slots = &slots;
     try v.update(src, &h.stats, 1);
     try testing.expectEqualStrings("save state", v.drawn.?.menu.?.lines[0]);
+    try testing.expectEqualStrings("s  export SRAM…", v.drawn.?.menu.?.lines[11]);
     try testing.expectEqual(0, v.drawn.?.menu.?.faint.count());
     try testing.expect(!contains(h.take(), "\x1b[2m"));
 }

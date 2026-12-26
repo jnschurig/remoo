@@ -12,6 +12,7 @@ const Browser = @import("Browser.zig");
 const leader = @import("../ui/leader.zig");
 const panel = @import("../ui/panel.zig");
 const Listing = @import("Listing.zig");
+const PathPrompt = @import("PathPrompt.zig");
 
 const View = @This();
 
@@ -152,13 +153,7 @@ fn listRow(l: *panel.Line, b: *const Browser, fill: Fill, r: usize, rows: usize)
         },
         .candidates => {
             const c = b.candidates().?;
-            const start: usize = if (c.current) |cur| (if (cur >= rows) cur + 1 - rows else 0) else 0;
-            const i = start + r;
-            if (i >= c.items.len) return;
-            const cand = c.items[i];
-            if (if (c.current) |cur| cur == i else false) try l.w.writeAll(sgr.reverse);
-            try l.plain(" ");
-            try entryName(l, cand.name, cand.is_dir, inner, b.config.os);
+            try candidateRow(l, c, r, rows, b.config.os);
         },
         .entries => {
             const s = b.selection();
@@ -178,6 +173,16 @@ fn listRow(l: *panel.Line, b: *const Browser, fill: Fill, r: usize, rows: usize)
             }
         },
     }
+}
+
+pub fn candidateRow(l: *panel.Line, c: PathPrompt.Candidates, r: usize, rows: usize, os: std.Target.Os.Tag) Writer.Error!void {
+    const start: usize = if (c.current) |cur| (if (cur >= rows) cur + 1 - rows else 0) else 0;
+    const i = start + r;
+    if (i >= c.items.len) return;
+    const cand = c.items[i];
+    if (if (c.current) |cur| cur == i else false) try l.w.writeAll(sgr.reverse);
+    try l.plain(" ");
+    try entryName(l, cand.name, cand.is_dir, l.cols -| 2, os);
 }
 
 fn entryName(l: *panel.Line, name: []const u8, is_dir: bool, inner: usize, os: std.Target.Os.Tag) Writer.Error!void {

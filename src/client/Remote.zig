@@ -19,6 +19,7 @@ pub const Session = struct {
     core: []const u8 = "",
     system: ?[]const u8 = null,
     playable: bool = false,
+    saves: ?[]const u8 = null,
     pid: u32 = 0,
 };
 
@@ -146,6 +147,7 @@ fn keep(r: *Remote, h: *const proto.Hello) Allocator.Error!void {
         .core = try arena.dupe(u8, m.core),
         .system = if (m.system) |s| try arena.dupe(u8, s) else null,
         .playable = m.playable,
+        .saves = if (m.saves) |p| try arena.dupe(u8, p) else null,
         .pid = m.pid,
     };
     for (h.commands) |name| if (std.meta.stringToEnum(proto.Command, name)) |cmd| r.commands.insert(cmd);

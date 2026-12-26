@@ -275,6 +275,22 @@ test "non-ROM files are not offered" {
     try expectTab(&t, "n", "n", &.{});
 }
 
+test "every file is offered when the listing has them all" {
+    var t: Tree = try .init();
+    defer t.deinit();
+    try t.dirs(&.{"games"});
+    try t.files(&.{ "game.srm", "game.sfc", "readme" });
+    var listing = try t.read(.{ .include_hidden = true, .all_files = true });
+    defer listing.deinit();
+    try testing.expectEqual(1, listing.dir_count);
+    var c = try complete(testing.allocator, "", "", &listing, native);
+    defer c.deinit();
+    for ([_][]const u8{ "games", "game.sfc", "game.srm", "readme" }, c.candidates, 0..) |want, got, i| {
+        try testing.expectEqualStrings(want, got.name);
+        try testing.expectEqual(i == 0, got.is_dir);
+    }
+}
+
 test "relative to the current dir, and ~" {
     var t: Tree = try .init();
     defer t.deinit();

@@ -227,6 +227,17 @@ temui keeps a game's own save (its battery-backed SRAM) and save states for you,
 
 From the save menu it opens with a name prompt: type a name and press Enter (it asks before replacing a state of that name). Tab completes the name from the list and pressing it again cycles through the matches (Shift-Tab backwards); ↑ ↓ move the selection; Esc leaves the prompt for the list. Names are up to 64 characters, and can't contain `/ \ : * ? " < > |`, start with `.`, or end with a space or `.`. Whether `Boss` and `boss` are one state is up to the filesystem (usually one on macOS and Windows, two on Linux).
 
+**SRAM export and import.** `s` in the save menu writes the game's own save (its SRAM) to a file, and `s` in the load menu replaces it with a file's, over the paused game. The path starts out as the game's normal `.srm`, and any file name works; a path that isn't absolute counts from that file's directory, and `~` is your home directory.
+
+| Key | |
+| --- | --- |
+| Ctrl-W, Ctrl-U | Delete the last part of the path, or all of it |
+| Tab, Shift-Tab | Complete the path; again for the next or previous match |
+| Enter | Export (asks before replacing a file other than the game's normal save), or import (always asks) |
+| Esc | Stop reading a directory, or close |
+
+Exporting to the normal `.srm` is how you save SRAM by hand; `.srm.bak` still holds the save from before this session first wrote it. Importing resets the game. If the file has another size than the game's SRAM, as much as fits is used and a notice says so. `temui ctl export-sram` and `import-sram` do the same from a script.
+
 **Resume.** Quitting a game (Space `q` `q`, Ctrl-C twice, closing the terminal window, `kill`) or ending it (Space `q` `x`) saves its state as `resume.state` and its game save, and the next time you open that ROM (`play`, the browser, `roms.open_last`) it starts there with a "Resumed" notice. Switching to another ROM in the browser does the same for the one you leave. `saves.resume = false` turns this off. `--state` starts somewhere else for one launch, leaving the resume state alone:
 
 ```sh

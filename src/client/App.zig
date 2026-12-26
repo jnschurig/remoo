@@ -1614,6 +1614,72 @@ test "attach: a panel is drawn over the game's picture, and the picture comes ba
     try in.tmp.dir.access(testing.io, "saves/states/other/testcore/named/bo.state", .{});
 }
 
+const SramCount = struct {
+    in: *const Instances,
+    id: *const registry.Id,
+    want: u32,
+
+    fn act(c: *const SramCount) pty.Act {
+        return .{ .ctx = c, .func = do };
+    }
+
+    fn do(ctx: *const anyopaque) anyerror!void {
+        const c: *const SramCount = @ptrCast(@alignCast(ctx));
+        const r = try c.in.run(&.{ "ctl", c.id, "read-ram", "save_ram", "0", "4", "--json" });
+        defer r.deinit();
+        const got = try std.json.parseFromSlice(struct { result: struct { data: []const u8 } }, testing.allocator, r.stdout, .{ .ignore_unknown_fields = true });
+        defer got.deinit();
+        var bytes: [4]u8 = undefined;
+        try std.base64.standard.Decoder.decode(&bytes, got.value.result.data);
+        try testing.expectEqual(c.want, testcore.sramFrames(&bytes));
+    }
+};
+
+test "attach: SRAM is exported, changed and imported from the menus; Esc at each prompt changes nothing" {
+    if (is_windows) return error.SkipZigTest;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const saves = try savesIn(&in);
+    defer testing.allocator.free(saves);
+    const id = try in.start(&.{ "--playable", "--paused", "--rom", rom, "--saves.dir", saves });
+    try in.expectCtl(&.{ "step", "5" }, 0, "frame 5");
+    const change: Ctl = .{ .in = &in, .args = &.{ "step", "3" } };
+    const exported: SramCount = .{ .in = &in, .id = &id, .want = 5 };
+    const changed: SramCount = .{ .in = &in, .id = &id, .want = 8 };
+    const imported: SramCount = .{ .in = &in, .id = &id, .want = 6 };
+    const enter = "\x1b[13u";
+    const name = "\x1b[119;5u" ++ comptime (Keys.typed('c') ++ Keys.typed('o') ++ Keys.typed('p') ++ Keys.typed('y'));
+    var a: Attached = try .run(&in, &id, quiet_kitty, &.{
+        .{ .bytes = Keys.space ++ comptime Keys.typed('s'), .log = first_picture ++ "5, " },
+        .{ .bytes = Keys.typed('s'), .out = "export SRAM" },
+        .{ .bytes = Keys.esc, .out = "Enter: export" },
+        .{ .bytes = Keys.space ++ comptime Keys.typed('s'), .out = "GAME", .act = exported.act() },
+        .{ .bytes = Keys.typed('s'), .out = "export SRAM" },
+        .{ .bytes = name ++ enter, .out = "Enter: export" },
+        .{ .bytes = Keys.space ++ comptime Keys.typed('s'), .out = "Exported SRAM to copy", .act = change.act() },
+        .{ .bytes = Keys.typed('s'), .out = "export SRAM" },
+        .{ .bytes = name ++ enter, .out = "Enter: export" },
+        .{ .bytes = Keys.esc, .out = "Replace copy?" },
+        .{ .bytes = Keys.esc, .out = "Enter: export" },
+        .{ .bytes = Keys.space ++ comptime Keys.typed('l'), .out = "GAME" },
+        .{ .bytes = Keys.typed('s'), .out = "import SRAM" },
+        .{ .bytes = name ++ enter, .out = "Enter: import" },
+        .{ .bytes = Keys.esc, .out = "Import copy and reset the game?", .act = changed.act() },
+        .{ .bytes = enter, .out = "Enter: import", .act = changed.act() },
+        .{ .bytes = enter, .out = "Import copy and reset the game?" },
+        .{ .bytes = Keys.space, .out = "Imported SRAM from copy and reset" },
+        .{ .bytes = Keys.typed('q'), .out = menu_shown },
+        .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
+    });
+    defer a.deinit();
+    try a.expectEnd(0, "temui: detached from session ");
+    try SramCount.do(&imported);
+    const file = try in.tmp.dir.readFileAlloc(testing.io, "saves/saves/other/copy", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(file);
+    try testing.expectEqual(5, testcore.sramFrames(file));
+}
+
 test "attach: with sound it plays the session's, or says why there is none" {
     if (is_windows) return error.SkipZigTest;
     var in: Instances = try .init();

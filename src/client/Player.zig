@@ -10,6 +10,7 @@ const SameSaves = @import("../control/SameSaves.zig");
 const States = @import("../saves/States.zig");
 const text = @import("../term/text.zig");
 const time = @import("../time.zig");
+const fs_path = @import("../fs/path.zig");
 const common = @import("../ui/common.zig");
 const Modes = @import("../play/Modes.zig");
 const Link = @import("Link.zig");
@@ -17,6 +18,7 @@ const Panels = @import("Panels.zig");
 const Remote = @import("Remote.zig");
 
 const log = std.log.scoped(.play);
+const os = @import("builtin").os.tag;
 
 const Player = @This();
 
@@ -212,6 +214,9 @@ pub fn nextEarly(p: *Player, r: *const Remote) ?keys.Input {
 fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
     if (done.notice) |n| p.showNotice(n, now);
     if (done.closed or done.leave == .detach) try p.uncover(r);
+    if (done.show_reset and p.paused_before) if (r) |x| {
+        _ = try x.askKnown(.{ .step = .{ .n = 1 } });
+    };
     if (done.leave) |how| return .{ .leave = how };
     if (done.controls) p.showControls(r, .browser);
     if (done.sessions) p.showSessions(null, now);
@@ -236,6 +241,18 @@ fn openStates(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.
     if (!r.has(.list_states)) return p.showNotice("This session can't list its named states", now);
     try p.cover(r);
     try p.panels.openStates(r, dir, p.modes.config.game_name);
+}
+
+fn openSram(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.Error!void {
+    if (!r.has(if (dir == .save) .export_sram else .import_sram)) return p.showNotice("This session can't move SRAM in or out", now);
+    const gpa = p.panels.gpa;
+    const file = if (r.session.saves) |own| try gpa.dupe(u8, own) else file: {
+        const in = if (fs_path.parent(r.session.rom, os)) |at| at.dir else "";
+        break :file try gpa.print("{s}{c}{s}.srm", .{ in, fs_path.separator(os), Io.Dir.path.stem(r.session.rom) });
+    };
+    defer gpa.free(file);
+    try p.cover(r);
+    try p.panels.openSram(dir, file, p.modes.config.game_name);
 }
 
 fn openControls(p: *Player, r: ?*Remote) Allocator.Error!void {
@@ -334,6 +351,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
             .quick_load => _ = try r.askKnown(.{ .load_state = .{ .slot = .{ .named = .quick } } }),
             .read_slots => _ = try r.askKnown(.{ .list_states = .{} }),
             .open_explorer => |dir| try p.openStates(r, dir, now),
+            .open_sram => |dir| try p.openSram(r, dir, now),
         },
         .audio => |cmd| out.audio = cmd,
         .running => |answer| out.running = answer,
@@ -822,6 +840,70 @@ test "named states without the memory to open leave the game running, and free t
     _ = try f.typed(" le");
     try f.settle();
     try testing.expect(f.panels.cover());
+}
+
+test "SRAM is exported and imported by path; Esc at each prompt changes nothing" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var f: Rig = undefined;
+    try f.startPaused(&tmp, "saves", &.{});
+    defer f.deinit();
+    const ctrl_w: keys.Event = .{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
+    const prompt = &f.panels.sram.prompt;
+    const exported = try f.counter();
+    _ = try f.typed(" ss");
+    try f.settle();
+    try f.until("paused_by", .panel);
+    try testing.expectEqualStrings(f.r.session.saves.?, prompt.prompt.text.items);
+    _ = try f.key(.named(.enter));
+    try f.settle();
+    try testing.expect(!f.panels.isOpen());
+    try f.untilNotice("Saved SRAM");
+
+    _ = try f.typed(" ss");
+    _ = try f.key(ctrl_w);
+    _ = try f.typed("my game.sav");
+    _ = try f.key(.named(.enter));
+    try f.settle();
+    try f.untilNotice("Exported SRAM to my game.sav");
+    for (0..3) |_| _ = try f.stepOnce();
+
+    _ = try f.typed(" ss");
+    _ = try f.key(ctrl_w);
+    _ = try f.typed("my game.sav");
+    _ = try f.key(.named(.enter));
+    try f.settle();
+    try testing.expect(prompt.asks);
+    _ = try f.key(.named(.escape));
+    try testing.expect(!prompt.asks and f.panels.sram.isOpen());
+    _ = try f.key(.named(.escape));
+    try f.settle();
+    try testing.expect(!f.panels.isOpen());
+
+    _ = try f.typed(" ls");
+    _ = try f.key(ctrl_w);
+    _ = try f.typed("none");
+    _ = try f.key(.named(.enter));
+    _ = try f.key(.named(.enter));
+    try f.settle();
+    try testing.expect(std.mem.endsWith(u8, prompt.prompt.msg.?, "none: there is no such file"));
+    _ = try f.key(ctrl_w);
+    _ = try f.typed("my");
+    _ = try f.key(.named(.tab));
+    const d: wait.Deadline = .start(testing.io, "the completion");
+    while (!std.mem.endsWith(u8, prompt.prompt.text.items, "my game.sav")) : (try d.tick()) {
+        _ = try f.p.tick(&f.r, Io.Clock.awake.now(testing.io).nanoseconds);
+    }
+    _ = try f.key(.named(.enter));
+    _ = try f.key(.named(.escape));
+    try testing.expectEqual(exported + 3, try f.counter());
+
+    _ = try f.key(.named(.enter));
+    _ = try f.key(.named(.enter));
+    try testing.expect((try f.untilReply(.step)) == .ok);
+    try testing.expect(!f.panels.isOpen());
+    try testing.expectEqual(exported + 1, try f.counter());
+    try testing.expect(f.p.paused(&f.r));
 }
 
 test "the quick keys in the list of named states act on the game; it stays open" {
