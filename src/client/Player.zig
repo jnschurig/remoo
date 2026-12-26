@@ -49,9 +49,7 @@ slots: [9]States.Slot = @splat(.empty),
 shown: [max_notice]u8 = undefined,
 
 pub fn init(modes: Modes.Config, panels: *Panels, sync: Sync) Player {
-    var cfg = modes;
-    cfg.of_session = true;
-    return .{ .modes = .init(cfg), .panels = panels, .sync = sync };
+    return .{ .modes = .init(modes), .panels = panels, .sync = sync };
 }
 
 pub fn deinit(p: *Player) void {
@@ -191,7 +189,7 @@ fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Er
     if (done.notice) |n| p.showNotice(n, now);
     if (done.closed) try p.uncover(r);
     if (done.quit) return .{ .leave = .quit };
-    if (done.controls) p.showControls(r, .browser, now);
+    if (done.controls) p.showControls(r, .browser);
     const e = done.handoff orelse return .{};
     p.modes.handle(.{ .key = e }, now, p.paused(r), &p.fx);
     return p.apply(r, now);
@@ -213,13 +211,13 @@ fn openStates(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.
     try p.panels.openStates(r, dir, p.modes.config.game_name);
 }
 
-fn openControls(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
+fn openControls(p: *Player, r: ?*Remote) Allocator.Error!void {
     try p.cover(r);
-    p.showControls(r, if (r == null) .browser else if (p.modes.mode == .game) .game_mode else .tui_mode, now);
+    p.showControls(r, if (r == null) .browser else if (p.modes.mode == .game) .game_mode else .tui_mode);
 }
 
-fn showControls(p: *Player, r: ?*const Remote, origin: ControlsHost.Origin, now: i96) void {
-    p.panels.openControls(origin, p.modes.config.game_name, if (r) |x| systemOf(x) else .retropad, now);
+fn showControls(p: *Player, r: ?*const Remote, origin: ControlsHost.Origin) void {
+    p.panels.openControls(origin, p.modes.config.game_name, if (r) |x| systemOf(x) else .retropad);
 }
 
 pub fn openRoms(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
@@ -252,7 +250,6 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
     var out: Outcome = .{};
     for (p.fx.slice()) |e| switch (e) {
         .engine => |cmd| switch (cmd) {
-            .set_input => |in| _ = try r.askKnown(.{ .hold = .{ .port = in.port, .buttons = .{ .down = in.buttons } } }),
             .pause => try p.askPause(r, .{ .pause = .{} }, true),
             .@"resume" => try p.askPause(r, .{ .@"resume" = .{} }, false),
             .step => _ = try r.askKnown(.{ .step = .{ .n = 1 } }),
@@ -260,8 +257,9 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
             .slower => _ = try r.askKnown(.{ .set_speed = .{ .step = .slower } }),
             .reset_speed => _ = try r.askKnown(.{ .set_speed = .{ .speed = .{ .value = .{ .x = 1 } } } }),
             .reset => _ = try r.askKnown(.{ .reset = .{} }),
-            else => unreachable,
+            .step_n, .set_speed => unreachable,
         },
+        .hold => |in| _ = try r.askKnown(.{ .hold = .{ .port = in.port, .buttons = .{ .down = in.buttons } } }),
         .set_mode => |m| try p.askPause(r, .{ .set_mode = .{ .mode = m.mode, .stay_paused = m.stay_paused } }, m.mode == .tui or p.modes.held_pause),
         .can_play => |can| {
             r.can_play = can;
@@ -291,9 +289,8 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
         },
         .audio => |cmd| out.audio = cmd,
         .sync => |op| p.sync.push(op),
-        .open_controls => try p.openControls(r, now),
+        .open_controls => try p.openControls(r),
         .open_browser => try p.openRoms(r, now),
-        .close_game => unreachable,
     };
     return out;
 }
@@ -303,7 +300,7 @@ fn applyEmpty(p: *Player, now: i96) Allocator.Error!Outcome {
     for (p.fx.slice()) |e| switch (e) {
         .quit => out.leave = .quit,
         .open_browser => try p.openRoms(null, now),
-        .open_controls => try p.openControls(null, now),
+        .open_controls => try p.openControls(null),
         else => {},
     };
     return out;
@@ -501,7 +498,7 @@ test "a terminal that stops reporting key releases pauses the game of its only c
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
     try f.until("mode", .game);
-    f.p.modes.switchToDisabled(f.p.paused(&f.r), &f.p.fx);
+    f.p.modes.switchToDisabled(&f.p.fx);
     _ = try f.p.apply(&f.r, 0);
     try f.until("paused_by", .pause);
     try testing.expectEqual(proto.Mode.game, f.r.status.?.mode.?);

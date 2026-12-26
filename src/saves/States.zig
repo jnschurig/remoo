@@ -374,24 +374,18 @@ pub const Listing = struct {
 
 pub fn list(s: *States, gpa: std.mem.Allocator, root: *const layout.Root) error{OutOfMemory}!Listing {
     var l: Listing = .{};
-    s.readTimes(root, &unnamed, &l.times);
-    l.named = try s.listNamedIn(gpa, root);
+    s.readTimes(root, &l.times);
+    l.named = try s.listNamed(gpa, root);
     return l;
 }
 
-pub fn slotTimes(s: *States) [slot_count]Slot {
-    var out: [slot_count]Slot = @splat(.empty);
-    s.readTimes(s.root.?, unnamed[0..slot_count], &out);
-    return out;
-}
-
-fn readTimes(s: *States, root: *const layout.Root, which: []const layout.Which, out: []Slot) void {
+fn readTimes(s: *States, root: *const layout.Root, out: *[unnamed.len]Slot) void {
     s.writer.drain();
     var db: layout.PathBuf = undefined;
     const sub = s.rom.stateDir(&db, .quick);
     var dir = (root.openExisting(sub) catch |err| return log.warn("could not open {s}: {t}", .{ sub, err })) orelse return;
     defer dir.close(s.io);
-    for (which, out) |w, *o| {
+    for (unnamed, out) |w, *o| {
         var nb: layout.PathBuf = undefined;
         o.* = readTime(s.io, dir, layout.stateName(&nb, w));
     }
@@ -414,11 +408,7 @@ pub const Named = struct {
     time: ?i64,
 };
 
-pub fn listNamed(s: *States, gpa: std.mem.Allocator) error{OutOfMemory}![]Named {
-    return s.listNamedIn(gpa, s.root.?);
-}
-
-fn listNamedIn(s: *States, gpa: std.mem.Allocator, root: *const layout.Root) error{OutOfMemory}![]Named {
+fn listNamed(s: *States, gpa: std.mem.Allocator, root: *const layout.Root) error{OutOfMemory}![]Named {
     s.writer.drain();
     var found: std.ArrayList(Named) = .empty;
     errdefer {
@@ -463,10 +453,6 @@ fn newerFirst(_: void, a: Named, b: Named) bool {
 pub fn freeNamed(gpa: std.mem.Allocator, named: []Named) void {
     for (named) |n| gpa.free(n.name);
     gpa.free(named);
-}
-
-pub fn namedExists(s: *States, name: []const u8) bool {
-    return s.exists(s.root.?, .{ .named = name });
 }
 
 pub fn exists(s: *States, root: *const layout.Root, which: layout.Which) bool {
@@ -563,6 +549,16 @@ const Fixture = struct {
             if (f.s.onResult(&r, &f.notice)) |done| last = done.notice orelse last;
         }
         return last;
+    }
+
+    fn slotTimes(f: *Fixture) ![slot_count]Slot {
+        const l = try f.s.list(testing.allocator, &f.root);
+        defer freeNamed(testing.allocator, l.named);
+        return l.times[0..slot_count].*;
+    }
+
+    fn namedExists(f: *Fixture, name: []const u8) bool {
+        return f.s.exists(&f.root, .{ .named = name });
     }
 
     fn run(_: *Fixture, n: usize) !void {
@@ -740,14 +736,14 @@ test "slot times come from the headers" {
     var f: Fixture = undefined;
     try f.init(&.{});
     defer f.deinit();
-    var times = f.s.slotTimes();
+    var times = try f.slotTimes();
     for (times) |t| try testing.expectEqual(Slot.empty, t);
     const bytes = try f.stateBytes(.{ .time = 1_765_375_320 });
     defer testing.allocator.free(bytes);
     try f.writeState(.{ .slot = 2 }, bytes);
     try f.writeState(.{ .slot = 9 }, "garbage");
     try f.s.save(.{ .slot = 4 }, null);
-    times = f.s.slotTimes();
+    times = try f.slotTimes();
     try testing.expectEqual(Slot{ .saved = 1_765_375_320 }, times[1]);
     try testing.expect(times[3] == .saved);
     try testing.expectEqual(Slot.unreadable, times[8]);
@@ -768,7 +764,7 @@ test "named states list newest first; delete keeps a .bak" {
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "states/other/Game/named/.old.state.tmp", .data = "" });
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "states/other/Game/named/notes.txt", .data = "" });
 
-    const named = try f.s.listNamed(testing.allocator);
+    const named = try f.s.listNamed(testing.allocator, &f.root);
     defer freeNamed(testing.allocator, named);
     const want = [_][]const u8{ "new", "also mid", "mid", "old", "broken" };
     try testing.expectEqual(want.len, named.len);
@@ -778,7 +774,7 @@ test "named states list newest first; delete keeps a .bak" {
     try f.s.delete(.{ .named = "mid" });
     try testing.expectError(error.Empty, f.s.delete(.{ .named = "mid" }));
     _ = try f.tmp.dir.statFile(testing.io, "states/other/Game/named/mid.state.bak", .{});
-    const after = try f.s.listNamed(testing.allocator);
+    const after = try f.s.listNamed(testing.allocator, &f.root);
     defer freeNamed(testing.allocator, after);
     try testing.expectEqual(@as(usize, 4), after.len);
 }
@@ -795,21 +791,21 @@ test "listing with no states yet is empty" {
     try testing.expectError(error.Empty, f.s.delete(.quick));
 }
 
-test "namedExists asks the filesystem, so its case rules decide" {
+test "whether a name exists is the filesystem's to say, so its case rules decide" {
     var f: Fixture = undefined;
     try f.init(&.{});
     defer f.deinit();
-    try testing.expect(!f.s.namedExists("boss"));
+    try testing.expect(!f.namedExists("boss"));
     const bytes = try f.stateBytes(.{});
     defer testing.allocator.free(bytes);
     try f.writeState(.{ .named = "boss" }, bytes);
-    try testing.expect(f.s.namedExists("boss"));
-    try testing.expect(!f.s.namedExists("other"));
+    try testing.expect(f.namedExists("boss"));
+    try testing.expect(!f.namedExists("other"));
     const folds = if (f.tmp.dir.statFile(testing.io, "states/other/Game/named/BOSS.state", .{})) |_| true else |_| false;
-    try testing.expectEqual(folds, f.s.namedExists("BOSS"));
+    try testing.expectEqual(folds, f.namedExists("BOSS"));
 }
 
-test "namedExists: a name that can't be checked counts as existing" {
+test "a name that can't be checked counts as existing" {
     var f: Fixture = undefined;
     try f.init(&.{});
     defer f.deinit();
@@ -817,13 +813,13 @@ test "namedExists: a name that can't be checked counts as existing" {
     defer logs.restore(lv);
     try f.tmp.dir.createDirPath(testing.io, "states/other/Game");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "states/other/Game/named", .data = "" });
-    try testing.expect(f.s.namedExists("boss"));
+    try testing.expect(f.namedExists("boss"));
 
     if (builtin.os.tag == .windows) return;
     try f.tmp.dir.deleteFile(testing.io, "states/other/Game/named");
     try f.tmp.dir.createDirPath(testing.io, "states/other/Game/named");
     try f.tmp.dir.symLink(testing.io, "loop.state", "states/other/Game/named/loop.state", .{});
-    try testing.expect(f.s.namedExists("loop"));
+    try testing.expect(f.namedExists("loop"));
 }
 
 test "a load waits for the writes queued before it" {

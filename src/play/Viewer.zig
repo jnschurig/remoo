@@ -34,7 +34,6 @@ pub const Output = struct {
 };
 
 pub const Config = struct {
-    present_fps: ?f64,
     detailed_stats: bool = false,
     window: caps.WinSize,
     layout: statusline.Layout = statusline.default_layout,
@@ -45,7 +44,6 @@ pub const Source = struct {
     frame: Renderer.Frame,
     seq: u64,
     aspect: ?f32,
-    on_schedule: bool = true,
     status: stats_line.State,
     view: Modes.View,
     game: []const u8 = "",
@@ -112,7 +110,7 @@ const Layers = struct {
 
 const menu_line_len = 48;
 comptime {
-    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.state_items ++ Modes.quit_items_browser ++ Modes.session_items) |item| {
+    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.state_items ++ Modes.session_items) |item| {
         std.debug.assert("k  ".len + item.label.len <= menu_line_len);
     }
 }
@@ -127,8 +125,6 @@ rect: Rect,
 status_row: ?u32,
 window_cols: u32,
 cell_px: caps.CellPx,
-period_ns: ?i96,
-next_present_ns: i96,
 presented_seq: u64 = 0,
 force: bool = true,
 detailed_stats: bool,
@@ -142,13 +138,11 @@ drawn: ?Layers = null,
 menu_text: [Modes.max_menu_items][menu_line_len]u8 = undefined,
 menu_lines: [Modes.max_menu_items + 1][]const u8,
 menu_header: [menu_header_len]u8 = undefined,
-present_cost_ns: i96 = 0,
 dimmed: ?bool = null,
 dim_buf: std.ArrayList(u8) = .empty,
 buf: std.Io.Writer.Allocating,
 
 pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time.Clock, output: Output, cfg: Config) !Viewer {
-    if (cfg.present_fps) |fps| std.debug.assert(fps > 0);
     var v: Viewer = .{
         .gpa = gpa,
         .renderer = try .init(gpa, io, choice, .{}),
@@ -159,8 +153,6 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time
         .status_row = undefined,
         .window_cols = undefined,
         .cell_px = choice.cell_px,
-        .period_ns = if (cfg.present_fps) |fps| periodOf(fps) else null,
-        .next_present_ns = clock.now(),
         .detailed_stats = cfg.detailed_stats,
         .status_layout = cfg.layout,
         .icons = cfg.icons,
@@ -169,10 +161,6 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time
     };
     v.setWindow(cfg.window);
     return v;
-}
-
-pub fn periodOf(fps: f64) i96 {
-    return @intFromFloat(@max(1, @round(std.time.ns_per_s / fps)));
 }
 
 const MenuText = struct {
@@ -264,30 +252,10 @@ fn setWindow(v: *Viewer, ws: caps.WinSize) void {
     }
 }
 
-fn shouldPresent(p: struct {
-    now: i96,
-    next_present_ns: i96,
-    period_ns: ?i96,
-    new_frame: bool,
-    on_schedule: bool,
-    forced: bool,
-}) bool {
-    if (p.forced) return true;
-    if (!p.new_frame) return false;
-    const period = p.period_ns orelse return true;
-    if (p.now < p.next_present_ns) return false;
-    return p.on_schedule or p.now - p.next_present_ns >= period;
-}
-
-pub fn nextPresent(next_ns: i96, now: i96, period_ns: i96) i96 {
-    if (now - next_ns >= period_ns) return now + period_ns;
-    return next_ns + period_ns;
-}
-
 pub fn nextDeadline(v: *const Viewer, src_seq: u64, now: i96) ?i96 {
     if (v.force) return now;
     return time.earliest(
-        if (src_seq == v.presented_seq) null else if (v.period_ns == null) now else v.next_present_ns,
+        if (src_seq == v.presented_seq) null else now,
         if (v.status_row != null) v.next_status_ns else null,
     );
 }
@@ -345,14 +313,7 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     const new_frame = src.seq != v.presented_seq;
     const dim_wanted = src.view.mode == .tui and !src.view.watching;
     const dim_changed = if (v.dimmed) |d| d != dim_wanted else false;
-    var present = shouldPresent(.{
-        .now = now,
-        .next_present_ns = v.next_present_ns,
-        .period_ns = v.period_ns,
-        .new_frame = new_frame,
-        .on_schedule = src.on_schedule,
-        .forced = v.force or dim_changed,
-    });
+    var present = new_frame or v.force or dim_changed;
     const image = v.renderer.fitted(src.frame, v.rect, src.aspect);
     const want = v.place(src, image);
     const layers_changed = if (v.drawn) |d| !d.eql(want) else true;
@@ -386,7 +347,6 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
             stats.presented(now);
         }
         v.presented_seq = src.seq;
-        if (v.period_ns) |period| v.next_present_ns = nextPresent(v.next_present_ns, now, period);
         v.force = false;
     }
     if (layers_changed) {
@@ -398,7 +358,6 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     v.drawn = want;
     if (status_due) try v.drawStatus(w, src, want.overflow, now);
     try v.flush(stats);
-    if (present) v.present_cost_ns = @max(v.clock.now() - t0, 0);
 }
 
 pub fn backdrop(v: *Viewer, frame: Renderer.Frame, aspect: ?f32, panel: Rect, ws: ?caps.WinSize, stats: *Stats) !void {
@@ -490,47 +449,6 @@ fn flush(v: *Viewer, stats: *Stats) !void {
 const testing = std.testing;
 const ms = std.time.ns_per_ms;
 
-test "present rule" {
-    const P = struct {
-        fn at(now: i96, new_frame: bool, on_schedule: bool, forced: bool) bool {
-            return shouldPresent(.{ .now = now, .next_present_ns = 100, .period_ns = 50, .new_frame = new_frame, .on_schedule = on_schedule, .forced = forced });
-        }
-    };
-    try testing.expect(P.at(100, true, true, false));
-    try testing.expect(!P.at(99, true, true, false));
-    try testing.expect(!P.at(500, false, true, false));
-    try testing.expect(!P.at(100, true, false, false));
-    try testing.expect(!P.at(149, true, false, false));
-    try testing.expect(P.at(150, true, false, false));
-    try testing.expect(!P.at(500, false, false, false));
-    try testing.expect(P.at(0, false, false, true));
-}
-
-test "without a rate every new frame is presented when it arrives" {
-    for ([_]bool{ false, true }) |new_frame|
-        try testing.expectEqual(new_frame, shouldPresent(.{ .now = 0, .next_present_ns = 100, .period_ns = null, .new_frame = new_frame, .on_schedule = false, .forced = false }));
-}
-
-test "a core that can't keep up is still presented" {
-    const period: i96 = 16 * ms;
-    var next: i96 = period;
-    var n: usize = 0;
-    var now: i96 = 0;
-    while (now < 1000 * ms) : (now += ms) {
-        if (shouldPresent(.{ .now = now, .next_present_ns = next, .period_ns = period, .new_frame = true, .on_schedule = false, .forced = false })) {
-            n += 1;
-            next = nextPresent(next, now, period);
-        }
-    }
-    try testing.expect(n >= 28 and n <= 32);
-}
-
-test "present deadlines don't drift or burst" {
-    const p: i96 = 16 * ms;
-    try testing.expectEqual(32 * ms, nextPresent(16 * ms, 17 * ms, p));
-    try testing.expectEqual(1000 * ms + p, nextPresent(16 * ms, 1000 * ms, p));
-}
-
 const TestScreen = @import("../testing/TestScreen.zig");
 
 const Harness = struct {
@@ -565,7 +483,6 @@ const Harness = struct {
             .ascii_color = .truecolor,
             .cell_px = .{ .w = 10, .h = 20 },
         }, .{ .custom = .{ .ctx = h, .nowFn = read } }, .{ .ctx = h, .writeFn = write }, .{
-            .present_fps = 60,
             .detailed_stats = detailed,
             .window = .{ .cols = cols, .rows = rows, .px_w = 0, .px_h = 0 },
         });
@@ -605,7 +522,6 @@ fn viewSource(seq: u64, view: Modes.View) Source {
         .frame = .{ .width = 8, .height = 6, .rgb = if (seq >= 2) &test_rgb2 else &test_rgb },
         .seq = seq,
         .aspect = null,
-        .on_schedule = true,
         .status = .{ .rates = .{ .emulated_fps = 60, .presented_fps = 60 }, .speed = .normal, .paused = false, .rebases = 0 },
         .view = view,
         .game = "Test · core 1",
@@ -626,10 +542,8 @@ test "the first update presents; an unchanged frame is not re-sent" {
     try testing.expectEqual(1, h.stats.totals.presented);
     try v.update(testSource(1), &h.stats, 100 * ms);
     try testing.expectEqual(0, h.take().len);
-    try v.update(testSource(2), &h.stats, 5 * ms);
-    try testing.expectEqual(0, h.take().len);
-    try testing.expectEqual(@as(?i96, v.next_present_ns), v.nextDeadline(2, 5 * ms));
-    try v.update(testSource(2), &h.stats, 17 * ms);
+    try testing.expectEqual(@as(?i96, 100 * ms), v.nextDeadline(2, 100 * ms));
+    try v.update(testSource(2), &h.stats, 100 * ms);
     try testing.expectEqual(2, h.stats.totals.presented);
     try testing.expect(h.stats.totals.bytes > 0);
 }
@@ -986,23 +900,19 @@ test "resize clears and repaints into the new window; too small draws nothing" {
     try testing.expectEqual(2, h.stats.totals.presented);
 }
 
-test "a present records its encode time and its whole cost" {
+test "a present records its encode and write time" {
     var h: Harness = .{};
     defer h.deinit();
     var v = try h.viewer(false);
     defer v.deinit(&h.stats);
     h.tick = ms;
-    try testing.expectEqual(@as(i96, 0), v.present_cost_ns);
-
     try v.update(testSource(1), &h.stats, h.t);
     try testing.expectEqual(@as(u64, 1 * ms), h.stats.totals.encode_ns);
     try testing.expectEqual(@as(u64, 1 * ms), h.stats.totals.write_ns);
-    try testing.expectEqual(@as(i96, 4 * ms), v.present_cost_ns);
 
     _ = h.take();
     try v.update(testSource(1), &h.stats, h.t);
     try testing.expectEqualStrings("", h.take());
-    try testing.expectEqual(@as(i96, 4 * ms), v.present_cost_ns);
 }
 
 test "the state menus: a header, each slot's time or empty, empty slots faint in the load menu" {

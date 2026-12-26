@@ -134,7 +134,7 @@ const Shown = struct {
     fn init(cols: u32, rows: u32) Shown {
         var s: Shown = .{
             .e = .init(testing.allocator, .{ .window = .{ .cols = cols, .rows = rows, .px_w = 0, .px_h = 0 } }),
-            .m = .init(.{ .path = .kitty, .of_session = true, .browser = true }),
+            .m = .init(.{ .path = .kitty, .browser = true }),
             .screen = .init(cols, rows),
         };
         s.m.endSession();

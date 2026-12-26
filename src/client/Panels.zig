@@ -123,8 +123,8 @@ fn romsDid(p: *Panels, did: Roms.Did) Done {
     return .{ .closed = did.closed, .quit = did.quit, .controls = did.controls };
 }
 
-pub fn openControls(p: *Panels, origin: Host.Origin, name: []const u8, system: map.System, now: i96) void {
-    const opened = p.controls.open(origin, .{ .running = p.was_running, .name = name, .system = system }, now);
+pub fn openControls(p: *Panels, origin: Host.Origin, name: []const u8, system: map.System) void {
+    const opened = p.controls.open(origin, .{ .running = p.was_running, .name = name, .system = system });
     std.debug.assert(opened.closed == null);
     p.redrawAll();
 }
@@ -142,7 +142,7 @@ pub fn stopWaiting(p: *Panels) void {
 
 pub fn handle(p: *Panels, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error!Done {
     if (p.controls.isOpen()) {
-        const o = p.controls.handle(in, now);
+        const o = p.controls.handle(in);
         if (o.redraw) p.dirty = true;
         if (o.closed == null) return .{ .handoff = o.handoff };
         if (!p.romsOpen()) {

@@ -104,7 +104,7 @@ pub fn run(
             .playable = opts.playable,
             .system = opts.save_system,
             .env = env,
-            .hooks = .{ .ctx = &r, .statusChangedFn = Run.statusChanged, .endFn = Run.end },
+            .hooks = .{ .ctx = &r, .endFn = Run.end },
         }, clock.now(), &why)) {
             r.instance = &instance;
             events.opts.control = &instance.server;
@@ -254,8 +254,6 @@ const Run = struct {
         if (r.instance) |i| i.stop(why);
         r.instance = null;
     }
-
-    fn statusChanged(_: *anyopaque, _: Instance.Change) void {}
 
     fn end(ctx: *anyopaque, why: proto.ExitReason) void {
         const r: *Run = @ptrCast(@alignCast(ctx));

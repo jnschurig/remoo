@@ -515,7 +515,6 @@ test {
     _ = @import("play/Engine.zig");
     _ = @import("play/GameSaves.zig");
     _ = @import("play/Viewer.zig");
-    _ = @import("play/Game.zig");
     _ = @import("play/Terminal.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");

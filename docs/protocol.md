@@ -112,7 +112,7 @@ What the instance runs, and how it is doing.
 | `playable` | Whether a person can play it: true for `play`, the browser and `run --playable`. |
 | `frame_limit`, `progress` | `--frames N`, and how much of it has run, from 0 to 1. Null without one. |
 | `paused` | |
-| `covered` | Another screen (the browser, the controls, the state explorer) is over the game, or a client has a [`panel`](#panel) open, so it doesn't run. |
+| `covered` | A client has a [`panel`](#panel) open over the game (the browser, the controls, the state explorer), so it doesn't run. |
 | `speed` | A multiple of the normal speed, or `"max"`: as fast as it can. |
 | `fps` | Frames run per second, measured. |
 | `uptime` | Seconds since the game started. |
@@ -502,7 +502,7 @@ Makes the connection a **client**: a person's view of the game, not just a scrip
 - From then on it gets [`status` events](#status), the first one right after this reply, and the [`exit` event](#exit).
 - Joining changes neither the pause nor the mode. Joining again only changes `can_play`.
 - It doesn't send frames: use [`attach`](#attach) for that.
-- `invalid_state` once the last client has ended the instance; `unsupported` for a game that runs in its player's own terminal (`play` and the browser).
+- `invalid_state` once the last client has ended the instance.
 - **A connection that ends without `leave`,** however it does, leaves without `end`: its buttons are released, its panel closes, and the game goes on.
 
 ### `leave`

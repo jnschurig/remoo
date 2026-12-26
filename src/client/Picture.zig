@@ -76,7 +76,6 @@ pub fn init(gpa: Allocator, io: Io, choice: caps.Choice, clock: time.Clock, outp
         .dir = cfg.dir,
         .fps = cfg.fps,
         .viewer = try .init(gpa, io, choice, clock, output, .{
-            .present_fps = null,
             .detailed_stats = cfg.detailed_stats,
             .window = cfg.window,
             .layout = cfg.layout,
@@ -125,7 +124,7 @@ fn attach(p: *Picture, r: *Remote, core_fps: f64) Allocator.Error!void {
         };
     }
     const fps = std.math.clamp(p.fps orelse core_fps, schema.min_number, proto.max_fps);
-    p.poll_period_ns = Viewer.periodOf(fps);
+    p.poll_period_ns = @round(std.time.ns_per_s / fps);
     p.attaching = r.ask(.{ .attach = .{ .fps = fps } }) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.Unsupported => null,

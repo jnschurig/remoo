@@ -24,7 +24,6 @@ const registry = @import("../control/registry.zig");
 const rundir = @import("../control/rundir.zig");
 const Events = @import("../play/Events.zig");
 const Terminal = @import("../play/Terminal.zig");
-const Viewer = @import("../play/Viewer.zig");
 const stats_line = @import("../play/stats_line.zig");
 const stdio = @import("../play/stdio.zig");
 const Stats = @import("../play/Stats.zig");
@@ -593,7 +592,7 @@ fn turn(a: *App) !?Closed {
     if (wake.resized) try a.resize();
     const t = a.clock.now();
     if (try a.feedKeys(wake, t)) |closed| return closed;
-    _ = a.term.afterKeys(&a.player.modes, a.player.paused(a.remote()), t, &a.player.fx);
+    a.term.afterKeys(&a.player.modes, t, &a.player.fx);
     return a.act(try a.player.tick(a.remote(), t), t);
 }
 
@@ -932,7 +931,7 @@ fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) ?Closed {
 
 fn logStats(a: *App, s: *const Shown, now: i96) void {
     if (now < a.next_log) return;
-    a.next_log = Viewer.nextPresent(a.next_log, now, std.time.ns_per_s);
+    a.next_log = now + std.time.ns_per_s;
     const st = s.client.stats(now) orelse return;
     var buf: [stats_line.max_len]u8 = undefined;
     log.info("stats: {s}", .{stats_line.format(&buf, st, stats_line.max_len)});

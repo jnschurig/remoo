@@ -1,12 +1,9 @@
 const std = @import("std");
-const time = @import("../time.zig");
 const Pinned = @import("../Pinned.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const keys = @import("../term/keys.zig");
 const caps = @import("../term/caps.zig");
-const host = @import("../libretro/host.zig");
-const Engine = @import("../play/Engine.zig");
 const panel = @import("../ui/panel.zig");
 const map = @import("map.zig");
 const Store = @import("Store.zig");
@@ -20,7 +17,6 @@ const Host = @This();
 pub const Origin = enum { game_mode, tui_mode, browser };
 
 pub const Over = struct {
-    engine: ?*Engine = null,
     running: bool = false,
     name: []const u8,
     system: map.System,
@@ -40,7 +36,6 @@ screen: Screen,
 view: View,
 fx: Screen.Effects = .{},
 origin: Origin = .browser,
-engine: ?*Engine = null,
 was_running: bool = false,
 backdrop_stale: bool = true,
 out: Io.Writer.Allocating,
@@ -76,31 +71,25 @@ pub fn mappings(h: *const Host) map.Mappings {
     return h.store.mappings();
 }
 
-pub fn open(h: *Host, origin: Origin, over: ?Over, t: i96) Outcome {
+pub fn open(h: *Host, origin: Origin, over: ?Over) Outcome {
     h.pinned.assertNotMoved();
     h.origin = origin;
-    h.engine = if (over) |o| o.engine else null;
     h.was_running = if (over) |o| o.running else false;
     h.view.game = if (over) |o| o.name else "";
-    if (h.engine) |e| {
-        h.was_running = !e.paused();
-        if (h.was_running) e.apply(.pause, t);
-        for (0..host.max_ports) |port| e.apply(.{ .set_input = .{ .port = @intCast(port), .buttons = @splat(false) } }, t);
-    }
     log.info("controls opened from {t}{s}", .{ origin, if (h.was_running) ": game paused" else "" });
     h.backdrop_stale = true;
     h.fx.clear();
     const at: ?map.System = if (origin == .browser) null else if (over) |o| o.system else null;
     h.screen.open(at, &h.fx);
-    return h.apply(t);
+    return h.apply();
 }
 
-pub fn handle(h: *Host, in: keys.Input, t: i96) Outcome {
+pub fn handle(h: *Host, in: keys.Input) Outcome {
     h.pinned.assertNotMoved();
     std.debug.assert(h.isOpen());
     h.fx.clear();
     h.screen.handle(in, &h.fx);
-    return h.apply(t);
+    return h.apply();
 }
 
 pub fn resize(h: *Host, cols: u32, rows: u32) void {
@@ -109,7 +98,6 @@ pub fn resize(h: *Host, cols: u32, rows: u32) void {
 }
 
 pub fn gameGone(h: *Host) void {
-    h.engine = null;
     h.was_running = false;
     h.view.game = "";
     h.origin = .browser;
@@ -124,7 +112,7 @@ pub fn draw(h: *Host, behind: ?panel.Behind, ws: ?caps.WinSize) ![]const u8 {
     return h.out.written();
 }
 
-fn apply(h: *Host, t: i96) Outcome {
+fn apply(h: *Host) Outcome {
     var out: Outcome = .{};
     var i: usize = 0;
     while (i < h.fx.len) : (i += 1) switch (h.fx.buf[i]) {
@@ -133,7 +121,7 @@ fn apply(h: *Host, t: i96) Outcome {
             out.redraw = true;
             h.save(sys);
         },
-        .closed => out.closed = h.close(t),
+        .closed => out.closed = h.close(),
         .handoff => |e| out.handoff = e,
     };
     return out;
@@ -147,10 +135,8 @@ fn save(h: *Host, sys: map.System) void {
     };
 }
 
-fn close(h: *Host, t: i96) Origin {
-    if (h.engine) |e| if (h.was_running) e.apply(.@"resume", t);
+fn close(h: *Host) Origin {
     log.info("controls closed: back to {t}{s}", .{ h.origin, if (h.was_running) ", game running" else "" });
-    h.engine = null;
     h.was_running = false;
     return h.origin;
 }
@@ -158,16 +144,12 @@ fn close(h: *Host, t: i96) Origin {
 const testing = std.testing;
 const logs = @import("../testing/logs.zig");
 const ConfigFile = @import("../config/Config.zig");
-const Modes = @import("../play/Modes.zig");
-const lr = @import("libretro");
 
 const Fixture = struct {
     tmp: testing.TmpDir,
     path: []u8,
     cfg: ConfigFile = .{},
     h: Host = undefined,
-    fc: time.FakeClock = .{},
-    engine: Engine = undefined,
 
     fn create() !*Fixture {
         const f = try testing.allocator.create(Fixture);
@@ -190,16 +172,8 @@ const Fixture = struct {
         testing.allocator.destroy(f);
     }
 
-    fn startEngine(f: *Fixture) void {
-        f.engine = .init(f.fc.clock(), .{});
-    }
-
-    fn over(f: *Fixture) Over {
-        return .{ .engine = &f.engine, .name = "test", .system = .retropad };
-    }
-
     fn key(f: *Fixture, e: keys.Event) Outcome {
-        return f.h.handle(.{ .key = e }, f.fc.t);
+        return f.h.handle(.{ .key = e });
     }
 
     fn char(f: *Fixture, c: u21) Outcome {
@@ -215,17 +189,13 @@ const Fixture = struct {
     }
 };
 
-test "a rebind reaches the running core on the next frame, and is saved" {
-    try host.loadTestCore(&.{});
-    defer host.unload();
+const over_game: Over = .{ .running = true, .name = "test", .system = .retropad };
+
+test "a rebind changes the mapping at once, and is saved" {
     var f = try Fixture.create();
     defer f.destroy();
-    f.startEngine();
-    var modes: Modes = .init(.{ .path = .kitty, .mapping = f.h.mapping(.retropad) });
-    var fx: Modes.Effects = .{};
-
-    _ = f.h.open(.game_mode, f.over(), f.fc.t);
-    try testing.expect(f.engine.paused() and f.h.isOpen());
+    _ = f.h.open(.game_mode, over_game);
+    try testing.expect(f.h.isOpen() and f.h.was_running);
     try testing.expectEqual(Screen.Layer.view, f.h.screen.layer);
     try testing.expectEqual(map.System.retropad, f.h.screen.system);
 
@@ -238,76 +208,43 @@ test "a rebind reaches the running core on the next frame, and is saved" {
     defer testing.allocator.free(saved);
     try testing.expect(std.mem.find(u8, saved, "a = \"m\"") != null);
 
-    const c = f.char(' ');
-    try testing.expectEqual(Origin.game_mode, c.closed.?);
-    try testing.expect(!f.h.isOpen() and !f.engine.paused());
-
-    modes.handle(.{ .key = keys.Event.char('m') }, 0, false, &fx);
-    for (fx.slice()) |e| if (e == .engine) f.engine.apply(e.engine, f.fc.t);
-    f.engine.apply(.pause, f.fc.t);
-    f.engine.apply(.step, f.fc.t);
-    _ = try f.engine.tick(f.fc.t, Engine.no_budget);
-    try testing.expectEqual(@as(u16, 1) << lr.RETRO_DEVICE_ID_JOYPAD_A, Engine.coreButtons(0));
+    try testing.expectEqual(Origin.game_mode, f.char(' ').closed.?);
+    try testing.expect(!f.h.isOpen());
 }
 
-test "close resumes only a game that was running; from the browser it opens at the list" {
-    try host.loadTestCore(&.{});
-    defer host.unload();
+test "over a game it opens at its system, and from the browser at the list; closing says where it came from" {
     var f = try Fixture.create();
     defer f.destroy();
-    f.startEngine();
-
-    f.engine.apply(.pause, 0);
-    _ = f.h.open(.tui_mode, f.over(), 0);
+    _ = f.h.open(.tui_mode, over_game);
     try testing.expectEqual(Screen.Layer.view, f.h.screen.layer);
     try testing.expectEqual(null, f.named(.escape).closed);
     try testing.expectEqual(Origin.tui_mode, f.named(.escape).closed.?);
-    try testing.expect(f.engine.paused());
 
-    _ = f.h.open(.browser, f.over(), 0);
-    try testing.expectEqual(Screen.Layer.list, f.h.screen.layer);
-    try testing.expectEqual(Origin.browser, f.char(' ').closed.?);
-    try testing.expect(f.engine.paused());
-
-    _ = f.h.open(.browser, null, 0);
-    try testing.expectEqual(Screen.Layer.list, f.h.screen.layer);
-    try testing.expectEqual(Origin.browser, f.named(.escape).closed.?);
+    for ([_]?Over{ over_game, null }) |over| {
+        _ = f.h.open(.browser, over);
+        try testing.expectEqual(Screen.Layer.list, f.h.screen.layer);
+        try testing.expectEqual(Origin.browser, f.char(' ').closed.?);
+    }
 }
 
-test "opening lets go of every port; Ctrl-C closes, resumes and is handed on" {
-    try host.loadTestCore(&.{});
-    defer host.unload();
+test "Ctrl-C closes and is handed on" {
     var f = try Fixture.create();
     defer f.destroy();
-    f.startEngine();
-    var b: host.Buttons = @splat(false);
-    b[lr.RETRO_DEVICE_ID_JOYPAD_B] = true;
-    f.engine.apply(.{ .set_input = .{ .port = 1, .buttons = b } }, 0);
-    _ = f.h.open(.game_mode, f.over(), 0);
-    f.engine.apply(.step, 0);
-    _ = try f.engine.tick(0, Engine.no_budget);
-    try testing.expectEqual(0, Engine.coreButtons(1));
-
-    const ctrl_c: keys.Event = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
-    const o = f.key(ctrl_c);
+    _ = f.h.open(.game_mode, over_game);
+    const o = f.key(.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } });
     try testing.expectEqual(Origin.game_mode, o.closed.?);
     try testing.expect(o.handoff.?.isCtrlC());
-    try testing.expect(!f.engine.paused());
 }
 
-test "a game unloaded under the screen is left alone; closing goes back to the browser" {
-    try host.loadTestCore(&.{});
-    defer host.unload();
+test "a game that is gone under the screen: closing goes back to the browser" {
     var f = try Fixture.create();
     defer f.destroy();
-    f.startEngine();
-    _ = f.h.open(.game_mode, f.over(), 0);
-    try testing.expect(f.h.was_running);
+    _ = f.h.open(.game_mode, over_game);
     f.h.gameGone();
+    try testing.expect(!f.h.was_running);
+    try testing.expectEqualStrings("", f.h.view.game);
     try testing.expectEqual(null, f.named(.escape).closed);
     try testing.expectEqual(Origin.browser, f.named(.escape).closed.?);
-    try testing.expect(f.engine.paused());
-    try testing.expectEqualStrings("", f.h.view.game);
 }
 
 test "a failed save keeps the change and shows a box" {
@@ -321,7 +258,7 @@ test "a failed save keeps the change and shows a box" {
     const lv = logs.quiet();
     defer logs.restore(lv);
 
-    _ = f.h.open(.browser, null, 0);
+    _ = f.h.open(.browser, null);
     _ = f.named(.enter);
     f.selectRow(.a);
     _ = f.named(.enter);

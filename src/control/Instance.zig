@@ -37,7 +37,6 @@ pub const Config = struct {
     name: ?[]const u8 = null,
     detached: bool = false,
     playable: bool = false,
-    takes_clients: bool = true,
     system: layout.System,
     env: dirs.Env,
     hooks: Hooks,
@@ -45,11 +44,8 @@ pub const Config = struct {
 
 pub const Hooks = struct {
     ctx: *anyopaque,
-    statusChangedFn: *const fn (ctx: *anyopaque, change: Change) void,
     endFn: *const fn (ctx: *anyopaque, why: proto.ExitReason) void,
 };
-
-pub const Change = enum { paused, resumed, stepped, speed };
 
 const Step = struct {
     from: Server.Ref,
@@ -97,7 +93,6 @@ server: Server,
 shm: ?frame_shm.Writer,
 queue: InputQueue = .{},
 players: Players,
-takes_clients: bool,
 steps: [Server.max_clients]?Step = @splat(null),
 file_saves: [Server.max_clients]?Save = @splat(null),
 watches: [Server.max_clients]?Watching = @splat(null),
@@ -113,7 +108,6 @@ shown: u64 = 0,
 published: ?struct { seq: u64, at: proto.ShmFrame } = null,
 publish_failed: bool = false,
 farewell_patience: Io.Duration = .fromMilliseconds(500),
-covered: bool = false,
 same_saves: SameSaves = undefined,
 started_ns: i96,
 now: i96,
@@ -133,7 +127,6 @@ pub fn start(i: *Instance, gpa: Allocator, io: Io, engine: *Engine, saves: *Game
         .server = undefined,
         .shm = null,
         .players = .init(.{ .playable = cfg.playable, .paused = engine.paused() }),
-        .takes_clients = cfg.takes_clients,
         .started_ns = now,
         .now = now,
     };
@@ -297,7 +290,6 @@ pub fn nextDeadline(i: *const Instance) ?i96 {
 }
 
 fn tellClients(i: *Instance, now: i96) void {
-    if (!i.takes_clients) return;
     if (i.saves.notice.take()) |n| {
         i.notice.set("{f}", .{std.unicode.fmtUtf8(n)});
         i.notices +%= 1;
@@ -328,7 +320,7 @@ fn status(i: *const Instance, to: Server.Ref, now: i96) proto.Status {
     return .{
         .mode = i.mode(),
         .paused = e.paused(),
-        .paused_by = if (!e.paused()) null else if (i.covered) .panel else p.pausedBy() orelse .pause,
+        .paused_by = if (!e.paused()) null else p.pausedBy() orelse .pause,
         .speed = .{ .value = e.speed() },
         .aspect_ratio = e.aspect(),
         .core_fps = e.pacer.fps,
@@ -344,17 +336,6 @@ fn mode(i: *const Instance) ?proto.Mode {
     return if (i.players.playable) i.players.mode else null;
 }
 
-pub fn setCovered(i: *Instance, covered: bool, now: i96) void {
-    i.covered = covered;
-    if (!covered) return;
-    if (i.engine.paused()) i.engine.apply(.pause, now);
-    i.settleSteps(.running);
-}
-
-fn isCovered(i: *const Instance) bool {
-    return i.covered or i.players.covered();
-}
-
 fn followPlayers(i: *Instance) void {
     const e = i.engine;
     e.client_input = i.players.input();
@@ -364,7 +345,6 @@ fn followPlayers(i: *Instance) void {
     if (paused == e.paused() and !cuts_step) return;
     e.apply(if (paused) .pause else .@"resume", i.now);
     i.settleSteps(.running);
-    i.changed(if (paused) .paused else .resumed);
 }
 
 fn clientGone(ctx: *anyopaque, who: Server.Ref) void {
@@ -388,7 +368,7 @@ fn settleSteps(i: *Instance, end: enum { running, exiting }) void {
                 .code = .invalid_state,
                 .message = if (end == .exiting)
                     "the instance exits before the step's last frame"
-                else if (i.isCovered())
+                else if (i.players.covered())
                     "the game was covered before the step's last frame"
                 else if (e.paused())
                     "the game was paused again before the step's last frame"
@@ -562,21 +542,17 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
             i.players.pause();
             e.apply(.pause, i.now);
             i.settleSteps(.running);
-            i.changed(.paused);
             return .{ .ok = .{ .pause = i.at() } };
         },
         .@"resume" => {
-            if (i.covered) return refuse(.invalid_state, covered_text);
             i.players.unpause() catch return refuse(.invalid_state, covered_text);
             e.apply(.@"resume", i.now);
             i.settleSteps(.running);
-            i.changed(.resumed);
             return .{ .ok = .{ .@"resume" = i.at() } };
         },
         .step => |a| return i.step(from, a.n),
         .set_speed => |a| {
             e.apply(.{ .set_speed = a.target(e.speed()) }, i.now);
-            i.changed(.speed);
             return .{ .ok = .{ .set_speed = .{ .speed = .{ .value = e.speed() } } } };
         },
         .set_input => |a| {
@@ -631,7 +607,6 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
             return .{ .ok = .{ .detach = .{ .viewers = i.server.viewers() } } };
         },
         .join => |a| {
-            if (!i.takes_clients) return refuse(.unsupported, "this game runs in its player's terminal, so it can't be joined");
             i.players.join(from, a.can_play) catch return refuse(.invalid_state, "the instance is ending");
             log.info("client {d} joined; {d} now", .{ from.number, i.players.count() });
             i.server.setJoined(from, true);
@@ -705,18 +680,13 @@ fn at(i: *const Instance) proto.At {
     return .{ .frame = i.engine.frame_number };
 }
 
-fn changed(i: *Instance, change: Change) void {
-    i.hooks.statusChangedFn(i.hooks.ctx, change);
-}
-
 fn step(i: *Instance, from: Server.Ref, n: u64) Server.Answer {
     const e = i.engine;
-    if (i.isCovered()) return refuse(.invalid_state, covered_text);
+    if (i.players.covered()) return refuse(.invalid_state, covered_text);
     if (!e.paused()) return refuse(.invalid_state, "the game is running; pause it first");
     const begin = e.frame_number + e.pacer.step_credit;
     const target = @min(begin + n, e.frame_limit orelse std.math.maxInt(u64));
     if (target > begin) e.apply(.{ .step_n = target - begin }, i.now);
-    i.changed(.stepped);
     if (target <= e.frame_number) return .{ .ok = .{ .step = i.at() } };
     i.steps[from.slot] = .{ .from = from, .target = target, .cut = e.pacer.steps_cut };
     return .later;
@@ -954,7 +924,7 @@ fn info(i: *Instance, arena: Allocator, from: Server.Ref) Allocator.Error!proto.
         .frame_limit = e.frame_limit,
         .progress = if (e.frame_limit) |n| progress(e.frame_number, n) else null,
         .paused = e.paused(),
-        .covered = i.isCovered(),
+        .covered = i.players.covered(),
         .speed = .{ .value = e.speed() },
         .fps = e.stats().rates(i.now).emulated_fps,
         .uptime = @as(f64, @floatFromInt(@max(i.now - i.started_ns, 0))) / std.time.ns_per_s,
@@ -1014,14 +984,12 @@ const Fixture = struct {
     i: Instance = undefined,
     loop: Client.Loop = undefined,
     diag: host.Diagnostic = .{},
-    changes: std.ArrayList(Change) = .empty,
     kills: u32 = 0,
     quits: u32 = 0,
     ticking: bool = true,
     budget: u64 = 4 * ms,
     system: layout.System = undefined,
     playable: bool = false,
-    takes_clients: bool = true,
 
     const Options = struct {
         name: ?[]const u8 = null,
@@ -1030,7 +998,6 @@ const Fixture = struct {
         system: layout.System = .snes,
         saves: enum { off, on, read_only } = .off,
         playable: bool = false,
-        takes_clients: bool = true,
         core: []const env.Override = &.{},
     };
 
@@ -1055,7 +1022,6 @@ const Fixture = struct {
             try f.saves.start(f.fc.t);
         }
         f.playable = o.playable;
-        f.takes_clients = o.takes_clients;
         try f.begin(o.name);
     }
 
@@ -1064,10 +1030,9 @@ const Fixture = struct {
             .kind = .run,
             .name = name,
             .playable = f.playable,
-            .takes_clients = f.takes_clients,
             .system = f.system,
             .env = .{ .temui_runtime_dir = f.dir },
-            .hooks = .{ .ctx = f, .statusChangedFn = noteChange, .endFn = noteEnd },
+            .hooks = .{ .ctx = f, .endFn = noteEnd },
         }, f.fc.t, &f.diag);
         f.loop = .{ .server = &f.i.server, .ctx = f, .turnFn = turn };
     }
@@ -1081,14 +1046,8 @@ const Fixture = struct {
         if (f.loop.server != null) f.stop(.kill);
         f.saves.close();
         host.unload();
-        f.changes.deinit(testing.allocator);
         testing.allocator.free(f.dir);
         f.tmp.cleanup();
-    }
-
-    fn noteChange(ctx: *anyopaque, change: Change) void {
-        const f: *Fixture = @ptrCast(@alignCast(ctx));
-        f.changes.append(testing.allocator, change) catch @panic("out of memory");
     }
 
     fn noteEnd(ctx: *anyopaque, why: proto.ExitReason) void {
@@ -1242,7 +1201,6 @@ test "pause, resume, step and speed" {
     var c = try f.client();
     defer c.close();
     try c.ask("{\"id\":1,\"cmd\":\"step\",\"n\":1}", "{\"id\":1,\"ok\":false,\"error\":{\"code\":\"invalid_state\",\"message\":\"the game is running; pause it first\"}}");
-    try testing.expectEqual(0, f.changes.items.len);
     try c.ask("{\"id\":2,\"cmd\":\"pause\"}", "{\"id\":2,\"ok\":true,\"result\":{\"frame\":0}}");
     try testing.expect(f.engine.paused());
     f.ticking = true;
@@ -1254,7 +1212,6 @@ test "pause, resume, step and speed" {
     f.ticking = false;
     try c.ask("{\"id\":6,\"cmd\":\"resume\"}", "{\"id\":6,\"ok\":true,\"result\":{\"frame\":10}}");
     try testing.expect(!f.engine.paused());
-    try testing.expectEqualSlices(Change, &.{ .paused, .stepped, .speed, .speed, .resumed }, f.changes.items);
 }
 
 test "input: for the next frame or a later one, not a past one" {
@@ -1300,9 +1257,9 @@ test "steps of two clients follow each other" {
     try a.expect("{\"id\":1,\"ok\":true,\"result\":{\"frame\":1");
 }
 
-test "a step cut short says so: by a pause, a resume, a cover, the end" {
+test "a step cut short says so: by a pause, a resume, the end" {
     const long = "{\"id\":1,\"cmd\":\"step\",\"n\":1000000}";
-    const Cut = enum { pause, resumed, player, covered, stopped };
+    const Cut = enum { pause, resumed, player, stopped };
     for (std.enums.values(Cut)) |how| {
         var f: Fixture = undefined;
         try f.init(.{});
@@ -1327,12 +1284,6 @@ test "a step cut short says so: by a pause, a resume, a cover, the end" {
                 f.engine.apply(.pause, f.fc.t);
                 f.engine.apply(.step, f.fc.t);
                 break :why "the game was paused again";
-            },
-            .covered => why: {
-                f.i.setCovered(true, f.fc.t);
-                f.ticking = false;
-                try testing.expectEqual(null, f.engine.nextDeadline(f.fc.t));
-                break :why "the game was covered";
             },
             .stopped => why: {
                 f.stop(.kill);
@@ -1361,12 +1312,13 @@ test "a client that leaves during its step takes nobody's answer along" {
 
 test "covered: nothing runs, everything else answers" {
     var f: Fixture = undefined;
-    try f.init(.{ .saves = .on });
+    try f.init(.{ .playable = true, .saves = .on });
     defer f.deinit();
+    var a = try joined(&f);
+    defer a.close();
     var c = try f.client();
     defer c.close();
-    f.i.setCovered(true, f.fc.t);
-    f.ticking = false;
+    try a.ask("{\"id\":1,\"cmd\":\"panel\",\"open\":true}", "{\"id\":1,\"ok\":true,\"result\":{\"open\":true,\"paused\":true}}");
     const refused = "\"ok\":false,\"error\":{\"code\":\"invalid_state\",\"message\":\"" ++ covered_text ++ "\"}}";
     try c.ask("{\"id\":1,\"cmd\":\"step\",\"n\":1}", "{\"id\":1," ++ refused);
     try c.ask("{\"id\":2,\"cmd\":\"resume\"}", "{\"id\":2," ++ refused);
@@ -1377,8 +1329,7 @@ test "covered: nothing runs, everything else answers" {
     try c.ask("{\"id\":5,\"cmd\":\"set_speed\",\"speed\":2}", "{\"id\":5,\"ok\":true,\"result\":{\"speed\":2}}");
     try c.ask("{\"id\":6,\"cmd\":\"set_input\",\"port\":0,\"buttons\":[]}", "{\"id\":6,\"ok\":true,\"result\":{\"frame\":1}}");
     try f.askf(&c, "{{\"id\":8,\"cmd\":\"save_state\",\"slot\":1}}", .{}, "\"ok\":true");
-    f.i.setCovered(false, f.fc.t);
-    f.ticking = true;
+    try a.ask("{\"id\":2,\"cmd\":\"panel\",\"open\":false}", "{\"id\":2,\"ok\":true,\"result\":{\"open\":false,\"paused\":true}}");
     try c.ask("{\"id\":7,\"cmd\":\"step\",\"n\":1}", "{\"id\":7,\"ok\":true,\"result\":{\"frame\":1}}");
 }
 
@@ -1476,7 +1427,6 @@ test "set_mode: TUI mode pauses, game mode resumes what it paused, for every cli
     try testing.expect(!f.engine.paused());
     try a.ask("{\"id\":2,\"cmd\":\"set_mode\",\"mode\":\"tui\",\"stay_paused\":true}", "{\"id\":2," ++ tui);
     try a.ask("{\"id\":3,\"cmd\":\"set_mode\",\"mode\":\"game\"}", "{\"id\":3,\"ok\":true,\"result\":{\"mode\":\"game\",\"paused\":true}}");
-    try testing.expectEqualSlices(Change, &.{ .paused, .resumed, .paused }, f.changes.items);
 
     var script = try f.client();
     defer script.close();
@@ -1573,7 +1523,7 @@ test "panel: covers the game until it closes or its client is gone" {
     try testing.expect(f.engine.paused());
     a.close();
     try waitForPlayers(&f, 1);
-    try testing.expect(!f.engine.paused() and !f.i.isCovered());
+    try testing.expect(!f.engine.paused() and !f.i.players.covered());
 }
 
 const event_start = "{\"event\":\"status\",";
@@ -1940,16 +1890,6 @@ test "a watch-only session can be joined, but not played" {
     try testing.expect(!f.engine.paused());
     try c.ask("{\"id\":5,\"cmd\":\"pause\"}", "{\"id\":5,\"ok\":true,\"result\":{\"frame\":0}}");
     try c.ask("{\"id\":6,\"cmd\":\"leave\",\"end\":true}", "{\"id\":6,\"ok\":true,\"result\":{\"ended\":true,\"clients\":0}}");
-}
-
-test "a game in its player's own terminal can't be joined" {
-    var f: Fixture = undefined;
-    try f.init(.{ .playable = true, .takes_clients = false });
-    defer f.deinit();
-    var c = try f.client();
-    defer c.close();
-    try c.send("{\"id\":1,\"cmd\":\"join\"}\n");
-    try c.expect("{\"id\":1,\"ok\":false,\"error\":{\"code\":\"unsupported\"");
 }
 
 test "kill: refused for a client that has joined without taking frames, too" {

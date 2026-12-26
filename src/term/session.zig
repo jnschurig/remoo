@@ -917,7 +917,7 @@ test "graceful SIGTERM: recorded, wakes the loop, then the re-raise ends by it" 
     try testing.expectEqualStrings(string_terminator ++ leave_alt, r.term);
 }
 
-test "graceful termination: a core's interrupted syscalls restart" {
+test "graceful termination: interrupted syscalls restart" {
     if (is_windows) return error.SkipZigTest;
     var tb: [256]u8 = undefined;
     var wb: [64]u8 = undefined;

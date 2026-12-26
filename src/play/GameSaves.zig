@@ -24,7 +24,6 @@ gpa: std.mem.Allocator,
 io: std.Io,
 notice: *Notice,
 saving: ?Saving = null,
-slot_times: [9]States.Slot = @splat(.empty),
 results: std.ArrayList(Result) = .empty,
 exports: std.ArrayList(Export) = .empty,
 
@@ -467,7 +466,7 @@ pub fn loadStartState(gs: *GameSaves, st: StartState, diag: *host.Diagnostic) er
     gs.notice.set("{s}", .{States.loadedText(&nb, st.arg, &l)});
 }
 
-pub fn statesOrNotice(gs: *GameSaves, verb: []const u8) ?*States {
+fn statesOrNotice(gs: *GameSaves, verb: []const u8) ?*States {
     if (gs.saving) |*s| if (s.states) |*st| return st;
     gs.sayNowhere(verb, error.SavingOff);
     return null;
@@ -705,17 +704,11 @@ pub fn sramPath(gs: *const GameSaves) ?[]const u8 {
     return s.sram_path;
 }
 
-pub fn readSlots(gs: *GameSaves) void {
-    gs.slot_times = @splat(.empty);
-    const s = if (gs.saving) |*x| x else return;
-    const st = if (s.states) |*x| x else return;
-    gs.slot_times = st.slotTimes();
-}
-
 const testing = std.testing;
 const lr = @import("libretro");
 const logs = @import("../testing/logs.zig");
 const testcore = @import("testcore_spec");
+const env = @import("../libretro/env.zig");
 
 const test_rom = "/r/Game.sfc";
 const test_sram = "saves/other/Game.srm";
@@ -729,6 +722,7 @@ const Harness = struct {
     engine: Engine = undefined,
     fake: Guard.FakeOthers = .{},
     around: ?Guard.Around = null,
+    options: []const env.Override = &.{},
 
     fn init(h: *Harness) !void {
         h.* = .{ .tmp = testing.tmpDir(.{}), .dir = undefined };
@@ -751,7 +745,7 @@ const Harness = struct {
 
     fn start(h: *Harness, sc: Config) !void {
         host.unload();
-        try host.loadTestCore(&.{});
+        try host.loadTestCore(h.options);
         var in_dir = sc;
         in_dir.dir = h.dir;
         const core_dir = try h.gs.open(in_dir, test_rom);
@@ -791,6 +785,10 @@ const Harness = struct {
     fn hasResume(h: *Harness) bool {
         h.tmp.dir.access(testing.io, "d/" ++ test_states ++ "resume.state", .{}) catch return false;
         return true;
+    }
+
+    fn resumeState(h: *Harness, comptime ext: []const u8) ![]u8 {
+        return h.tmp.dir.readFileAlloc(testing.io, "d/" ++ test_states ++ "resume.state" ++ ext, testing.allocator, .limited(1 << 20));
     }
 
     fn end(h: *Harness) void {
@@ -835,6 +833,181 @@ fn run(n: usize) !void {
 
 fn counter() u32 {
     return testcore.sramFrames(host.memory(lr.RETRO_MEMORY_SAVE_RAM).?);
+}
+
+const plays: Config = .{ .dir = null, .system = .other, .load_resume = true, .write_resume = true };
+
+test "SRAM is there before the first frame; an autosave writes once per change, and keeps the old file as .srm.bak" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    try h.tmp.dir.createDirPath(testing.io, "d/saves/other");
+    try h.putSram(500);
+    try h.start(plays);
+    try testing.expectEqual(500, counter());
+    try run(1);
+    const due = h.gs.nextCheck().?;
+    h.turn(due - 1);
+    try testing.expectEqual(500, (try h.sramOnDisk()).?);
+    h.turn(due);
+    try testing.expectEqual(501, (try h.sramOnDisk()).?);
+    const seq = h.gs.saving.?.sram.?.seq;
+    h.turn(h.gs.nextCheck().?);
+    try testing.expectEqual(seq, h.gs.saving.?.sram.?.seq);
+    try testing.expect(h.notice.take() == null);
+    const bak = try h.tmp.dir.readFileAlloc(testing.io, "d/" ++ test_sram ++ ".bak", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(bak);
+    try testing.expectEqual(500, testcore.sramFrames(bak));
+}
+
+test "a failed SRAM write shows a notice and is retried at the next check" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    try h.start(plays);
+    try run(1);
+    try h.tmp.dir.deleteTree(testing.io, "d/saves/other");
+    try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "d/saves/other", .data = "" });
+    h.turn(h.gs.nextCheck().?);
+    try testing.expectStringStartsWith(h.notice.take().?, "Couldn't save SRAM");
+    try h.tmp.dir.deleteFile(testing.io, "d/saves/other");
+    h.turn(h.gs.nextCheck().?);
+    try testing.expectEqual(1, (try h.sramOnDisk()).?);
+}
+
+test "a core without SRAM has no autosave and writes no file" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    h.options = &.{.{ .key = testcore.sram_key, .value = "off" }};
+    try h.start(plays);
+    try testing.expect(h.gs.saving.?.sram == null and h.gs.saving.?.next_check == null);
+    try run(2);
+    h.end();
+    try testing.expectEqual(null, try h.sramOnDisk());
+}
+
+test "an unusable save directory turns saving off with a notice" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "d", .data = "" });
+    try h.start(plays);
+    try testing.expect(h.gs.saving == null);
+    try testing.expectStringStartsWith(h.notice.take().?, "Saving is off");
+}
+
+test "a load while paused shows the state and leaves it exact" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    try h.start(plays);
+    try run(2);
+    h.gs.save(.quick);
+    try run(3);
+    h.engine.apply(.pause, 0);
+    const seq = h.engine.frameSeq();
+    h.gs.load(.quick, &h.engine);
+    try testing.expectEqual(seq + 1, h.engine.frameSeq());
+    try testing.expectEqual(2, counter());
+}
+
+test "the resume state is loaded at the next start, over the SRAM; it stays, and the next one keeps it as .bak" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    try h.start(plays);
+    try run(3);
+    h.gs.writeResume();
+    try run(3);
+    h.gs.writeSram();
+    h.gs.close();
+    try testing.expectEqual(6, (try h.sramOnDisk()).?);
+
+    try h.start(plays);
+    h.gs.loadResume();
+    try testing.expectEqual(3, counter());
+    try testing.expectEqualStrings("Resumed", h.notice.take().?);
+    const first = try h.resumeState("");
+    defer testing.allocator.free(first);
+    try run(1);
+    h.gs.writeResume();
+    h.gs.settle();
+    const bak = try h.resumeState(".bak");
+    defer testing.allocator.free(bak);
+    try testing.expectEqualSlices(u8, first, bak);
+}
+
+test "a resume state that fails its checks is left as it is, and the game starts fresh with a notice" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    try h.tmp.dir.createDirPath(testing.io, "d/" ++ test_states);
+    try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "d/" ++ test_states ++ "resume.state", .data = "not a state" });
+    try h.start(plays);
+    h.gs.loadResume();
+    try testing.expectEqual(0, counter());
+    try testing.expectEqualStrings("Can't load the resume state: not a temui save state; starting fresh", h.notice.take().?);
+    const left = try h.resumeState("");
+    defer testing.allocator.free(left);
+    try testing.expectEqualStrings("not a state", left);
+}
+
+test "saves.resume off, or a core without save states: no resume state" {
+    for ([_]struct { on: bool, options: []const env.Override }{
+        .{ .on = false, .options = &.{} },
+        .{ .on = true, .options = &.{.{ .key = testcore.serialize_key, .value = "off" }} },
+    }) |case| {
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        h.options = case.options;
+        var sc = plays;
+        sc.load_resume = case.on;
+        sc.write_resume = case.on;
+        try h.start(sc);
+        try run(1);
+        h.end();
+        try testing.expect(!h.hasResume());
+        try testing.expectEqual(1, (try h.sramOnDisk()).?);
+    }
+}
+
+test "--state loads by its name or path, and leaves the resume state as it is" {
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    try h.start(plays);
+    try run(3);
+    h.gs.save(.{ .slot = 3 });
+    try run(2);
+    h.gs.writeResume();
+    h.gs.close();
+    _ = h.notice.take();
+    const before = try h.resumeState("");
+    defer testing.allocator.free(before);
+    const file = try h.path("d/" ++ test_states ++ "slot3.state");
+    defer testing.allocator.free(file);
+    for ([_]struct { layout.StateArg, []const u8 }{
+        .{ .{ .which = .{ .slot = 3 } }, "Loaded slot 3" },
+        .{ .{ .path = file }, "Loaded slot3.state" },
+    }) |case| {
+        try h.start(plays);
+        var diag: host.Diagnostic = .{};
+        try h.gs.loadStartState(.{ .path = file, .arg = case[0] }, &diag);
+        try testing.expectEqual(3, counter());
+        try testing.expectEqualStrings(case[1], h.notice.take().?);
+        h.gs.close();
+    }
+    const after = try h.resumeState("");
+    defer testing.allocator.free(after);
+    try testing.expectEqualSlices(u8, before, after);
 }
 
 test "read-only: starts without the user's SRAM, reads their states, writes nothing" {
