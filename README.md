@@ -345,8 +345,8 @@ return {
 | `input.quick_save`, `input.quick_load` | `"ctrl-s"`, `"ctrl-l"` | Quick save and quick load, in game and TUI mode: a Ctrl chord or `f1`–`f12`, different from the leader, the mode key and each other |
 | `audio.volume` | `"last"` | `"last"`: the volume and mute from the last run. A number 0–100: start there, unmuted (changes are still remembered, for `"last"`) |
 | `audio.step` | `20` | Percent per volume up or down press, 1–100; the volume stops at 0 and 100 |
-| `audio.buffer_ms` | `64` | Milliseconds of sound kept buffered, 1–200. Less is a shorter delay; more survives longer hiccups. If the detailed stats count underruns, raise it. Below about half of `audio.period_ms` the sound can't play without gaps |
-| `audio.period_ms` | `10` | Milliseconds of sound the device is asked to take at a time, 1–20; it may take another amount |
+| `audio.buffer_ms` | `24` | Milliseconds of sound kept buffered, 1–200. Less is a shorter delay; more survives longer hiccups. If the detailed stats count underruns, raise it. Below about half of `audio.period_ms` the sound can't play without gaps |
+| `audio.period_ms` | `5` | Milliseconds of sound the device is asked to take at a time, 1–20; it may take another amount |
 | `video.renderer` | `"auto"` | `kitty`, `halfblock`, `ascii` or `auto`; or a table of terminal = renderer with an optional `default`, matched case-insensitively on the terminal's name (XTVERSION, else `TERM_PROGRAM`) |
 | `video.present_fps` | the core's fps | Draw at most this many frames per second: a number, or a table of system = number (`snes`, `nes`, `gb`, `retropad`) with an optional `default`, such as `{ snes = 60.1, nes = 60.1 }` |
 | `emulation.speed` | `1` | Starting speed: a multiple such as `0.25` or `4`, or `"max"` |

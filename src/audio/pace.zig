@@ -1,7 +1,7 @@
 const std = @import("std");
 
-pub const default_buffer_ms = 64;
-pub const default_period_ms = 10;
+pub const default_buffer_ms = 24;
+pub const default_period_ms = 5;
 
 pub fn target(rate: u32, buffer_ms: u32) usize {
     return (@as(usize, rate) * buffer_ms + 999) / 1000;

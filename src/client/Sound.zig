@@ -258,10 +258,17 @@ pub fn summary(s: *const Sound, w: *Io.Writer) Io.Writer.Error!void {
 pub fn stats(s: *const Sound) ?stats_line.Audio {
     const o = s.output orelse return null;
     return .{
-        .delay_ms = @intCast(@min(o.delayNs() / std.time.ns_per_ms, std.math.maxInt(u32))),
+        .delay_ms = @trunc(@min(s.delayS(o) * std.time.ms_per_s, std.math.maxInt(u32))),
         .underruns = s.underruns,
         .overruns = o.main.overruns,
     };
+}
+
+fn delayS(s: *const Sound, o: *const Output) f64 {
+    if (!s.playing) return @as(f64, @floatFromInt(o.delayNs())) / std.time.ns_per_s;
+    const device: f64 = if (o.device) |*d| @floatFromInt(d.info.bufferFrames()) else 0;
+    const half_frame = @as(f64, @floatFromInt(s.frame_samples)) / o.core_rate / 2;
+    return half_frame + (s.follower.fill + device) / @as(f64, @floatFromInt(o.rate));
 }
 
 const testing = std.testing;
@@ -373,6 +380,16 @@ test "the buffered sound stays within a frame and a period of the setting" {
         try testing.expectEqual(0, m.s.underruns);
         try testing.expectEqual(0, m.s.restarts);
         try testing.expectEqual(0, m.s.output.?.main.overruns);
+    }
+}
+
+test "the reported delay is the average, whenever it is read" {
+    var m: Sim = try .init(.{ .buffer_ms = 30 });
+    defer m.s.deinit();
+    try m.run(10);
+    for (0..20) |_| {
+        try m.run(0.007);
+        try testing.expectApproxEqAbs(30 + 1000.0 / 120.0, @as(f64, @floatFromInt(m.s.stats().?.delay_ms)), 3);
     }
 }
 

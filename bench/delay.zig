@@ -19,12 +19,33 @@ const retry_ns = 500 * ms;
 const warmup = 10;
 
 pub const Through = enum { play, attach };
+pub const Audio = enum { both, on, off };
 
 pub const Options = struct {
     through: Through = .play,
     temui: ?[:0]const u8 = null,
     rounds: u32 = 5,
     presses: u32 = 100,
+    audio: Audio = .both,
+    buffer_ms: ?u8 = null,
+    period_ms: ?u8 = null,
+};
+
+pub const Sound = struct {
+    device_period_ms: f64,
+    device_buffer_ms: f64,
+    underruns: u64 = 0,
+    overruns: u64 = 0,
+    settled: Settled = .{},
+    delay_mean_ms: f64 = 0,
+    delay_min_ms: f64 = 0,
+    delay_max_ms: f64 = 0,
+};
+
+pub const Settled = struct {
+    seconds: u64 = 0,
+    underruns: u64 = 0,
+    restarts: ?u64 = null,
 };
 
 pub const Result = struct {
@@ -41,6 +62,9 @@ pub const Result = struct {
     max_ms: f64,
     round_median_min_ms: f64,
     round_median_max_ms: f64,
+    buffer_ms: ?u8 = null,
+    period_ms: ?u8 = null,
+    sound: ?Sound = null,
 };
 
 const flash_text = std.fmt.comptimePrint("\x1b[38;2;{d};{d};{d}m", .{ testcore.flash_rgb[0], testcore.flash_rgb[1], testcore.flash_rgb[2] });
@@ -86,13 +110,23 @@ pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer)
     const medians = try gpa.alloc([2]f64, o.rounds);
     defer gpa.free(medians);
     var opened = [2]bool{ true, true };
+    var sound: SoundLog = .{};
 
     for (0..o.rounds) |round| {
         for (0..2) |k| {
             const audio = (round + k) % 2 == 1;
+            if (o.audio == (if (audio) Audio.off else Audio.on)) continue;
             const i = @intFromBool(audio);
             const mine = samples[i][round * o.presses ..][0..o.presses];
-            opened[i] = try measure(gpa, io, .{ .exe = exe, .root = root, .audio = audio, .through = o.through }, mine) and opened[i];
+            opened[i] = try measure(gpa, io, .{
+                .exe = exe,
+                .root = root,
+                .audio = audio,
+                .through = o.through,
+                .buffer_ms = o.buffer_ms,
+                .period_ms = o.period_ms,
+                .count_restarts = o.audio == .on,
+            }, mine, &sound) and opened[i];
             const sorted = try gpa.dupe(i96, mine);
             defer gpa.free(sorted);
             std.mem.sortUnstable(i96, sorted, {}, std.sort.asc(i96));
@@ -101,6 +135,7 @@ pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer)
     }
 
     for (samples, 0..) |s, i| {
+        if (o.audio == (if (i == 1) Audio.off else Audio.on)) continue;
         std.mem.sortUnstable(i96, s, {}, std.sort.asc(i96));
         var low = medians[0][i];
         var high = medians[0][i];
@@ -120,12 +155,23 @@ pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer)
             .max_ms = toMs(s[s.len - 1]),
             .round_median_min_ms = low,
             .round_median_max_ms = high,
+            .buffer_ms = if (i == 1) o.buffer_ms else null,
+            .period_ms = if (i == 1) o.period_ms else null,
+            .sound = if (i == 1) sound.result(o.audio == .on) else null,
         };
         std.log.info("delay: {f}", .{std.json.fmt(res, .{})});
         try out.print("{s:<10} {d:>8.2} {d:>8.2} {d:>8.2} {d:>8.2}   {d:.2} to {d:.2}{s}\n", .{
             if (res.audio) "audio" else "no audio",                              res.min_ms, res.median_ms, res.p95_ms, res.max_ms, low, high,
             if (res.audio and !res.device_opened) "  (no audio device)" else "",
         });
+        if (res.sound) |a| {
+            try out.print("{s:<10} {d} underruns, {d} overruns; device period {d:.1} ms", .{ "sound", a.underruns, a.overruns, a.device_period_ms });
+            if (a.settled.seconds > 0) try out.print("; settled for {d} s: delay {d:.1} ms ({d:.0} to {d:.0}), {d} underruns", .{
+                a.settled.seconds, a.delay_mean_ms, a.delay_min_ms, a.delay_max_ms, a.settled.underruns,
+            });
+            if (a.settled.restarts) |n| try out.print(", {d} restarts", .{n});
+            try out.writeByte('\n');
+        }
         if (jw) |w| {
             try std.json.Stringify.value(res, .{}, w);
             try w.writeByte('\n');
@@ -134,9 +180,81 @@ pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer)
     }
 }
 
-const Target = struct { exe: [:0]const u8, root: []const u8, audio: bool, through: Through };
+const Target = struct {
+    exe: [:0]const u8,
+    root: []const u8,
+    audio: bool,
+    through: Through,
+    buffer_ms: ?u8 = null,
+    period_ms: ?u8 = null,
+    count_restarts: bool = false,
+};
 
-fn measure(gpa: Allocator, io: Io, t: Target, out: []i96) !bool {
+const SoundLog = struct {
+    sound: ?Sound = null,
+    restarts: u64 = 0,
+    delay_sum: f64 = 0,
+
+    const settling = 10;
+
+    fn read(l: *SoundLog, text: []const u8) !void {
+        var seconds: usize = 0;
+        var before: ?u64 = null;
+        var summed = false;
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| {
+            if (after(line, "info(audio): opened ")) |rest| {
+                if (l.sound == null) l.sound = .{
+                    .device_period_ms = try number(f64, rest, " frames (", " ms) x "),
+                    .device_buffer_ms = try number(f64, rest, " (buffer ", " ms)"),
+                };
+            } else if (after(line, "sound starts over: ") != null) {
+                if (before != null) l.restarts += 1;
+            } else if (after(line, "summary: audio: ")) |rest| {
+                const s = if (l.sound) |*s| s else continue;
+                const n = try number(u64, rest, " Hz, ", " underruns");
+                s.underruns += n;
+                if (before) |b| s.settled.underruns += n - b;
+                s.overruns += try number(u64, rest, " underruns, ", " overruns");
+                summed = true;
+            } else if (after(line, "info(play): stats: ")) |rest| {
+                const s = if (l.sound) |*s| s else continue;
+                if (std.mem.find(u8, rest, "audio ") == null) continue;
+                seconds += 1;
+                if (seconds < settling) continue;
+                if (before == null) {
+                    before = try number(u64, rest, " ms · ", " underruns");
+                    continue;
+                }
+                const d = try number(f64, rest, "audio ", " ms");
+                s.delay_min_ms = if (s.settled.seconds == 0) d else @min(s.delay_min_ms, d);
+                s.delay_max_ms = @max(s.delay_max_ms, d);
+                s.settled.seconds += 1;
+                l.delay_sum += d;
+            }
+        }
+        if (l.sound != null and !summed) return error.NoAudioSummary;
+    }
+
+    fn result(l: *const SoundLog, count_restarts: bool) ?Sound {
+        var s = l.sound orelse return null;
+        s.delay_mean_ms = l.delay_sum / @as(f64, @floatFromInt(@max(s.settled.seconds, 1)));
+        s.settled.restarts = if (count_restarts) l.restarts else null;
+        return s;
+    }
+
+    fn after(line: []const u8, what: []const u8) ?[]const u8 {
+        return line[(std.mem.find(u8, line, what) orelse return null) + what.len ..];
+    }
+
+    fn number(T: type, text: []const u8, before: []const u8, behind: []const u8) !T {
+        const rest = after(text, before) orelse return error.BadLogLine;
+        const digits = rest[0 .. std.mem.find(u8, rest, behind) orelse return error.BadLogLine];
+        return if (T == f64) std.fmt.parseFloat(f64, digits) else std.fmt.parseInt(T, digits, 10);
+    }
+};
+
+fn measure(gpa: Allocator, io: Io, t: Target, out: []i96, sound: *SoundLog) !bool {
     const log_path = try gpa.printSentinel("{s}/temui.log", .{t.root}, 0);
     defer gpa.free(log_path);
     Io.Dir.cwd().deleteFile(io, log_path) catch |err| if (err != error.FileNotFound) return err;
@@ -153,7 +271,9 @@ fn measure(gpa: Allocator, io: Io, t: Target, out: []i96) !bool {
     pty.end();
     const text = try Io.Dir.cwd().readFileAlloc(io, log_path, gpa, .limited(16 << 20));
     defer gpa.free(text);
-    return std.mem.find(u8, text, "info(audio): opened ") != null;
+    if (std.mem.find(u8, text, "info(audio): opened ") == null) return false;
+    try sound.read(text);
+    return true;
 }
 
 const Session = struct {
@@ -253,8 +373,12 @@ const Pty = struct {
         const what: []const [:0]const u8 = if (session) |id| &.{ "attach", id } else &.{
             "play", rom, "--core", core, "--option", testcore.flash_key ++ "=on", "--option", testcore.tone_key ++ "=off",
         };
+        var settings: std.ArrayList([:0]const u8) = .empty;
+        if (t.buffer_ms) |v| try settings.appendSlice(arena, &.{ "--audio.buffer_ms", try arena.printSentinel("{d}", .{v}, 0) });
+        if (t.period_ms) |v| try settings.appendSlice(arena, &.{ "--audio.period_ms", try arena.printSentinel("{d}", .{v}, 0) });
+        if (t.count_restarts) try settings.appendSlice(arena, &.{ "--log.level", "debug" });
         const args = try std.mem.concat(arena, [:0]const u8, &.{
-            &.{t.exe}, what, &.{ "--renderer", "ascii", "--keyboard", "kitty", "--no-config", "--log-file", log_path },
+            &.{t.exe}, what, &.{ "--renderer", "ascii", "--keyboard", "kitty", "--no-config", "--log-file", log_path }, settings.items,
         });
         const argv = try arena.allocSentinel(?[*:0]const u8, args.len + @intFromBool(!t.audio), null);
         for (args, argv[0..args.len]) |a, *p| p.* = a.ptr;
@@ -384,6 +508,34 @@ test "phases spread evenly over a frame, however many there are" {
             try testing.expect(q <= n / 4 + 2);
         }
     }
+}
+
+test "sound log: counters add up over runs, and only settled seconds count" {
+    const second = "x info(play): stats: pres 60.0 · audio 9 ms · 3 underruns · 0 overruns\n";
+    const settling: [SoundLog.settling][second.len]u8 = @splat(second.*);
+    const run_log = "x info(audio): opened Core Audio device A (b): 48000 Hz, period 240 frames (5.0 ms) x 3 (buffer 15.0 ms)\n" ++
+        "x debug(play): sound starts over: the buffer ran empty\n" ++ @as(*const [SoundLog.settling * second.len]u8, @ptrCast(&settling)) ++
+        \\x info(play): stats: pres 60.0 · audio 30 ms · 3 underruns · 0 overruns
+        \\x debug(play): sound starts over: the buffer ran empty
+        \\x info(play): stats: pres 60.0 · audio 34 ms · 4 underruns · 0 overruns
+        \\x info(play): summary: audio: 48000 Hz, 4 underruns, 2 overruns
+    ;
+    var l: SoundLog = .{};
+    try l.read(run_log);
+    try l.read(run_log);
+    try testing.expectEqualDeep(Sound{
+        .device_period_ms = 5,
+        .device_buffer_ms = 15,
+        .underruns = 8,
+        .overruns = 4,
+        .settled = .{ .seconds = 4, .underruns = 2, .restarts = 2 },
+        .delay_mean_ms = 32,
+        .delay_min_ms = 30,
+        .delay_max_ms = 34,
+    }, l.result(true).?);
+    try testing.expectEqual(null, l.result(false).?.settled.restarts);
+    var cut: SoundLog = .{};
+    try testing.expectError(error.NoAudioSummary, cut.read(run_log[0..200]));
 }
 
 test "percentile uses the nearest rank" {

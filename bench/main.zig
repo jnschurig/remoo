@@ -69,6 +69,9 @@ const usage_text =
     \\  --through <cmd>     play (default), or attach: a client of a detached session
     \\  --rounds <n>        runs without and with audio, in turn (default 5)
     \\  --presses <n>       key presses per run (default 100)
+    \\  --audio <a>         both (default), on or off; on also counts restarts of the sound
+    \\  --buffer-ms <n>     audio.buffer_ms for the runs with audio (1-200)
+    \\  --period-ms <n>     audio.period_ms for the runs with audio (1-20)
     \\
     \\Ctrl-C or q stops a live run; a second Ctrl-C exits at once.
     \\
@@ -94,6 +97,9 @@ const Options = struct {
     presses: u32 = 100,
     temui: ?[:0]const u8 = null,
     through: delay.Through = .play,
+    audio: delay.Audio = .both,
+    buffer_ms: ?u8 = null,
+    period_ms: ?u8 = null,
     interval_ms: f64 = 5,
     term_pids: [8]i32 = undefined,
     term_pid_count: usize = 0,
@@ -160,6 +166,14 @@ fn parse(args: []const [:0]const u8, err_buf: []u8) union(enum) { ok: Options, e
             o.temui = v;
         } else if (std.mem.eql(u8, a, "--through")) {
             o.through = std.meta.stringToEnum(delay.Through, v) orelse return bad;
+        } else if (std.mem.eql(u8, a, "--audio")) {
+            o.audio = std.meta.stringToEnum(delay.Audio, v) orelse return bad;
+        } else if (std.mem.eql(u8, a, "--buffer-ms")) {
+            o.buffer_ms = std.fmt.parseInt(u8, v, 10) catch return bad;
+            if (o.buffer_ms.? < 1 or o.buffer_ms.? > 200) return bad;
+        } else if (std.mem.eql(u8, a, "--period-ms")) {
+            o.period_ms = std.fmt.parseInt(u8, v, 10) catch return bad;
+            if (o.period_ms.? < 1 or o.period_ms.? > 20) return bad;
         } else if (std.mem.eql(u8, a, "--interval-ms")) {
             o.interval_ms = std.fmt.parseFloat(f64, v) catch return bad;
             if (!(o.interval_ms > 0 and o.interval_ms <= 1000)) return bad;
@@ -255,7 +269,15 @@ pub fn main(init: std.process.Init) !u8 {
         defer if (file) |f| f.close(io);
         var buf: [1024]u8 = undefined;
         var fw: ?Io.File.Writer = if (file) |f| f.writer(io, &buf) else null;
-        delay.run(gpa, io, .{ .temui = opts.temui, .through = opts.through, .rounds = opts.rounds, .presses = opts.presses }, stdout, if (fw) |*w| &w.interface else null) catch |err| {
+        delay.run(gpa, io, .{
+            .temui = opts.temui,
+            .through = opts.through,
+            .rounds = opts.rounds,
+            .presses = opts.presses,
+            .audio = opts.audio,
+            .buffer_ms = opts.buffer_ms,
+            .period_ms = opts.period_ms,
+        }, stdout, if (fw) |*w| &w.interface else null) catch |err| {
             try stdout.flush();
             try stderr.print("temui-bench: delay: {t} (see the log)\n", .{err});
             try stderr.flush();

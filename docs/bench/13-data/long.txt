@@ -1,0 +1,10 @@
+== testcore-silent
+opened Core Audio device MacBook Pro Speakers: 48000 Hz, period 240 frames (5.0 ms) x 3 (buffer 15.0 ms)
+summary: 36001 frames in 600.0 s: emu 60.00 fps, presented 59.99 fps
+summary: audio: 48000 Hz, 0 underruns, 0 overruns
+delay after 10 s: 36 to 37 ms, mean 36.9; first minute 37.0, last minute 37.0
+== snes9x-volume-0
+opened Core Audio device MacBook Pro Speakers: 48000 Hz, period 240 frames (5.0 ms) x 3 (buffer 15.0 ms)
+summary: 36060 frames in 600.0 s: emu 60.10 fps, presented 60.09 fps
+summary: audio: 48000 Hz, 0 underruns, 0 overruns
+delay after 10 s: 36 to 38 ms, mean 36.9; first minute 37.0, last minute 36.9
