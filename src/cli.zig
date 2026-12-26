@@ -908,6 +908,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  save-state <state>      Save to 1-9, quick, a name or an absolute path
         \\  load-state <state>      Load one of these, or resume
         \\  list-states             The saved states, with their times
+        \\  find-state <state>      Whether one of these is there, and its file
         \\  delete-state <state>    Delete 1-9, quick or a name (kept as .bak)
         \\  reset                   Press the console's reset button
         \\  export-sram <file>      Write the game's SRAM to a file of any name

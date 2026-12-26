@@ -103,11 +103,15 @@ pub fn tickGame(s: *Session, now: i96) !?i96 {
 
 pub fn drawControls(s: *Session, game: ?*Game) !void {
     if (!s.controls_dirty) return;
-    s.controls.draw(game, s.term.window()) catch |err| {
+    s.showControls(game) catch |err| {
         s.diag.set("drawing failed: {t}", .{err});
         return err;
     };
     s.controls_dirty = false;
+}
+
+fn showControls(s: *Session, game: ?*Game) !void {
+    try session.writeOut(try s.controls.draw(if (game) |g| g.behind() else null, s.term.window()));
 }
 
 pub fn wait(s: *Session, deadline: ?i96, game: ?*Game, game_shown: bool, log: type) !?Events.Wake {

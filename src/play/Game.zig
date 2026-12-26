@@ -492,16 +492,13 @@ pub fn resize(g: *Game, ws: ?caps.WinSize, diag: *host.Diagnostic) !void {
     };
 }
 
-pub fn showPanel(game: ?*Game, frame: *panel.Frame, ws: ?caps.WinSize, stale: *bool) !void {
-    const rect = if (game != null) panel.panelFor(frame.cols, frame.rows) else null;
-    if (game) |g| if (stale.* or !std.meta.eql(rect, frame.panel)) {
-        if (rect) |p| try g.backdrop(p, ws) else try g.viewer.resize(null, g.engine.stats());
-    };
-    stale.* = false;
-    frame.panel = rect;
+pub fn behind(g: *Game) panel.Behind {
+    return .{ .ctx = g, .drawFn = drawBehind };
 }
 
-fn backdrop(g: *Game, area: Renderer.Rect, ws: ?caps.WinSize) !void {
+fn drawBehind(ctx: *anyopaque, under: ?Renderer.Rect, ws: ?caps.WinSize) anyerror!void {
+    const g: *Game = @ptrCast(@alignCast(ctx));
+    const area = under orelse return g.viewer.resize(null, g.engine.stats());
     try g.viewer.backdrop(
         Renderer.frameFrom(g.engine.frame()),
         if (g.engine.aspect()) |a| @floatCast(a) else null,
@@ -617,6 +614,7 @@ fn explorerKey(g: *Game, modes: *Modes, in: keys.Input, t: i96, fx: *Modes.Effec
     var i: usize = 0;
     while (i < e.fx.len) : (i += 1) switch (e.fx.buf[i]) {
         .redraw => e.dirty = true,
+        .check => unreachable,
         .save => |name| g.saves.save(.{ .named = name }),
         .load => |name| g.loadState(.{ .named = name }),
         .delete => |name| g.deleteNamed(name),
@@ -682,7 +680,7 @@ fn tickExplorer(g: *Game, now: i96, modes: *Modes, diag: *host.Diagnostic) !void
 
 fn drawExplorer(g: *Game) !void {
     const e = &g.ex;
-    try showPanel(g, &e.view.frame, g.window, &e.backdrop_stale);
+    try e.view.frame.place(g.behind(), g.window, &e.backdrop_stale);
     e.out.clearRetainingCapacity();
     try e.view.draw(&e.out.writer, &e.x);
     try g.output.writeFn(g.output.ctx, e.out.written());

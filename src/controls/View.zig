@@ -20,6 +20,7 @@ const button_cols = 8;
 
 frame: panel.Frame,
 game: []const u8 = "",
+notice: ?[]const u8 = null,
 help_buf: [panel.help_buf_len]u8 = undefined,
 help_lines: [panel.max_help_lines][]const u8 = undefined,
 overflow_buf: [1024]u8 = undefined,
@@ -220,8 +221,9 @@ fn drawOverlay(v: *View, w: *Writer, s: *Screen) Writer.Error![]const []const u8
 fn drawStatus(v: *View, w: *Writer, s: *const Screen, overflow: []const []const u8) Writer.Error!void {
     var notice: [1][]const u8 = undefined;
     const in_prompt = if (s.overlay) |o| o == .prompt else false;
-    const message: []const []const u8 = if (overflow.len > 0) overflow else if (!in_prompt and s.message() != null) blk: {
-        notice[0] = s.message().?;
+    const own = if (in_prompt) null else s.message();
+    const message: []const []const u8 = if (overflow.len > 0) overflow else if (own orelse v.notice) |m| blk: {
+        notice[0] = m;
         break :blk &notice;
     } else &.{};
     try v.frame.drawStatus(w, .{

@@ -14,6 +14,7 @@ const Stats = @import("../play/Stats.zig");
 const Viewer = @import("../play/Viewer.zig");
 const stats_line = @import("../play/stats_line.zig");
 const statusline = @import("../ui/statusline.zig");
+const panel = @import("../ui/panel.zig");
 const States = @import("../saves/States.zig");
 const Link = @import("Link.zig");
 const Remote = @import("Remote.zig");
@@ -53,6 +54,7 @@ reader: ?frame_shm.Reader = null,
 attaching: ?Link.Ticket = null,
 attached: bool = false,
 over: bool = false,
+covered: bool = false,
 newest: ?proto.ShmFrame = null,
 read_last: ?proto.ShmFrame = null,
 grabbing: ?Link.Ticket = null,
@@ -225,6 +227,7 @@ pub fn update(p: *Picture, r: *Remote, around: Around, now: i96) !void {
         p.aspect = status.aspect_ratio;
         p.viewer.forcePresent();
     }
+    if (p.covered) return;
     try p.viewer.update(.{
         .frame = p.frame,
         .seq = p.seq,
@@ -234,9 +237,20 @@ pub fn update(p: *Picture, r: *Remote, around: Around, now: i96) !void {
         .game = around.game,
         .audio = around.audio,
         .clients = status.clients,
+        .panel_elsewhere = status.panel_elsewhere,
         .saving = if (status.saving) |s| .of(s.sram, s.state) else .unsaid,
         .slots = around.slots,
     }, &p.stats, now);
+}
+
+pub fn behind(p: *Picture) panel.Behind {
+    return .{ .ctx = p, .drawFn = drawBehind };
+}
+
+fn drawBehind(ctx: *anyopaque, under: ?Renderer.Rect, ws: ?caps.WinSize) anyerror!void {
+    const p: *Picture = @ptrCast(@alignCast(ctx));
+    const area = under orelse return p.viewer.resize(ws, &p.stats);
+    try p.viewer.backdrop(p.frame, if (p.aspect) |a| @floatCast(a) else null, area, ws, &p.stats);
 }
 
 pub fn statusAt(p: *const Picture, status: proto.Status, sound: ?stats_line.Audio, now: i96) stats_line.State {
@@ -254,6 +268,7 @@ pub fn statusAt(p: *const Picture, status: proto.Status, sound: ?stats_line.Audi
 pub fn nextDeadline(p: *const Picture, r: *const Remote, now: i96) ?i96 {
     if (r.status == null) return null;
     if (p.newest != null) return now;
+    if (p.covered) return p.poll_at;
     return time.earliest(p.viewer.nextDeadline(p.seq, now), p.poll_at);
 }
 

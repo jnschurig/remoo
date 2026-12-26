@@ -38,6 +38,7 @@ pub const Command = enum {
     save_state,
     load_state,
     list_states,
+    find_state,
     delete_state,
     reset,
     export_sram,
@@ -276,6 +277,7 @@ pub const Args = union(Command) {
     save_state: StateRef(.save),
     load_state: StateRef(.load),
     list_states: Empty,
+    find_state: StateRef(.find),
     delete_state: StateRef(.delete),
     reset: Empty,
     export_sram: struct {
@@ -435,7 +437,7 @@ pub const Fps = struct {
     }
 };
 
-fn StateRef(comptime verb: enum { save, load, delete }) type {
+fn StateRef(comptime verb: enum { save, load, find, delete }) type {
     return struct {
         slot: ?Slot = null,
         name: ?[]const u8 = null,
@@ -457,14 +459,14 @@ fn StateRef(comptime verb: enum { save, load, delete }) type {
 
         pub fn check(a: Ref) ?[]const u8 {
             const given = @as(u8, @intFromBool(a.slot != null)) + @intFromBool(a.name != null) + @intFromBool(a.path != null);
-            if (verb == .delete and (given != 1 or a.path != null)) return "give either 'slot' or 'name'";
+            if ((verb == .delete or verb == .find) and (given != 1 or a.path != null)) return "give either 'slot' or 'name'";
             if (given != 1) return "give one of 'slot', 'name' and 'path'";
             if (a.name) |n| if (names.validate(n)) |p| return p.message();
             if (a.path) |p| if (pathProblem(p)) |why| return why;
             const is_resume = if (a.slot) |s| s == .named and s.named == .@"resume" else false;
             return switch (verb) {
                 .save => if (is_resume) "the resume state is written when the game ends; save to another slot" else null,
-                .load => null,
+                .load, .find => null,
                 .delete => if (is_resume) "the resume state can't be deleted: the game writes it when it ends" else null,
             };
         }
@@ -759,6 +761,7 @@ pub const StateFile = struct { path: []const u8, frame: u64 };
 pub const StateList = struct {
     slots: []const InSlot,
     named: []const Named,
+    supported: bool = true,
 
     pub const InSlot = struct { slot: Slot, time: ?i64 };
     pub const Named = struct { name: []const u8, time: ?i64 };
@@ -775,6 +778,7 @@ pub const Result = union(Command) {
     save_state: StateFile,
     load_state: StateFile,
     list_states: StateList,
+    find_state: struct { path: []const u8, exists: bool },
     delete_state: struct { path: []const u8 },
     reset: At,
     export_sram: StateFile,
@@ -1010,6 +1014,7 @@ test "every command's request: its wire form, and back" {
         .{ .{ .load_state = .{ .slot = .{ .named = .@"resume" } } }, "\"load_state\",\"slot\":\"resume\"" },
         .{ .{ .load_state = .{ .name = "boss" } }, "\"load_state\",\"name\":\"boss\"" },
         .{ .{ .list_states = .{} }, "\"list_states\"" },
+        .{ .{ .find_state = .{ .name = "boss" } }, "\"find_state\",\"name\":\"boss\"" },
         .{ .{ .delete_state = .{ .slot = .{ .n = 4 } } }, "\"delete_state\",\"slot\":4" },
         .{ .{ .delete_state = .{ .name = "boss" } }, "\"delete_state\",\"name\":\"boss\"" },
         .{ .{ .reset = .{} }, "\"reset\"" },
@@ -1066,7 +1071,7 @@ test "request fields: other forms and defaults" {
 }
 
 test "the checked commands are these, each with a check the decoder can see" {
-    const checked: std.EnumSet(Command) = .initMany(&.{ .step, .set_speed, .set_input, .save_state, .load_state, .delete_state, .export_sram, .import_sram, .read_ram, .write_ram, .batch_ram, .watch_ram, .attach, .set_viewer_fps, .set_mode, .hold });
+    const checked: std.EnumSet(Command) = .initMany(&.{ .step, .set_speed, .set_input, .save_state, .load_state, .find_state, .delete_state, .export_sram, .import_sram, .read_ram, .write_ram, .batch_ram, .watch_ram, .attach, .set_viewer_fps, .set_mode, .hold });
     inline for (comptime std.enums.values(Command)) |cmd|
         try testing.expectEqual(checked.contains(cmd), @hasDecl(@FieldType(Args, @tagName(cmd)), "check"));
 }
@@ -1096,6 +1101,7 @@ test "wrong fields are invalid requests that say why" {
         .{ "\"save_state\",\"slot\":\"resume\"", "the resume state is written when the game ends; save to another slot" },
         .{ "\"save_state\",\"name\":\"../a\"", names.Problem.bad_char.message() },
         .{ "\"load_state\",\"path\":\"a.state\"", "field 'path' must be an absolute path" },
+        .{ "\"find_state\",\"path\":\"/a\"", "give either 'slot' or 'name'" },
         .{ "\"delete_state\"", "give either 'slot' or 'name'" },
         .{ "\"delete_state\",\"path\":\"/a\"", "give either 'slot' or 'name'" },
         .{ "\"delete_state\",\"slot\":\"resume\"", "the resume state can't be deleted: the game writes it when it ends" },
@@ -1292,7 +1298,8 @@ test "every command's reply: its wire form, and back" {
         .{ .{ .set_input = .{ .frame = 2 } }, "{\"frame\":2}" },
         .{ .{ .save_state = .{ .path = "/s/slot1.state", .frame = 5 } }, "{\"path\":\"/s/slot1.state\",\"frame\":5}" },
         .{ .{ .load_state = .{ .path = "/s/slot1.state", .frame = 5 } }, "{\"path\":\"/s/slot1.state\",\"frame\":5}" },
-        .{ .{ .list_states = .{ .slots = &.{ .{ .slot = .{ .n = 1 }, .time = 1797989871 }, .{ .slot = .{ .named = .quick }, .time = null } }, .named = &.{.{ .name = "boss", .time = 5 }} } }, "{\"slots\":[{\"slot\":1,\"time\":1797989871},{\"slot\":\"quick\",\"time\":null}],\"named\":[{\"name\":\"boss\",\"time\":5}]}" },
+        .{ .{ .list_states = .{ .slots = &.{ .{ .slot = .{ .n = 1 }, .time = 1797989871 }, .{ .slot = .{ .named = .quick }, .time = null } }, .named = &.{.{ .name = "boss", .time = 5 }} } }, "{\"slots\":[{\"slot\":1,\"time\":1797989871},{\"slot\":\"quick\",\"time\":null}],\"named\":[{\"name\":\"boss\",\"time\":5}],\"supported\":true}" },
+        .{ .{ .find_state = .{ .path = "/s/named/boss.state", .exists = false } }, "{\"path\":\"/s/named/boss.state\",\"exists\":false}" },
         .{ .{ .delete_state = .{ .path = "/s/slot1.state" } }, "{\"path\":\"/s/slot1.state\"}" },
         .{ .{ .reset = .{ .frame = 5 } }, "{\"frame\":5}" },
         .{ .{ .export_sram = .{ .path = "/s/a.srm", .frame = 5 } }, "{\"path\":\"/s/a.srm\",\"frame\":5}" },

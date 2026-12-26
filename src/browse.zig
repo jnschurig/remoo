@@ -767,7 +767,7 @@ const App = struct {
     }
 
     fn draw(a: *App) !void {
-        Game.showPanel(a.game(), &a.view.frame, a.sess.term.window(), &a.backdrop_stale) catch |e| {
+        a.view.frame.place(if (a.game()) |g| g.behind() else null, a.sess.term.window(), &a.backdrop_stale) catch |e| {
             a.sess.diag.set("drawing failed: {t}", .{e});
             return e;
         };

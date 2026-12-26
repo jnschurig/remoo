@@ -88,7 +88,7 @@ Opens the connection. `client`, optional, is a name for the instance's log.
 
 ```json
 {"id":1,"cmd":"hello","protocol":1,"client":"my-bot"}
-{"id":1,"ok":true,"result":{"protocol":1,"temui":"0.0.0","instance":{"version":1,"id":"l6tvho","name":"bot","pid":435726,"kind":"run","detached":true,"playable":false,"saves":null,"ending":false,"frame_limit":null,"protocol":1,"temui":"0.0.0","rom":"/roms/snes/Game.sfc","core":"Snes9x","system":"snes","started":1797989871,"socket":"/run/user/1000/temui/l6tvho.sock"},"commands":["hello","info","pause","resume","step","set_speed","set_input","save_state","load_state","list_states","delete_state","reset","export_sram","import_sram","memory","read_ram","write_ram","batch_ram","watch_ram","unwatch_ram","grab_frame","attach","set_viewer_fps","detach","kill","join","leave","set_mode","hold","panel","listen"]}}
+{"id":1,"ok":true,"result":{"protocol":1,"temui":"0.0.0","instance":{"version":1,"id":"l6tvho","name":"bot","pid":435726,"kind":"run","detached":true,"playable":false,"saves":null,"ending":false,"frame_limit":null,"protocol":1,"temui":"0.0.0","rom":"/roms/snes/Game.sfc","core":"Snes9x","system":"snes","started":1797989871,"socket":"/run/user/1000/temui/l6tvho.sock"},"commands":["hello","info","pause","resume","step","set_speed","set_input","save_state","load_state","list_states","find_state","delete_state","reset","export_sram","import_sram","memory","read_ram","write_ram","batch_ram","watch_ram","unwatch_ram","grab_frame","attach","set_viewer_fps","detach","kill","join","leave","set_mode","hold","panel","listen"]}}
 ```
 
 | Result field | |
@@ -227,11 +227,23 @@ Lists the saved states, with the Unix time in seconds at which each was saved; n
 
 ```json
 {"id":12,"cmd":"list_states"}
-{"id":12,"ok":true,"result":{"slots":[{"slot":1,"time":1797989871},{"slot":"quick","time":1797990012}],"named":[{"name":"before the boss","time":1797989990}]}}
+{"id":12,"ok":true,"result":{"slots":[{"slot":1,"time":1797989871},{"slot":"quick","time":1797990012}],"named":[{"name":"before the boss","time":1797989990}],"supported":true}}
 ```
 
 - `slots` has only those that aren't empty: 1 to 9, `"quick"` and `"resume"`. `named` comes newest first.
+- `supported` is false when the core can't save states.
 - They are the states that [`load_state`](#load_state) loads. A headless run without `--persist` lists the player's own.
+
+### `find_state`
+
+Tells whether a state is there, by `slot` or by `name`. The filesystem's own rules decide whether "Boss" is "boss", so ask this before saving over a named state instead of comparing names.
+
+```json
+{"id":47,"cmd":"find_state","name":"before the boss"}
+{"id":47,"ok":true,"result":{"path":"/home/me/.local/share/temui/runs/bot/states/snes/Game/named/before the boss.state","exists":true}}
+```
+
+`exists` says only that there is a file: it may be unreadable. A file that can't be checked counts as there.
 
 ### `delete_state`
 

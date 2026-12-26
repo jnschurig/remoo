@@ -2,6 +2,7 @@ const std = @import("std");
 const Writer = std.Io.Writer;
 const sgr = @import("../render/sgr.zig");
 const Rect = @import("../render/layout.zig").Rect;
+const caps = @import("../term/caps.zig");
 const text = @import("../term/text.zig");
 const boxes = @import("boxes.zig");
 const leader = @import("leader.zig");
@@ -41,6 +42,11 @@ pub const Geom = struct {
     }
 };
 
+pub const Behind = struct {
+    ctx: *anyopaque,
+    drawFn: *const fn (ctx: *anyopaque, under: ?Rect, ws: ?caps.WinSize) anyerror!void,
+};
+
 pub const Frame = struct {
     cols: u32,
     rows: u32,
@@ -53,6 +59,13 @@ pub const Frame = struct {
     pub fn resize(f: *Frame, cols: u32, rows: u32) void {
         f.cols = cols;
         f.rows = rows;
+    }
+
+    pub fn place(f: *Frame, behind: ?Behind, ws: ?caps.WinSize, stale: *bool) !void {
+        const rect = if (behind != null) panelFor(f.cols, f.rows) else null;
+        if (behind) |b| if (stale.* or !std.meta.eql(rect, f.panel)) try b.drawFn(b.ctx, rect, ws);
+        stale.* = false;
+        f.panel = rect;
     }
 
     pub fn tooSmall(f: Frame) bool {

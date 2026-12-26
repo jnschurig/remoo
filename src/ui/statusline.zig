@@ -95,6 +95,7 @@ pub const State = struct {
     held_pause: bool = false,
     audio: Audio = .hidden,
     clients: u32 = 0,
+    panel_elsewhere: bool = false,
     saving: Saving = .unsaid,
     icons: Icons = .ascii,
     counts: ?Counts = null,
@@ -204,6 +205,8 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
                 _ = try text.writeEscaped(w, line, std.math.maxInt(usize), .{ .plain = true });
                 first = false;
             }
+        } else if (st.panel_elsewhere) {
+            try w.writeAll("a panel is open elsewhere");
         } else switch (st.mode) {
             .tui, .watching => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
@@ -460,6 +463,13 @@ test "several clients are counted after the mode, one isn't" {
     st.mode = .watching;
     st.clients = 12;
     try expectRow(" watching  12 clients  Space: menu  60 ", st, 39);
+}
+
+test "a panel open in another terminal, until there is a message" {
+    var st: State = .{ .mode = .tui, .panel_elsewhere = true, .stats = steady };
+    try expectRow(" TUI  a panel is open elsewhere  60.0 fps · 1× ", st, 47);
+    st.message = &.{"Saved slot 3"};
+    try expectRow(" TUI  Saved slot 3               60.0 fps · 1× ", st, 47);
 }
 
 test "sound that plays in another terminal" {

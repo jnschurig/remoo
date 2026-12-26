@@ -37,6 +37,7 @@ pub const Sub = enum {
     @"save-state",
     @"load-state",
     @"list-states",
+    @"find-state",
     @"delete-state",
     reset,
     @"export-sram",
@@ -196,7 +197,7 @@ const Parser = struct {
     fn positional(p: *Parser, sub: Sub, arg: []const u8) Fail!void {
         const most: usize = switch (sub) {
             .info, .pause, .@"resume", .@"list-states", .reset, .memory, .@"grab-frame", .kill, .raw => 0,
-            .step, .speed, .@"save-state", .@"load-state", .@"delete-state", .@"export-sram", .@"import-sram" => 1,
+            .step, .speed, .@"save-state", .@"load-state", .@"find-state", .@"delete-state", .@"export-sram", .@"import-sram" => 1,
             .@"read-ram", .@"write-ram" => 3,
             .@"watch-ram" => return p.watch(arg),
             .input => {
@@ -282,6 +283,11 @@ const Parser = struct {
                 if (p.given == 0) return p.missing("<state>", "ctl load-state");
                 const r = stateRef(@FieldType(proto.Args, "load_state"), p.pos[0]) orelse return p.bad("<state>", p.pos[0], "resume, " ++ states);
                 return .{ .ask = .{ .load_state = r } };
+            },
+            .@"find-state" => {
+                if (p.given == 0) return p.missing("<state>", "ctl find-state");
+                const r = stateRef(@FieldType(proto.Args, "find_state"), p.pos[0]) orelse return p.bad("<state>", p.pos[0], "resume, " ++ kept_states);
+                return .{ .ask = .{ .find_state = r } };
             },
             .@"delete-state" => {
                 if (p.given == 0) return p.missing("<state>", "ctl delete-state");
@@ -437,7 +443,7 @@ const Run = struct {
         if (args == .step or args == .save_state or args == .export_sram) c.setTimeout(null) catch |err| return r.lost(err);
         const v = try r.ask(&c, args) orelse return;
         switch (args) {
-            inline .info, .pause, .@"resume", .step, .set_speed, .set_input, .save_state, .load_state, .list_states, .delete_state, .reset, .export_sram, .import_sram, .memory, .read_ram, .write_ram, .kill => |a, t| {
+            inline .info, .pause, .@"resume", .step, .set_speed, .set_input, .save_state, .load_state, .list_states, .find_state, .delete_state, .reset, .export_sram, .import_sram, .memory, .read_ram, .write_ram, .kill => |a, t| {
                 const result = proto.parseResult(t, r.arena, v) catch |err| return r.lost(err);
                 try print(r.stdout, t, a, result);
             },
@@ -688,6 +694,7 @@ fn print(w: *Io.Writer, comptime cmd: proto.Command, args: @FieldType(proto.Args
                 try w.print("  {f}\n", .{text.escaped(n.name)});
             }
         },
+        .find_state => try w.print("{s}: {f}\n", .{ if (v.exists) "exists" else "no such state", text.escaped(v.path) }),
         .delete_state => try w.print("deleted, and kept as .bak: {f}\n", .{text.escaped(v.path)}),
         .reset => try w.print("reset after frame {d}\n", .{v.frame}),
         .export_sram => try w.print("exported SRAM of frame {d}: {f}\n", .{ v.frame, text.escaped(v.path) }),
@@ -813,6 +820,7 @@ test "parse: every command" {
     try expectAction(&.{ "bot", "load-state", "resume" }, .{ .ask = .{ .load_state = .{ .slot = .{ .named = .@"resume" } } } });
     try expectAction(&.{ "bot", "load-state", abs_state }, .{ .ask = .{ .load_state = .{ .path = abs_state } } });
     try expectAction(&.{ "bot", "list-states" }, .{ .ask = .{ .list_states = .{} } });
+    try expectAction(&.{ "bot", "find-state", "resume" }, .{ .ask = .{ .find_state = .{ .slot = .{ .named = .@"resume" } } } });
     try expectAction(&.{ "bot", "delete-state", "quick" }, .{ .ask = .{ .delete_state = .{ .slot = .{ .named = .quick } } } });
     try expectAction(&.{ "bot", "delete-state", "boss" }, .{ .ask = .{ .delete_state = .{ .name = "boss" } } });
     try expectAction(&.{ "bot", "reset" }, .{ .ask = .{ .reset = .{} } });
@@ -873,6 +881,7 @@ test "parse: usage errors" {
         .{ &.{ "bot", "save-state", "a/b" }, "<state> must be 1-9, quick, " },
         .{ &.{ "bot", "save-state", "resume" }, "<state> must be 1-9, quick, " },
         .{ &.{ "bot", "load-state" }, "ctl load-state requires '<state>'" },
+        .{ &.{ "bot", "find-state", abs_state }, "<state> must be resume, 1-9, quick or a state name; got '" },
         .{ &.{ "bot", "delete-state" }, "ctl delete-state requires '<state>'" },
         .{ &.{ "bot", "delete-state", "resume" }, "<state> must be 1-9, quick or a state name; got 'resume'" },
         .{ &.{ "bot", "delete-state", abs_state }, "<state> must be 1-9, quick or a state name; got '" },
@@ -1035,6 +1044,12 @@ test "ctl: states, reset, and SRAM out and in" {
         defer r.deinit();
         try testing.expect(std.mem.find(u8, r.stdout, "  3\n") != null);
         try testing.expectStringEndsWith(r.stdout, "  boss\n");
+        const found = try in.run(&.{ "ctl", "bot", "find-state", "boss" });
+        defer found.deinit();
+        try testing.expectStringStartsWith(found.stdout, "exists: ");
+        const missing = try in.run(&.{ "ctl", "bot", "find-state", "bass" });
+        defer missing.deinit();
+        try testing.expectStringStartsWith(missing.stdout, "no such state: ");
         const deleted = try in.run(&.{ "ctl", "bot", "delete-state", "boss" });
         defer deleted.deinit();
         try testing.expectStringStartsWith(deleted.stdout, "deleted, and kept as .bak: ");

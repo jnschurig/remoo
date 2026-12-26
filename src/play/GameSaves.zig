@@ -505,13 +505,26 @@ pub fn listStates(gs: *GameSaves, gpa: std.mem.Allocator) ListError!States.Listi
     const s = if (gs.saving) |*x| x else return error.SavingOff;
     const st = if (s.states) |*x| x else return error.SavingOff;
     if (st.root) |root| return st.list(gpa, root);
-    const dir = s.dir orelse return error.NoSaveDir;
-    var root: layout.Root = .{ .io = gs.io, .dir = std.Io.Dir.cwd().openDir(gs.io, dir, .{}) catch |err| {
-        if (err != error.FileNotFound) log.warn("saves: cannot open {s}: {t}", .{ dir, err });
-        return .{};
-    } };
+    var root = try gs.playersRoot(s) orelse return .{};
     defer root.close();
     return st.list(gpa, &root);
+}
+
+pub fn stateExists(gs: *GameSaves, which: layout.Which) error{ NoSaveDir, SavingOff }!bool {
+    const s = if (gs.saving) |*x| x else return error.SavingOff;
+    const st = if (s.states) |*x| x else return error.SavingOff;
+    if (st.root) |root| return st.exists(root, which);
+    var root = try gs.playersRoot(s) orelse return false;
+    defer root.close();
+    return st.exists(&root, which);
+}
+
+fn playersRoot(gs: *GameSaves, s: *const Saving) error{NoSaveDir}!?layout.Root {
+    const dir = s.dir orelse return error.NoSaveDir;
+    return .{ .io = gs.io, .dir = std.Io.Dir.cwd().openDir(gs.io, dir, .{}) catch |err| {
+        if (err != error.FileNotFound) log.warn("saves: cannot open {s}: {t}", .{ dir, err });
+        return null;
+    } };
 }
 
 pub fn deleteState(gs: *GameSaves, which: layout.Which) !void {

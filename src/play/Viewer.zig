@@ -51,6 +51,7 @@ pub const Source = struct {
     game: []const u8 = "",
     audio: AudioStatus = .{ .on = .{ .volume = 100, .muted = false } },
     clients: u32 = 0,
+    panel_elsewhere: bool = false,
     saving: statusline.Saving = .unsaid,
     slots: *const [9]States.Slot = &no_slots,
 };
@@ -459,6 +460,7 @@ fn drawStatus(v: *Viewer, w: *std.Io.Writer, src: Source, overflow: []const []co
             .on => |a| .{ .on = a },
         },
         .clients = src.clients,
+        .panel_elsewhere = src.panel_elsewhere,
         .saving = src.saving,
         .icons = v.icons,
     }, v.status_layout, v.window_cols);

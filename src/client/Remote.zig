@@ -63,6 +63,16 @@ pub fn ask(r: *Remote, args: proto.Args) error{ OutOfMemory, Unsupported }!Link.
     return r.link.request(args);
 }
 
+pub fn askKnown(r: *Remote, args: proto.Args) Allocator.Error!?Link.Ticket {
+    return r.ask(args) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.Unsupported => {
+            log.warn("the session doesn't know {t}", .{@as(proto.Command, args)});
+            return null;
+        },
+    };
+}
+
 pub fn next(r: *Remote) Allocator.Error!?Event {
     while (try r.link.next()) |d| switch (d) {
         .ended => |end| return .{ .ended = end },

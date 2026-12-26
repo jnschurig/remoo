@@ -466,12 +466,16 @@ pub fn freeNamed(gpa: std.mem.Allocator, named: []Named) void {
 }
 
 pub fn namedExists(s: *States, name: []const u8) bool {
+    return s.exists(s.root.?, .{ .named = name });
+}
+
+pub fn exists(s: *States, root: *const layout.Root, which: layout.Which) bool {
     s.writer.drain();
     var db: layout.PathBuf = undefined;
-    const sub = s.rom.namedDir(&db);
+    const sub = s.rom.stateDir(&db, which);
     var nb: layout.PathBuf = undefined;
-    const file = layout.stateName(&nb, .{ .named = name });
-    var dir = (s.root.?.openExisting(sub) catch |err| {
+    const file = layout.stateName(&nb, which);
+    var dir = (root.openExisting(sub) catch |err| {
         log.warn("could not open {s}: {t}", .{ sub, err });
         return true;
     }) orelse return false;

@@ -24,6 +24,7 @@ const stdio = @import("../play/stdio.zig");
 const Client = @import("Client.zig");
 const Farewell = @import("Farewell.zig");
 const Link = @import("Link.zig");
+const Panels = @import("Panels.zig");
 const Player = @import("Player.zig");
 
 const log = std.log.scoped(.client);
@@ -40,6 +41,7 @@ const poll: Io.Duration = .fromMilliseconds(5);
 term: *Terminal,
 store: *state.Store,
 client: *Client,
+panels: *Panels,
 player: Player,
 gpa: Allocator,
 io: Io,
@@ -184,6 +186,17 @@ fn show(
     };
     defer client.deinit();
 
+    const window = term.window();
+    var panels: Panels = undefined;
+    panels.init(gpa, io, opts.controls, t.keys, .{
+        .cols = window.cols,
+        .rows = window.rows,
+        .basic_color = term.choice.backend == .ascii and term.choice.ascii_color == .none,
+        .layout = opts.status_line.browser,
+        .icons = term.icons,
+    });
+    defer panels.deinit();
+
     var a: App = .{
         .gpa = gpa,
         .io = io,
@@ -192,11 +205,13 @@ fn show(
         .term = &term,
         .store = &store,
         .client = &client,
-        .player = .init(.{ .path = term.path, .keys = t.keys }, &opts.controls),
+        .panels = &panels,
+        .player = .init(.{ .path = term.path, .keys = t.keys }, &panels, .init(gpa, io, dirs.envFromProcess(env))),
         .clock = clock,
         .diag = diag,
         .next_log = clock.now(),
     };
+    defer a.player.deinit();
     if (opts.startup_notice.len > 0) a.player.modes.showNotice(opts.startup_notice, clock.now());
     const closed = a.run() catch |err| closed: {
         if (!session.endRequested()) return err;
@@ -219,7 +234,7 @@ fn run(a: *App) !Closed {
         }
         const now = a.clock.now();
         while (try a.client.next(now)) |e| {
-            a.player.take(&a.client.remote, e);
+            try a.player.take(&a.client.remote, e, now);
             switch (e) {
                 .status => |s| if (a.leaving == null) if (s.notice) |n| a.player.showNotice(n, now),
                 .reply => |reply| if (a.answered(reply, now)) |closed| return closed,
@@ -228,7 +243,8 @@ fn run(a: *App) !Closed {
             }
         }
         if (try a.keepWaiting(now)) |closed| return closed;
-        a.client.update(a.player.modes.view(), &a.player.slots, now) catch |err| {
+        while (a.player.nextEarly()) |in| if (try a.key(in, now)) |closed| return closed;
+        a.draw(now) catch |err| {
             a.diag.set("drawing failed: {t}", .{err});
             return err;
         };
@@ -246,9 +262,21 @@ fn run(a: *App) !Closed {
     }
 }
 
+fn draw(a: *App, now: i96) !void {
+    const p = a.panels;
+    const covered = p.cover();
+    a.client.picture.covered = covered;
+    if (p.uncovered and !covered) try a.client.picture.viewer.resize(a.term.window(), &a.client.picture.stats);
+    p.uncovered = false;
+    const view = a.player.modes.view();
+    try a.client.update(view, &a.player.slots, now);
+    if (!covered) return;
+    if (try p.draw(&a.client.picture, view, a.term.window())) |bytes| try session.writeOut(bytes);
+}
+
 fn wait(a: *App) !?Events.Wake {
     const now = a.clock.now();
-    var deadline = time.earliest(a.client.nextDeadline(now), a.player.modes.nextDeadline());
+    var deadline = time.earliest(a.client.nextDeadline(now), a.player.nextDeadline(now));
     deadline = time.earliest(deadline, a.store.deadline());
     deadline = time.earliest(deadline, a.next_log);
     if (a.leaving) |*l| deadline = time.earliest(deadline, l.nextDeadline());
@@ -267,6 +295,9 @@ fn wait(a: *App) !?Events.Wake {
 }
 
 fn resize(a: *App) !void {
+    const window = a.term.window();
+    a.panels.resize(window.cols, window.rows);
+    if (a.panels.cover()) return;
     const p = &a.client.picture;
     p.viewer.resize(a.term.events.winSize(), &p.stats) catch |err| {
         a.diag.set("redrawing after a resize failed: {t}", .{err});
@@ -301,7 +332,6 @@ fn act(a: *App, o: Player.Outcome, t: i96) !?Closed {
     if (o.redraw) v.statusChanged();
     if (o.recheck_keyboard and !is_windows) a.term.recheckKeyboard(t);
     if (o.audio) |cmd| if (a.client.sound.adjust(cmd)) |level| a.store.setAudio(level, t);
-    if (o.unavailable) a.player.showNotice("Not available in 'attach' yet", t);
     return if (o.leave) |how| a.startLeaving(how, t) else null;
 }
 
@@ -981,6 +1011,53 @@ test "attach: a key reaches a playable core, and none reaches a watch-only one" 
             try testing.expect(!(try info(&in, &id)).paused);
         }
     }
+}
+
+fn screenAt(out: []const u8, end: usize) !TestScreen {
+    var screen: TestScreen = .init(80, 24);
+    try screen.feed(out[std.mem.find(u8, out, "\x1b[?1049h").?..end]);
+    return screen;
+}
+
+test "attach: a panel is drawn over the game's picture, and the picture comes back when it closes" {
+    if (is_windows) return error.SkipZigTest;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const saves = try Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(in.path).?, "saves" });
+    defer testing.allocator.free(saves);
+    const id = try in.start(&.{ "--playable", "--rom", rom, "--saves.dir", saves });
+    var a: Attached = try .run(&in, &id, quiet_kitty, &.{
+        .{ .bytes = Keys.space, .log = first_picture },
+        .{ .bytes = comptime Keys.typed('s') ++ Keys.typed('e') ++ Keys.typed('b') ++ Keys.typed('o'), .out = menu_shown },
+        .{ .bytes = "\x1b[13u", .out = "Name: bo" },
+        .{ .bytes = Keys.space, .out = "Saved 'bo'" },
+        .{ .bytes = Keys.typed('c'), .out = menu_shown },
+        .{ .bytes = Keys.space, .out = "CONTROLS" },
+        .{ .bytes = Keys.space, .out = "GAME" },
+        .{ .bytes = Keys.typed('q'), .out = menu_shown },
+        .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
+    });
+    defer a.deinit();
+    try a.expectEnd(0, "temui: detached from session ");
+    const out = a.r.out.items;
+    const named = std.mem.find(u8, out, "Name: bo").?;
+    const status = std.mem.findPos(u8, out, named, "STATES").?;
+    const covered = try screenAt(out, std.mem.findPos(u8, out, status, "\x1b[0m").?);
+    var buf: [512]u8 = undefined;
+    const rect = @import("../ui/panel.zig").panelFor(80, 24).?;
+    try testing.expect(std.mem.find(u8, covered.line(&buf, rect.row), "┌─ Save state ─") != null);
+    try testing.expect(std.mem.find(u8, covered.line(&buf, 24), " STATES ") != null);
+    var around: usize = 0;
+    for (1..rect.row) |row| for (1..81) |col| {
+        around += @intFromBool(covered.at(@intCast(row), @intCast(col)).cp != ' ');
+    };
+    try testing.expect(around > 0);
+
+    const after = try screenAt(out, std.mem.findPos(u8, out, std.mem.find(u8, out, "Saved 'bo'").?, "\x1b[0m").?);
+    for (1..24) |row| try testing.expect(std.mem.find(u8, after.line(&buf, @intCast(row)), "Name: ") == null);
+    try testing.expect(!(try info(&in, &id)).paused);
+    try in.tmp.dir.access(testing.io, "saves/states/other/testcore/named/bo.state", .{});
 }
 
 test "attach: with sound it plays the session's, or says why there is none" {

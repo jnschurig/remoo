@@ -5,10 +5,8 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const keys = @import("../term/keys.zig");
 const caps = @import("../term/caps.zig");
-const session = @import("../term/session.zig");
 const host = @import("../libretro/host.zig");
 const Engine = @import("../play/Engine.zig");
-const Game = @import("../play/Game.zig");
 const panel = @import("../ui/panel.zig");
 const map = @import("map.zig");
 const Store = @import("Store.zig");
@@ -22,7 +20,7 @@ const Host = @This();
 pub const Origin = enum { game_mode, tui_mode, browser };
 
 pub const Over = struct {
-    engine: *Engine,
+    engine: ?*Engine = null,
     name: []const u8,
     system: map.System,
 };
@@ -83,10 +81,10 @@ pub fn open(h: *Host, origin: Origin, over: ?Over, t: i96) Outcome {
     h.engine = if (over) |o| o.engine else null;
     h.was_running = false;
     h.view.game = if (over) |o| o.name else "";
-    if (over) |o| {
-        h.was_running = !o.engine.paused();
-        if (h.was_running) o.engine.apply(.pause, t);
-        for (0..host.max_ports) |port| o.engine.apply(.{ .set_input = .{ .port = @intCast(port), .buttons = @splat(false) } }, t);
+    if (h.engine) |e| {
+        h.was_running = !e.paused();
+        if (h.was_running) e.apply(.pause, t);
+        for (0..host.max_ports) |port| e.apply(.{ .set_input = .{ .port = @intCast(port), .buttons = @splat(false) } }, t);
     }
     log.info("controls opened from {t}{s}", .{ origin, if (h.was_running) ": game paused" else "" });
     h.backdrop_stale = true;
@@ -117,12 +115,12 @@ pub fn gameGone(h: *Host) void {
     h.backdrop_stale = true;
 }
 
-pub fn draw(h: *Host, game: ?*Game, ws: ?caps.WinSize) !void {
+pub fn draw(h: *Host, behind: ?panel.Behind, ws: ?caps.WinSize) ![]const u8 {
     h.pinned.assertNotMoved();
-    try Game.showPanel(game, &h.view.frame, ws, &h.backdrop_stale);
+    try h.view.frame.place(behind, ws, &h.backdrop_stale);
     h.out.clearRetainingCapacity();
     try h.view.draw(&h.out.writer, &h.screen);
-    try session.writeOut(h.out.written());
+    return h.out.written();
 }
 
 fn apply(h: *Host, t: i96) Outcome {

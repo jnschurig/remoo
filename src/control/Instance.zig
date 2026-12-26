@@ -583,6 +583,7 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
         .save_state => |a| return i.saveState(arena, from, a.target()),
         .load_state => |a| return i.loadState(arena, a.target()),
         .list_states => return i.listStates(arena),
+        .find_state => |a| return i.findState(arena, a.target()),
         .delete_state => |a| return i.deleteState(arena, a.target()),
         .reset => {
             i.saves.writeSram();
@@ -745,11 +746,7 @@ fn answerOnceWritten(i: *Instance, from: Server.Ref, what: @FieldType(Save, "wha
 }
 
 fn listStates(i: *Instance, arena: Allocator) Allocator.Error!Server.Answer {
-    const l = i.saves.listStates(arena) catch |err| return switch (err) {
-        error.OutOfMemory => error.OutOfMemory,
-        error.NoSaveDir => refuse(.no_save_dir, no_state_dir_text),
-        error.SavingOff => |e| nowhereAnswer(e),
-    };
+    const l = i.saves.listStates(arena) catch |err| return noStates(err);
     var slots: std.ArrayList(proto.StateList.InSlot) = .empty;
     for (States.unnamed, l.times) |which, t| try slots.append(arena, .{ .slot = proto.Slot.of(which).?, .time = switch (t) {
         .empty => continue,
@@ -758,15 +755,25 @@ fn listStates(i: *Instance, arena: Allocator) Allocator.Error!Server.Answer {
     } });
     const named = try arena.alloc(proto.StateList.Named, l.named.len);
     for (named, l.named) |*out, n| out.* = .{ .name = n.name, .time = n.time };
-    return .{ .ok = .{ .list_states = .{ .slots = slots.items, .named = named } } };
+    return .{ .ok = .{ .list_states = .{ .slots = slots.items, .named = named, .supported = States.supported() } } };
 }
 
-fn deleteState(i: *Instance, arena: Allocator, target: layout.StateArg) Allocator.Error!Server.Answer {
-    const file = i.saves.statePath(arena, target) catch |err| return switch (err) {
+fn findState(i: *Instance, arena: Allocator, target: layout.StateArg) Allocator.Error!Server.Answer {
+    const file = i.saves.statePath(arena, target) catch |err| return noStates(err);
+    const found = i.saves.stateExists(target.which) catch |err| return noStates(err);
+    return .{ .ok = .{ .find_state = .{ .path = try utf8(arena, file), .exists = found } } };
+}
+
+fn noStates(err: error{ OutOfMemory, NoSaveDir, SavingOff }) Allocator.Error!Server.Answer {
+    return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.NoSaveDir => refuse(.no_save_dir, no_state_dir_text),
         error.SavingOff => |e| nowhereAnswer(e),
     };
+}
+
+fn deleteState(i: *Instance, arena: Allocator, target: layout.StateArg) Allocator.Error!Server.Answer {
+    const file = i.saves.statePath(arena, target) catch |err| return noStates(err);
     const shown_path = try utf8(arena, file);
     i.saves.deleteState(target.which) catch |err| return switch (err) {
         error.NoSaveDir => refuse(.no_save_dir, no_state_dir_text),
@@ -2087,7 +2094,7 @@ test "list_states and delete_state: what is there, and a deleted one is kept as 
     defer f.deinit();
     var c = try f.client();
     defer c.close();
-    try c.ask("{\"id\":1,\"cmd\":\"list_states\"}", "{\"id\":1,\"ok\":true,\"result\":{\"slots\":[],\"named\":[]}}");
+    try c.ask("{\"id\":1,\"cmd\":\"list_states\"}", "{\"id\":1,\"ok\":true,\"result\":{\"slots\":[],\"named\":[],\"supported\":true}}");
     for ([_][]const u8{ "\"slot\":2", "\"slot\":\"quick\"", "\"name\":\"boss\"" }) |which|
         try f.askf(&c, "{{\"id\":2,\"cmd\":\"save_state\",{s}}}", .{which}, "\"ok\":true");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "saves/states/snes/Game/slot9.state", .data = "no" });
@@ -2108,12 +2115,14 @@ test "list_states and delete_state: what is there, and a deleted one is kept as 
     try testing.expect(l.named[0].time != null);
 
     for ([_][2][]const u8{ .{ "\"slot\":2", "slot2.state" }, .{ "\"name\":\"boss\"", "named/boss.state" } }) |case| {
+        try f.askf(&c, "{{\"id\":8,\"cmd\":\"find_state\",{s}}}", .{case[0]}, "\"exists\":true");
         try f.askf(&c, "{{\"id\":4,\"cmd\":\"delete_state\",{s}}}", .{case[0]}, "\"ok\":true,\"result\":{\"path\":");
         try f.askf(&c, "{{\"id\":5,\"cmd\":\"delete_state\",{s}}}", .{case[0]}, "\"io_error\"");
+        try f.askf(&c, "{{\"id\":7,\"cmd\":\"find_state\",{s}}}", .{case[0]}, "\"exists\":false");
         var buf: [96]u8 = undefined;
         try f.tmp.dir.access(testing.io, try std.mem.print(&buf, "saves/states/snes/Game/{s}.bak", .{case[1]}), .{});
     }
-    try f.askf(&c, "{{\"id\":6,\"cmd\":\"list_states\"}}", .{}, "\"named\":[]}");
+    try f.askf(&c, "{{\"id\":6,\"cmd\":\"list_states\"}}", .{}, "\"named\":[],\"supported\":true}");
 }
 
 test "a run without a save directory lists the player's states, and can't delete them" {
@@ -2126,6 +2135,8 @@ test "a run without a save directory lists the player's states, and can't delete
     try f.tmp.dir.createDirPath(testing.io, "saves/states/snes/Game");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "saves/states/snes/Game/slot1.state", .data = "no" });
     try f.askf(&c, "{{\"id\":2,\"cmd\":\"list_states\"}}", .{}, "\"slots\":[{\"slot\":1,\"time\":null}]");
+    try f.askf(&c, "{{\"id\":4,\"cmd\":\"find_state\",\"slot\":1}}", .{}, "slot1.state\",\"exists\":true");
+    try f.askf(&c, "{{\"id\":5,\"cmd\":\"find_state\",\"name\":\"boss\"}}", .{}, "\"exists\":false");
     try f.askf(&c, "{{\"id\":3,\"cmd\":\"delete_state\",\"slot\":1}}", .{}, "\"no_save_dir\"");
     try f.tmp.dir.access(testing.io, "saves/states/snes/Game/slot1.state", .{});
 }
