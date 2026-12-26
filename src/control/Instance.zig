@@ -935,6 +935,7 @@ fn info(i: *Instance, arena: Allocator, from: Server.Ref) Allocator.Error!proto.
         .transports = if (i.shm != null) &.{ "shm", "inline" } else &.{"inline"},
         .aspect_ratio = e.aspect(),
         .core_fps = e.pacer.fps,
+        .clients = i.players.count(),
     };
 }
 
@@ -1178,6 +1179,7 @@ test "info" {
         .spaces = &.{ .{ .space = "save_ram", .size = testcore.sram_size }, .{ .space = "system_ram", .size = testcore.ram_size }, .{ .space = "rom", .size = host.rom().?.len }, .{ .space = "bus", .size = 0x1000000 } },
         .transports = &.{ "shm", "inline" },
         .core_fps = testcore.fps,
+        .clients = 0,
     };
     try testing.expectEqualDeep(want, got);
 

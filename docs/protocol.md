@@ -104,7 +104,7 @@ What the instance runs, and how it is doing.
 
 ```json
 {"id":2,"cmd":"info"}
-{"id":2,"ok":true,"result":{"id":"l6tvho","name":"bot","pid":435726,"kind":"run","detached":true,"playable":false,"rom":"/roms/snes/Game.sfc","core":"Snes9x","system":"snes","frame":1500,"frame_limit":6000,"progress":0.25,"paused":false,"covered":false,"speed":"max","fps":2391.4,"uptime":0.63,"viewers":1,"you_attached":false,"persist":null,"spaces":[{"space":"save_ram","size":8192},{"space":"system_ram","size":131072},{"space":"rom","size":1048576},{"space":"bus","size":16777216}],"transports":["shm","inline"],"aspect_ratio":1.306122448979592,"core_fps":60.09881389744051}}
+{"id":2,"ok":true,"result":{"id":"l6tvho","name":"bot","pid":435726,"kind":"run","detached":true,"playable":false,"rom":"/roms/snes/Game.sfc","core":"Snes9x","system":"snes","frame":1500,"frame_limit":6000,"progress":0.25,"paused":false,"covered":false,"speed":"max","fps":2391.4,"uptime":0.63,"viewers":1,"you_attached":false,"persist":null,"spaces":[{"space":"save_ram","size":8192},{"space":"system_ram","size":131072},{"space":"rom","size":1048576},{"space":"bus","size":16777216}],"transports":["shm","inline"],"aspect_ratio":1.306122448979592,"core_fps":60.09881389744051,"clients":0}}
 ```
 
 | Result field | |
@@ -122,6 +122,7 @@ What the instance runs, and how it is doing.
 | `transports` | How it can hand out frames: `inline`, and `shm` unless the frame file couldn't be created. |
 | `aspect_ratio` | How wide the picture is meant to be for its height. Null when the core doesn't say: its pixels are square then. It may change while the game runs. |
 | `core_fps` | The frames per second that the core asks for: `speed` is relative to it. |
+| `clients` | How many connections have [joined](#join). A connection that is only attached isn't counted. |
 
 ### `pause`
 

@@ -187,9 +187,10 @@ pub fn nextEarly(p: *Player, r: *const Remote) ?keys.Input {
 
 fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
     if (done.notice) |n| p.showNotice(n, now);
-    if (done.closed) try p.uncover(r);
-    if (done.quit) return .{ .leave = .quit };
+    if (done.closed or done.leave == .detach) try p.uncover(r);
+    if (done.leave) |how| return .{ .leave = how };
     if (done.controls) p.showControls(r, .browser);
+    if (done.sessions) p.showSessions(now);
     const e = done.handoff orelse return .{};
     p.modes.handle(.{ .key = e }, now, p.paused(r), &p.fx);
     return p.apply(r, now);
@@ -198,10 +199,12 @@ fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Er
 fn cover(p: *Player, r: ?*Remote) Allocator.Error!void {
     p.paused_before = p.paused(r);
     p.panels.was_running = r != null and !p.paused_before;
+    if (p.modes.watching) return;
     try p.askPause(r, .{ .panel = .{ .open = true } }, true);
 }
 
 fn uncover(p: *Player, r: ?*Remote) Allocator.Error!void {
+    if (p.modes.watching) return;
     try p.askPause(r, .{ .panel = .{ .open = false } }, p.paused_before);
 }
 
@@ -220,6 +223,19 @@ fn showControls(p: *Player, r: ?*const Remote, origin: ControlsHost.Origin) void
     p.panels.openControls(origin, p.modes.config.game_name, if (r) |x| systemOf(x) else .retropad);
 }
 
+fn openSessions(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
+    try p.cover(r);
+    p.showSessions(now);
+}
+
+fn showSessions(p: *Player, now: i96) void {
+    p.panels.openSessions(if (p.modes.watching) "" else p.modes.config.game_name, now);
+}
+
+pub fn askEndForAll(p: *Player, others: u32) void {
+    if (p.panels.sessions.isOpen()) p.panels.sessions.askEnd(others) else p.modes.askEndForAll(others, &p.fx);
+}
+
 pub fn openRoms(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
     try p.cover(r);
     try p.panels.openRoms(now);
@@ -234,7 +250,7 @@ pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
         p.fx.push(.layers_changed);
     }
     const done = try p.panels.tick(now);
-    if (done.closed or done.quit or done.controls) return p.afterPanel(r, done, now);
+    if (done.closed or done.leave != null or done.controls or done.sessions) return p.afterPanel(r, done, now);
     p.modes.tick(now, &p.fx);
     return p.apply(r, now);
 }
@@ -291,6 +307,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
         .sync => |op| p.sync.push(op),
         .open_controls => try p.openControls(r),
         .open_browser => try p.openRoms(r, now),
+        .open_sessions => try p.openSessions(r, now),
     };
     return out;
 }
@@ -301,6 +318,7 @@ fn applyEmpty(p: *Player, now: i96) Allocator.Error!Outcome {
         .quit => out.leave = .quit,
         .open_browser => try p.openRoms(null, now),
         .open_controls => try p.openControls(null),
+        .open_sessions => try p.openSessions(null, now),
         else => {},
     };
     return out;
@@ -315,6 +333,7 @@ fn askPause(p: *Player, remote: ?*Remote, args: proto.Args, then_paused: bool) A
 const testing = std.testing;
 const wait = @import("../testing/wait.zig");
 const Instances = @import("../testing/Instances.zig");
+const client = @import("../control/client.zig");
 const Driven = @import("../testing/Driven.zig");
 const ControlClient = @import("../testing/ControlClient.zig");
 const Config = @import("../config/Config.zig");
@@ -345,7 +364,7 @@ const Rig = struct {
         f.cfg = try .init(testing.allocator);
         errdefer f.cfg.deinit();
         f.controls_path = try Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(f.in.path).?, "controls.lua" });
-        f.panels.init(testing.allocator, testing.io, .init(&f.cfg, f.controls_path), .{}, .{ .cols = 80, .rows = 24 });
+        f.panels.init(testing.allocator, testing.io, f.in.env(), .init(&f.cfg, f.controls_path), .{}, .{ .cols = 80, .rows = 24 });
         f.p = .init(.{ .path = .kitty }, &f.panels, .init(testing.allocator, testing.io, f.in.env()));
         f.p.sync.timeout = wait.default_timeout;
     }
@@ -386,6 +405,15 @@ const Rig = struct {
             while (try f.r.next()) |e| try f.took(e);
         }
         try testing.expectEqualStrings(want, f.p.modes.view().notice.?);
+    }
+
+    fn listed(f: *Rig, what: []const u8, ctx: anytype, comptime ok: fn (@TypeOf(ctx), []const client.Listed) bool) !void {
+        const d: wait.Deadline = .start(testing.io, what);
+        while (!ok(ctx, f.panels.sessions.list.items())) : (try d.tick()) {
+            _ = try f.p.tick(&f.r, Io.Clock.awake.now(testing.io).nanoseconds);
+            f.r.link.service(Io.Clock.awake.now(testing.io).nanoseconds);
+            while (try f.r.next()) |e| try f.took(e);
+        }
     }
 
     fn until(f: *Rig, comptime field: []const u8, want: @FieldType(proto.Status, field)) !void {
@@ -623,7 +651,7 @@ test "a notice is shown after one that isn't the session's, and replaces one tha
     var cfg: Config = try .init(testing.allocator);
     defer cfg.deinit();
     var panels: Panels = undefined;
-    panels.init(testing.allocator, testing.io, .init(&cfg, null), .{}, .{ .cols = 80, .rows = 24 });
+    panels.init(testing.allocator, testing.io, null, .init(&cfg, null), .{}, .{ .cols = 80, .rows = 24 });
     defer panels.deinit();
     var p: Player = .init(.{ .path = .kitty }, &panels, .init(testing.allocator, testing.io, null));
     defer p.deinit();
@@ -847,4 +875,80 @@ test "the sync menu drives this session as one among the others" {
     _ = try f.typed(" ");
     try f.settle();
     try testing.expect(f.p.paused(&f.r));
+}
+
+fn thisMany(n: usize, items: []const client.Listed) bool {
+    return items.len == n;
+}
+
+test "the session browser pauses the game while it is open; sessions appear and go; ending and detaching this one are the app's" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    f.panels.sessions.list.here = f.entries.entries[0].id;
+    f.panels.sessions.lister.timeout = wait.default_timeout;
+    _ = try f.typed(" qb");
+    try testing.expect(f.panels.sessions.isOpen() and f.panels.cover());
+    try f.until("paused_by", .panel);
+    try f.listed("this session", @as(usize, 1), thisMany);
+    try Instances.waitForNextSecond();
+    const other = try f.in.start(&.{ "--rom", rom, "--speed", "1", "--name", "other" });
+    try f.listed("the other session", @as(usize, 2), thisMany);
+
+    _ = try f.typed("x");
+    try testing.expect(f.panels.sessions.list.overlay.? == .confirm);
+    try testing.expectEqual(Leave.end, (try f.key(.named(.enter))).leave.?);
+    f.p.askEndForAll(2);
+    try testing.expectEqual(2, f.panels.sessions.list.overlay.?.confirm.others);
+    try testing.expectEqual(Leave.end_for_all, (try f.key(.named(.enter))).leave.?);
+    try testing.expect(f.panels.sessions.isOpen());
+
+    f.panels.sessions.list.cursor.sel = 1;
+    _ = try f.typed("x");
+    try testing.expectEqual(null, (try f.key(.named(.enter))).leave);
+    try f.listed("the other session to end", @as(usize, 1), thisMany);
+
+    const again = try f.in.start(&.{ "--rom", rom, "--speed", "1" });
+    try testing.expect(!std.mem.eql(u8, &other, &again));
+    try f.listed("the next session", @as(usize, 2), thisMany);
+    f.panels.sessions.list.cursor.sel = 1;
+    _ = try f.typed("a");
+    try testing.expect(!f.panels.isOpen());
+    var target = f.panels.sessions.takeTarget().?;
+    defer target.deinit();
+    try testing.expectEqualStrings(&again, target.meta.id);
+    try f.settle();
+    try f.until("paused", false);
+
+    _ = try f.typed(" qb");
+    try f.until("paused_by", .panel);
+    try testing.expectEqual(Leave.detach, (try f.typed("d")).leave.?);
+    try f.until("paused", false);
+    try testing.expect(f.panels.sessions.isOpen());
+}
+
+test "the session browser over a run that is only watched doesn't pause it, and a stuck session doesn't hold up the list" {
+    const logs = @import("../testing/logs.zig");
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var f: Rig = undefined;
+    try f.init(&.{ "--rom", rom, "--speed", "1" });
+    defer f.deinit();
+    while (f.r.status == null) _ = try f.next();
+    try testing.expect(f.p.modes.watching);
+    try Instances.waitForNextSecond();
+    _ = try f.in.start(&.{ "--rom", rom, "--speed", "1", "--option", testcore.hang_key ++ "=1" });
+    _ = try f.typed(" qb");
+    const one_stuck = struct {
+        fn ok(_: void, items: []const client.Listed) bool {
+            return items.len == 2 and items[0].state == .info and items[1].state == .unresponsive;
+        }
+    }.ok;
+    try f.listed("a session that answers and one that doesn't", {}, one_stuck);
+    try testing.expect(!f.p.paused(&f.r) and !f.r.status.?.paused);
+    const before = f.r.status.?.stats.frame;
+    while (f.r.status.?.stats.frame == before) _ = try f.next();
+    _ = try f.typed(" ");
+    try testing.expect(!f.panels.isOpen());
 }

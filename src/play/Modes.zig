@@ -56,6 +56,7 @@ pub const Effect = union(enum) {
     force_present,
     recheck_keyboard,
     open_browser,
+    open_sessions,
     set_mode: SetMode,
     can_play: bool,
     end_session,
@@ -86,7 +87,7 @@ pub const StateCmd = union(enum) {
 
 pub const Effects = effects.Effects(Effect, map.max_controllers + 16);
 
-pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, mute, volume_up, volume_down, slot, named_states, help };
+pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, slot, named_states, help };
 
 const Menu = enum { leader, framerate, sync, audio, save, load, quit };
 
@@ -147,7 +148,7 @@ pub const empty_items = [_]MenuItem{
     .{ .key = 'e', .label = "ROM browser", .action = .browser },
     .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
     .{ .key = '?', .label = "help", .action = .help },
-    .{ .key = 'q', .label = "quit", .action = .quit_menu, .direct = false },
+    .{ .key = 'q', .label = "quit / sessions", .action = .quit_menu, .direct = false },
 };
 pub const sync_items = [_]MenuItem{
     .{ .key = '+', .label = "faster", .action = .faster, .direct = false },
@@ -175,12 +176,14 @@ pub const state_items = blk: {
     out[9] = .{ .key = 'e', .label = "named states…", .action = .named_states, .direct = false };
     break :blk out;
 };
-pub const quit_items = [_]MenuItem{
-    .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false },
-};
-pub const session_items = quit_items ++ [_]MenuItem{
+const quit_item: MenuItem = .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false };
+const sessions_item: MenuItem = .{ .key = 'b', .label = "session browser", .action = .sessions, .direct = false };
+pub const quit_items = [_]MenuItem{ quit_item, sessions_item };
+pub const session_items = [_]MenuItem{
+    quit_item,
     .{ .key = 'x', .label = "end the session", .action = .end_session, .direct = false },
     .{ .key = 'd', .label = "detach: it keeps running", .action = .detach, .direct = false },
+    sessions_item,
 };
 pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, state_items.len, session_items.len);
 
@@ -701,6 +704,7 @@ fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
         .controls => out.push(.open_controls),
         .game => m.enterGame(out),
         .browser => out.push(.open_browser),
+        .sessions => out.push(.open_sessions),
         .help => m.openModal(.help, out),
         .reset => m.openResetPrompt(out),
         .quit_menu => {
@@ -721,7 +725,7 @@ fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
         },
     }
     switch (a) {
-        .game, .browser, .help, .controls, .reset, .quit, .end_session, .detach => {},
+        .game, .browser, .sessions, .help, .controls, .reset, .quit, .end_session, .detach => {},
         else => out.push(.layers_changed),
     }
 }
@@ -2530,7 +2534,10 @@ test "the empty screen: only what needs no game, and Ctrl-C twice" {
     _ = h.key(press(' '), 9);
     _ = h.key(press('q'), 10);
     try testing.expectEqual(quit_items.len, h.m.view().menu.?.len);
-    try testing.expect(hasQuit(h.key(press('q'), 11)));
+    try testing.expect(has(h.key(press('b'), 11), .open_sessions));
+    _ = h.key(press(' '), 12);
+    _ = h.key(press('q'), 13);
+    try testing.expect(hasQuit(h.key(press('q'), 14)));
 }
 
 test "the empty screen follows what the terminal says about its keyboard, without a box or a mode" {

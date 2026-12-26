@@ -576,3 +576,65 @@ test "browser: a session that can't start says why in the browser, and nothing i
     try testing.expect(std.mem.find(u8, r.log_text, "info(app): launched ") == null);
     try t.in.expectNone();
 }
+
+fn nextSecond(_: *const Instances) !void {
+    try Instances.waitForNextSecond();
+}
+
+fn startOutside(in: *const Instances) !void {
+    _ = try in.start(&.{ "--rom", @import("test_options").testcore_rom, "--speed", "1", "--name", "outside" });
+}
+
+test "session browser: two games started, switched, detached, attached again and ended; one started elsewhere appears" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    defer t.in.killAll();
+    const picture = "info(client): first picture";
+    const opened = "info(browse): session browser opened";
+    const menu: [2]Step = .{
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "b", .log = "info(input): quit menu opened" },
+    };
+
+    var r = try t.runWithCore(gpa, &([_]Step{
+        open_browser,
+        .{ .bytes = "jj", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
+        .{ .bytes = " ", .log = picture },
+    } ++ menu ++ [_]Step{
+        .{ .bytes = "d", .log = opened, .out = "here" },
+        .{ .bytes = "\x1b", .out = "; it keeps running" },
+        .{ .bytes = "e", .log = "info(browse): session browser closed", .act = act(&t, nextSecond) },
+        .{ .bytes = "j", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
+        .{ .bytes = " ", .log = picture },
+    } ++ menu ++ [_]Step{
+        .{ .bytes = "ga", .log = opened, .out = "here" },
+        .{ .bytes = "e", .log = picture },
+        .{ .bytes = " ", .log = read_done },
+        .{ .bytes = "q", .log = "info(browse): menu opened" },
+        .{ .bytes = "b", .log = "info(browse): box: quit" },
+        .{ .bytes = "Ga", .log = opened, .out = "here" },
+        .{ .bytes = " ", .log = picture },
+    } ++ menu ++ [_]Step{
+        .{ .bytes = "", .log = opened, .out = "here", .act = act(&t, startOutside) },
+        .{ .bytes = "x", .out = "outside" },
+        .{ .bytes = "\r", .out = "End zelda (" },
+        .{ .bytes = "gx", .out = "Ended zelda" },
+        .{ .bytes = "\r", .out = "End mario (" },
+        .{ .bytes = "\x1b", .out = "Ended mario" },
+        .{ .bytes = " ", .log = "info(browse): session browser closed" },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    }));
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try pty.expectCount(r.log_text, "info(app): launched ", 2);
+    try pty.expectCount(r.log_text, "info(app): attached to ", 2);
+    var left = try t.in.list();
+    defer left.deinit();
+    try testing.expectEqual(1, left.entries.len);
+    try testing.expectEqualStrings("outside", left.entries[0].meta.name.?);
+}

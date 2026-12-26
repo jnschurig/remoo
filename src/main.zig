@@ -429,6 +429,8 @@ test {
     _ = @import("browse/pathinput.zig");
     _ = @import("browse/Browser.zig");
     _ = @import("browse/View.zig");
+    _ = @import("browse/Sessions.zig");
+    _ = @import("browse/SessionsView.zig");
     _ = @import("browse/Installer.zig");
     _ = @import("cores/Capped.zig");
     _ = @import("cores/extract.zig");
@@ -505,6 +507,7 @@ test {
     _ = @import("control/Instance.zig");
     _ = @import("control/client.zig");
     _ = @import("control/Sync.zig");
+    _ = @import("control/Lister.zig");
     _ = @import("control/e2e_test.zig");
     _ = @import("control/process.zig");
     _ = ls;

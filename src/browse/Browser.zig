@@ -56,6 +56,7 @@ pub const Effect = union(enum) {
     launch: []const u8,
     close,
     open_controls,
+    open_sessions,
     install,
     install_declined,
     cancel_install,
@@ -63,6 +64,8 @@ pub const Effect = union(enum) {
 };
 
 pub const Effects = effects.Effects(Effect, 16);
+
+pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"b: session browser"};
 
 pub const Action = enum {
     down,
@@ -591,7 +594,7 @@ fn run(b: *Browser, a: Action, e: keys.Event, now: i96, out: *Effects) Allocator
             out.push(.open_controls);
         },
         .back => try b.back(out),
-        .quit => b.openBox(.quit, &common.quit_prompt_text, null, out),
+        .quit => b.openBox(.quit, &quit_text, null, out),
         .ctrl_c => try b.ctrlC(now, out),
         .type => try b.typeChar(e.produced().?, out),
         .backspace => try b.editPrompt(.backspace, out),
@@ -697,6 +700,9 @@ fn boxKey(b: *Browser, e: keys.Event, out: *Effects) Allocator.Error!void {
         .quit => if (common.confirmsQuit(e)) {
             log.info("quit confirmed", .{});
             out.push(.quit);
+        } else if (!e.mods.chord() and e.produced() == 'b') {
+            b.closeBox(out);
+            out.push(.open_sessions);
         } else {
             log.info("quit cancelled", .{});
             b.closeBox(out);
@@ -1990,6 +1996,17 @@ test "quit: Space q asks; Enter or q quits, any other key cancels" {
     _ = try h.char(' ');
     _ = try h.char('q');
     try testing.expect(has(try h.named(.enter), .quit));
+}
+
+test "quit: b in the quit prompt opens the session browser" {
+    var h: Harness = .init();
+    defer h.deinit();
+    try h.start("/roms", &ten);
+    _ = try h.char(' ');
+    _ = try h.char('q');
+    const fx = try h.char('b');
+    try testing.expect(has(fx, .open_sessions) and !has(fx, .quit));
+    try testing.expect(h.b.boxView() == null);
 }
 
 test "quit: q in the quit prompt quits, so Space q q does" {

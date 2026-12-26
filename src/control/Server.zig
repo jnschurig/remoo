@@ -263,7 +263,7 @@ fn acceptAll(s: *Server, now_ns: i96) void {
             continue;
         };
         slot.* = .{ .socket = socket, .number = s.connections };
-        log.info("client {d} connected", .{s.connections});
+        log.debug("client {d} connected", .{s.connections});
     }
 }
 
@@ -294,7 +294,7 @@ fn closeRefused(s: *Server, now_ns: i96) void {
 
 fn drop(s: *Server, i: usize) void {
     const cl = &s.clients[i].?;
-    log.info("client {d} disconnected", .{cl.number});
+    log.debug("client {d} disconnected", .{cl.number});
     sock.close(cl.socket);
     cl.lines.deinit(s.gpa);
     cl.out.deinit(s.gpa);
@@ -363,7 +363,7 @@ fn handle(s: *Server, cl: *Client, from: Ref, line: []const u8, handler: Handler
     };
     log.debug("client {d}: {t}", .{ cl.number, request.args });
     if (request.args == .hello) if (request.args.hello.client) |name|
-        log.info("client {d} is '{f}'", .{ cl.number, term_text.escaped(term_text.utf8Cut(name, 64)) });
+        log.debug("client {d} is '{f}'", .{ cl.number, term_text.escaped(term_text.utf8Cut(name, 64)) });
     switch (handler.handleFn(handler.ctx, arena, from, request.args) catch return outOfMemory(cl)) {
         .later => cl.deferred = switch (request.id) {
             .integer => request.id,

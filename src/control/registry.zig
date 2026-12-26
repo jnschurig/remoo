@@ -41,6 +41,15 @@ pub const Metadata = struct {
     system: ?[]const u8 = null,
     started: i64,
     socket: []const u8,
+
+    pub fn dupe(m: *const Metadata, arena: Allocator) Allocator.Error!Metadata {
+        var d = m.*;
+        inline for (.{ "id", "temui", "rom", "core", "socket" }) |name| @field(d, name) = try arena.dupe(u8, @field(m, name));
+        inline for (.{ "name", "saves", "system" }) |name| {
+            if (@field(m, name)) |text| @field(d, name) = try arena.dupe(u8, text);
+        }
+        return d;
+    }
 };
 
 pub fn validName(name: []const u8) bool {

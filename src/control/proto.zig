@@ -717,6 +717,7 @@ pub const Info = struct {
     transports: []const []const u8,
     aspect_ratio: ?f64 = null,
     core_fps: ?f64 = null,
+    clients: ?u32 = null,
 };
 
 pub const ShmFrame = struct {
@@ -1290,7 +1291,8 @@ test "every command's reply: its wire form, and back" {
             .transports = &.{ "shm", "inline" },
             .aspect_ratio = 1.25,
             .core_fps = 60.1,
-        } }, "{\"id\":\"abcdef\",\"name\":\"bot\",\"pid\":9,\"kind\":\"run\",\"detached\":true,\"playable\":true,\"rom\":\"/r/a.sfc\",\"core\":\"snes9x\",\"system\":\"snes\",\"frame\":300,\"frame_limit\":600,\"progress\":0.5,\"paused\":false,\"covered\":false,\"speed\":\"max\",\"fps\":59.5,\"uptime\":5,\"viewers\":1,\"you_attached\":true,\"persist\":null,\"spaces\":[{\"space\":\"system_ram\",\"size\":2048}],\"transports\":[\"shm\",\"inline\"],\"aspect_ratio\":1.25,\"core_fps\":60.1}" },
+            .clients = 1,
+        } }, "{\"id\":\"abcdef\",\"name\":\"bot\",\"pid\":9,\"kind\":\"run\",\"detached\":true,\"playable\":true,\"rom\":\"/r/a.sfc\",\"core\":\"snes9x\",\"system\":\"snes\",\"frame\":300,\"frame_limit\":600,\"progress\":0.5,\"paused\":false,\"covered\":false,\"speed\":\"max\",\"fps\":59.5,\"uptime\":5,\"viewers\":1,\"you_attached\":true,\"persist\":null,\"spaces\":[{\"space\":\"system_ram\",\"size\":2048}],\"transports\":[\"shm\",\"inline\"],\"aspect_ratio\":1.25,\"core_fps\":60.1,\"clients\":1}" },
         .{ .{ .pause = .{ .frame = 1 } }, "{\"frame\":1}" },
         .{ .{ .@"resume" = .{ .frame = 1 } }, "{\"frame\":1}" },
         .{ .{ .step = .{ .frame = 61 } }, "{\"frame\":61}" },

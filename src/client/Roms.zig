@@ -53,6 +53,7 @@ pub const Did = struct {
     closed: bool = false,
     quit: bool = false,
     controls: bool = false,
+    sessions: bool = false,
 };
 
 pub const StartDir = struct {
@@ -309,6 +310,7 @@ fn applyEffects(r: *Roms, t: i96) Allocator.Error!Did {
                 did.closed = true;
             },
             .open_controls => did.controls = true,
+            .open_sessions => did.sessions = true,
             .install => try r.startInstall(),
             .install_declined => if (r.pending_launch) |pl| {
                 log.info("launch of {f} dropped: {s} not installed", .{ text.escaped(pl.rom), pl.core });

@@ -67,6 +67,12 @@ fn printLog(in: *const Instances) void {
     std.debug.print("{s}:\n{s}\n", .{ log_name, text });
 }
 
+pub fn waitForNextSecond() !void {
+    const now = Io.Timestamp.now(testing.io, .real).toSeconds();
+    const d: wait.Deadline = .start(testing.io, "the next second, so that sessions list in the order they started");
+    while (Io.Timestamp.now(testing.io, .real).toSeconds() == now) try d.tick();
+}
+
 pub fn killAll(in: *const Instances) void {
     var l = in.list() catch return;
     defer l.deinit();
