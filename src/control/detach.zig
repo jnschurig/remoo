@@ -147,6 +147,15 @@ fn pidOf(child: *const std.process.Child) u32 {
     return if (is_windows) GetProcessId(child.id.?) else @intCast(child.id.?);
 }
 
+pub fn waitForExit(io: Io, pid: u32, within: Io.Duration) void {
+    if (is_windows) return;
+    const give_up = Io.Clock.awake.now(io).addDuration(within);
+    while (std.c.waitpid(@intCast(pid), null, std.c.W.NOHANG) == 0) {
+        if (Io.Clock.awake.now(io).nanoseconds >= give_up.nanoseconds) return;
+        io.sleep(.fromMilliseconds(5), .awake) catch return;
+    }
+}
+
 pub const Lifeline = struct {
     var let_go: std.atomic.Value(bool) = .init(false);
 

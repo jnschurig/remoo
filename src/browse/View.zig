@@ -22,6 +22,7 @@ const menu_line_len = 48;
 const max_menu = Browser.menu_items_loaded.len;
 
 frame: panel.Frame,
+notice: ?[]const u8 = null,
 help_buf: [panel.help_buf_len]u8 = undefined,
 help_lines: [panel.max_help_lines][]const u8 = undefined,
 menu_text: [max_menu][menu_line_len]u8 = undefined,
@@ -223,7 +224,7 @@ fn drawHelp(v: *View, w: *Writer, b: *Browser, area: Rect) Writer.Error![]const 
 
 fn drawStatus(v: *View, w: *Writer, b: *const Browser, overflow: []const []const u8) Writer.Error!void {
     var notice: [1][]const u8 = undefined;
-    const message: []const []const u8 = if (overflow.len > 0) overflow else if (b.noticeText()) |t| blk: {
+    const message: []const []const u8 = if (overflow.len > 0) overflow else if (b.noticeText() orelse v.notice) |t| blk: {
         notice[0] = t;
         break :blk &notice;
     } else &.{};

@@ -18,6 +18,7 @@ const panel = @import("../ui/panel.zig");
 const States = @import("../saves/States.zig");
 const Link = @import("Link.zig");
 const Remote = @import("Remote.zig");
+const Panels = @import("Panels.zig");
 
 const log = std.log.scoped(.client);
 
@@ -243,13 +244,17 @@ pub fn update(p: *Picture, r: *Remote, around: Around, now: i96) !void {
     }, &p.stats, now);
 }
 
-pub fn behind(p: *Picture) panel.Behind {
+pub fn under(p: *Picture) Panels.Under {
+    return .{ .behind = p.behind(), .seq = p.seq, .aspect = p.aspect };
+}
+
+fn behind(p: *Picture) panel.Behind {
     return .{ .ctx = p, .drawFn = drawBehind };
 }
 
-fn drawBehind(ctx: *anyopaque, under: ?Renderer.Rect, ws: ?caps.WinSize) anyerror!void {
+fn drawBehind(ctx: *anyopaque, covered: ?Renderer.Rect, ws: ?caps.WinSize) anyerror!void {
     const p: *Picture = @ptrCast(@alignCast(ctx));
-    const area = under orelse return p.viewer.resize(ws, &p.stats);
+    const area = covered orelse return p.viewer.resize(ws, &p.stats);
     try p.viewer.backdrop(p.frame, if (p.aspect) |a| @floatCast(a) else null, area, ws, &p.stats);
 }
 

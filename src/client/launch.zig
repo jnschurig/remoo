@@ -33,9 +33,10 @@ pub const Log = struct {
     level: std.log.Level = .info,
     file: ?[]const u8 = null,
     dir: ?[]const u8 = null,
+    nth: u32 = 1,
 
     pub fn ofSession(l: Log, arena: Allocator, io: Io, pid: u32) Allocator.Error!?[]const u8 {
-        if (l.file) |f| return try sessionFile(arena, f);
+        if (l.file) |f| return try sessionFile(arena, f, l.nth);
         const dir = l.dir orelse return null;
         return log_files.newestOf(arena, io, dir, pid) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -44,14 +45,15 @@ pub const Log = struct {
     }
 };
 
-fn sessionFile(arena: Allocator, file: []const u8) Allocator.Error![]const u8 {
+fn sessionFile(arena: Allocator, file: []const u8, nth: u32) Allocator.Error![]const u8 {
+    if (nth > 1) return arena.print("{s}.session-{d}", .{ file, nth });
     return arena.print("{s}.session", .{file});
 }
 
 pub fn args(arena: Allocator, g: Game, l: Log, cwd: []const u8) Allocator.Error![]const []const u8 {
     var a: std.ArrayList([]const u8) = .empty;
     try a.appendSlice(arena, &.{ "--playable", "--await-client", "--no-config", "--kind", @tagName(g.kind), "--log.level", @tagName(l.level) });
-    if (l.file) |f| try a.appendSlice(arena, &.{ "--log-file", try sessionFile(arena, f) });
+    if (l.file) |f| try a.appendSlice(arena, &.{ "--log-file", try sessionFile(arena, f, l.nth) });
     try a.appendSlice(arena, &.{ "--rom", try fs_path.join(arena, cwd, g.rom, os) });
     if (g.core.len > 0) try a.appendSlice(arena, &.{ "--core", if (core_resolve.isPath(g.core)) try fs_path.join(arena, cwd, g.core, os) else g.core });
     try a.appendSlice(arena, &.{ "--speed", switch (g.speed) {
@@ -156,6 +158,8 @@ test "a session's command line says all that play was told, with absolute paths"
     try testing.expectEqual(2, r.options().len);
     try testing.expectEqualStrings("v=w", r.options()[0].value);
     try testing.expectEqualStrings("x.log.session", o.log_file.?);
+    const second = try parsed(arena, .{ .rom = "a.sfc", .kind = .browser }, .{ .file = "x.log", .nth = 2 }, cwd);
+    try testing.expectEqualStrings("x.log.session-2", second.log_file.?);
     try testing.expectEqualStrings("debug", setText(&o, "log.level").?);
     try testing.expectEqualStrings("0", setText(&o, "saves.autosave_interval").?);
     try testing.expectEqualStrings("false", setText(&o, "saves.resume").?);

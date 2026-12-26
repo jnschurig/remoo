@@ -15,6 +15,7 @@ pub const Label = enum {
     controls,
     states,
     watching,
+    empty,
 
     pub fn fromMode(m: common.Mode) Label {
         return switch (m) {
@@ -173,6 +174,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .controls => "CONTROLS",
             .states => "STATES",
             .watching => "watching",
+            .empty => "TUI",
         }),
         .flags => try w.writeAll(switch (st.flag) {
             .none => "",
@@ -209,6 +211,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             try w.writeAll("a panel is open elsewhere");
         } else switch (st.mode) {
             .tui, .watching => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
+            .empty => try w.print("e: ROM browser  ?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .controls, .states => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
             .game, .search, .path => {},

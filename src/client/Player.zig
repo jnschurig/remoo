@@ -4,6 +4,7 @@ const Allocator = std.mem.Allocator;
 const proto = @import("../control/proto.zig");
 const keys = @import("../term/keys.zig");
 const map = @import("../controls/map.zig");
+const ControlsHost = @import("../controls/Host.zig");
 const Sync = @import("../control/Sync.zig");
 const States = @import("../saves/States.zig");
 const text = @import("../term/text.zig");
@@ -55,6 +56,26 @@ pub fn init(modes: Modes.Config, panels: *Panels, sync: Sync) Player {
 
 pub fn deinit(p: *Player) void {
     p.sync.deinit();
+}
+
+pub fn begin(p: *Player) void {
+    p.early_len = 0;
+    p.forget();
+    p.modes.beginSession();
+}
+
+pub fn end(p: *Player) void {
+    p.forget();
+    p.modes.endSession();
+}
+
+fn forget(p: *Player) void {
+    p.paused_before = false;
+    p.asked = null;
+    p.answered = null;
+    p.passed_over = false;
+    p.slots = @splat(.empty);
+    p.panels.sessionChanged();
 }
 
 pub fn take(p: *Player, r: *Remote, event: Remote.Event, now: i96) Allocator.Error!void {
@@ -126,18 +147,18 @@ fn follow(p: *Player, r: *const Remote, newer: ?proto.Mode) void {
     p.modes.follow(newer orelse st.mode orelse p.modes.mode, held);
 }
 
-pub fn paused(p: *const Player, r: *const Remote) bool {
+pub fn paused(p: *const Player, r: ?*const Remote) bool {
     if (p.asked) |a| return a.paused;
     if (p.answered) |was| return was;
-    return if (r.status) |s| s.paused else false;
+    return if (r) |x| if (x.status) |s| s.paused else false else false;
 }
 
-pub fn handle(p: *Player, r: *Remote, in: keys.Input, now: i96) Allocator.Error!Outcome {
+pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error!Outcome {
     const ctrl_c = in == .key and in.key.isCtrlC();
-    if (r.status == null and !ctrl_c) {
+    if (r) |x| if (x.status == null and !ctrl_c) {
         p.keep(in);
         return .{};
-    }
+    };
     if (p.panels.waiting != null) {
         if (!ctrl_c or in.key.kind != .press) {
             p.keep(in);
@@ -166,21 +187,23 @@ pub fn nextEarly(p: *Player, r: *const Remote) ?keys.Input {
     return in;
 }
 
-fn afterPanel(p: *Player, r: *Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
+fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
     if (done.notice) |n| p.showNotice(n, now);
     if (done.closed) try p.uncover(r);
+    if (done.quit) return .{ .leave = .quit };
+    if (done.controls) p.showControls(r, .browser, now);
     const e = done.handoff orelse return .{};
     p.modes.handle(.{ .key = e }, now, p.paused(r), &p.fx);
     return p.apply(r, now);
 }
 
-fn cover(p: *Player, r: *Remote) Allocator.Error!void {
+fn cover(p: *Player, r: ?*Remote) Allocator.Error!void {
     p.paused_before = p.paused(r);
-    p.panels.was_running = !p.paused_before;
+    p.panels.was_running = r != null and !p.paused_before;
     try p.askPause(r, .{ .panel = .{ .open = true } }, true);
 }
 
-fn uncover(p: *Player, r: *Remote) Allocator.Error!void {
+fn uncover(p: *Player, r: ?*Remote) Allocator.Error!void {
     try p.askPause(r, .{ .panel = .{ .open = false } }, p.paused_before);
 }
 
@@ -190,12 +213,21 @@ fn openStates(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.
     try p.panels.openStates(r, dir, p.modes.config.game_name);
 }
 
-fn openControls(p: *Player, r: *Remote, now: i96) Allocator.Error!void {
+fn openControls(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
     try p.cover(r);
-    p.panels.openControls(if (p.modes.mode == .game) .game_mode else .tui_mode, p.modes.config.game_name, systemOf(r), now);
+    p.showControls(r, if (r == null) .browser else if (p.modes.mode == .game) .game_mode else .tui_mode, now);
 }
 
-pub fn tick(p: *Player, r: *Remote, now: i96) Allocator.Error!Outcome {
+fn showControls(p: *Player, r: ?*const Remote, origin: ControlsHost.Origin, now: i96) void {
+    p.panels.openControls(origin, p.modes.config.game_name, if (r) |x| systemOf(x) else .retropad, now);
+}
+
+pub fn openRoms(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
+    try p.cover(r);
+    try p.panels.openRoms(now);
+}
+
+pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     p.sync.start(false);
     if (p.sync.take()) |result| {
         log.info("{f}", .{result});
@@ -203,16 +235,20 @@ pub fn tick(p: *Player, r: *Remote, now: i96) Allocator.Error!Outcome {
         p.showNotice(std.mem.print(&buf, "{f}", .{result}) catch unreachable, now);
         p.fx.push(.layers_changed);
     }
+    const done = try p.panels.tick(now);
+    if (done.closed or done.quit or done.controls) return p.afterPanel(r, done, now);
     p.modes.tick(now, &p.fx);
     return p.apply(r, now);
 }
 
 pub fn nextDeadline(p: *const Player, now: i96) ?i96 {
-    return time.earliest(p.modes.nextDeadline(), if (p.sync.working()) now + Sync.poll_ns else null);
+    const own = time.earliest(p.modes.nextDeadline(), if (p.sync.working()) now + Sync.poll_ns else null);
+    return time.earliest(own, p.panels.nextDeadline(now));
 }
 
-pub fn apply(p: *Player, r: *Remote, now: i96) Allocator.Error!Outcome {
+pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
     defer p.fx.clear();
+    const r = remote orelse return p.applyEmpty(now);
     var out: Outcome = .{};
     for (p.fx.slice()) |e| switch (e) {
         .engine => |cmd| switch (cmd) {
@@ -256,12 +292,25 @@ pub fn apply(p: *Player, r: *Remote, now: i96) Allocator.Error!Outcome {
         .audio => |cmd| out.audio = cmd,
         .sync => |op| p.sync.push(op),
         .open_controls => try p.openControls(r, now),
-        .open_browser, .close_game => unreachable,
+        .open_browser => try p.openRoms(r, now),
+        .close_game => unreachable,
     };
     return out;
 }
 
-fn askPause(p: *Player, r: *Remote, args: proto.Args, then_paused: bool) Allocator.Error!void {
+fn applyEmpty(p: *Player, now: i96) Allocator.Error!Outcome {
+    var out: Outcome = .{};
+    for (p.fx.slice()) |e| switch (e) {
+        .quit => out.leave = .quit,
+        .open_browser => try p.openRoms(null, now),
+        .open_controls => try p.openControls(null, now),
+        else => {},
+    };
+    return out;
+}
+
+fn askPause(p: *Player, remote: ?*Remote, args: proto.Args, then_paused: bool) Allocator.Error!void {
+    const r = remote orelse return;
     const ticket = try r.askKnown(args) orelse return;
     p.asked = .{ .ticket = ticket, .paused = then_paused };
 }

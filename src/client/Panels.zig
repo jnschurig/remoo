@@ -15,10 +15,11 @@ const ExplorerView = @import("../saves/ExplorerView.zig");
 const Modes = @import("../play/Modes.zig");
 const proto = @import("../control/proto.zig");
 const Link = @import("Link.zig");
-const Picture = @import("Picture.zig");
 const Remote = @import("Remote.zig");
+const Roms = @import("Roms.zig");
 
 const log = std.log.scoped(.play);
+const app_log = std.log.scoped(.app);
 
 const Panels = @This();
 
@@ -26,7 +27,11 @@ pub const Done = struct {
     closed: bool = false,
     handoff: ?keys.Event = null,
     notice: ?[]const u8 = null,
+    controls: bool = false,
+    quit: bool = false,
 };
+
+pub const Under = struct { behind: panel.Behind, seq: u64 = 0, aspect: ?f64 = null };
 
 const Waiting = struct {
     ticket: Link.Ticket,
@@ -39,6 +44,7 @@ gpa: Allocator,
 controls: Host,
 states: Explorer,
 states_view: ExplorerView,
+roms: ?*Roms = null,
 fx: Explorer.Effects = .{},
 waiting: ?Waiting = null,
 deleting: ?Link.Ticket = null,
@@ -68,11 +74,53 @@ pub fn deinit(p: *Panels) void {
 }
 
 pub fn cover(p: *const Panels) bool {
-    return p.states.is_open or p.controls.isOpen();
+    return p.states.is_open or p.controls.isOpen() or p.romsOpen();
 }
 
 pub fn isOpen(p: *const Panels) bool {
     return p.cover() or p.waiting != null;
+}
+
+pub fn romsOpen(p: *const Panels) bool {
+    return if (p.roms) |r| r.is_open else false;
+}
+
+pub fn showRoms(p: *Panels, roms: *Roms) void {
+    roms.view = .init(p.states_view.frame);
+    p.roms = roms;
+}
+
+pub fn openRoms(p: *Panels, now: i96) Allocator.Error!void {
+    const roms = p.roms.?;
+    app_log.info("to the browser{s}", .{if (p.was_running) ": game paused" else ""});
+    try roms.show(now);
+    p.redrawAll();
+}
+
+pub fn sessionChanged(p: *Panels) void {
+    p.stopWaiting();
+    p.states.is_open = false;
+    if (p.controls.isOpen()) p.controls.gameGone();
+    p.was_running = false;
+    p.uncovered = true;
+    p.redrawAll();
+}
+
+pub fn tick(p: *Panels, now: i96) Allocator.Error!Done {
+    const roms = p.roms orelse return .{};
+    return p.romsDid(try roms.tick(now));
+}
+
+pub fn nextDeadline(p: *const Panels, now: i96) ?i96 {
+    return if (p.roms) |r| r.nextDeadline(now) else null;
+}
+
+fn romsDid(p: *Panels, did: Roms.Did) Done {
+    if (did.closed) {
+        app_log.info("back to the {s}", .{if (p.roms.?.browser.loaded == null) "empty screen" else if (p.was_running) "game, running" else "game, paused"});
+        p.uncovered = true;
+    }
+    return .{ .closed = did.closed, .quit = did.quit, .controls = did.controls };
 }
 
 pub fn openControls(p: *Panels, origin: Host.Origin, name: []const u8, system: map.System, now: i96) void {
@@ -92,16 +140,23 @@ pub fn stopWaiting(p: *Panels) void {
     p.deleting = null;
 }
 
-pub fn handle(p: *Panels, r: *Remote, in: keys.Input, now: i96) Allocator.Error!Done {
+pub fn handle(p: *Panels, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error!Done {
     if (p.controls.isOpen()) {
         const o = p.controls.handle(in, now);
         if (o.redraw) p.dirty = true;
-        if (o.closed != null) p.uncovered = true;
-        return .{ .closed = o.closed != null, .handoff = o.handoff };
+        if (o.closed == null) return .{ .handoff = o.handoff };
+        if (!p.romsOpen()) {
+            p.uncovered = true;
+            return .{ .closed = true, .handoff = o.handoff };
+        }
+        p.redrawAll();
+        const e = o.handoff orelse return .{};
+        return p.romsDid(try p.roms.?.handle(.{ .key = e }, now));
     }
+    if (!p.states.is_open) return p.romsDid(try p.roms.?.handle(in, now));
     p.fx.clear();
     p.states.handle(in, &p.fx) catch p.outOfMemory();
-    return p.applyStates(r);
+    return p.applyStates(r.?);
 }
 
 pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
@@ -201,7 +256,7 @@ fn applyStates(p: *Panels, r: *Remote) Allocator.Error!Done {
     return done;
 }
 
-fn redrawAll(p: *Panels) void {
+pub fn redrawAll(p: *Panels) void {
     p.shown = null;
     p.dirty = true;
 }
@@ -209,18 +264,25 @@ fn redrawAll(p: *Panels) void {
 pub fn resize(p: *Panels, cols: u32, rows: u32) void {
     p.controls.resize(cols, rows);
     p.states_view.frame.resize(cols, rows);
+    if (p.roms) |r| r.view.frame.resize(cols, rows);
     p.redrawAll();
 }
 
-pub fn draw(p: *Panels, picture: *Picture, v: Modes.View, ws: ?caps.WinSize) !?[]const u8 {
+pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]const u8 {
     const frame, const notice = if (p.controls.isOpen())
         .{ &p.controls.view.frame, &p.controls.view.notice }
+    else if (p.states.is_open)
+        .{ &p.states_view.frame, &p.states_view.notice }
     else
-        .{ &p.states_view.frame, &p.states_view.notice };
+        .{ &p.roms.?.view.frame, &p.roms.?.view.notice };
+    if (p.roms) |r| if (r.dirty) {
+        r.dirty = false;
+        p.dirty = true;
+    };
     if (frame.flag != v.flag or !std.meta.eql(notice.*, v.notice)) p.dirty = true;
     frame.flag = v.flag;
     notice.* = v.notice;
-    const now: Shown = .{ .seq = picture.seq, .aspect = picture.aspect };
+    const now: Shown = .{ .seq = under.seq, .aspect = under.aspect };
     if (!std.meta.eql(p.shown, @as(?Shown, now))) {
         p.shown = now;
         p.stale = true;
@@ -229,9 +291,9 @@ pub fn draw(p: *Panels, picture: *Picture, v: Modes.View, ws: ?caps.WinSize) !?[
     }
     if (!p.dirty) return null;
     p.dirty = false;
-    if (p.controls.isOpen()) return try p.controls.draw(picture.behind(), ws);
-    try frame.place(picture.behind(), ws, &p.stale);
+    if (p.controls.isOpen()) return try p.controls.draw(under.behind, ws);
+    try frame.place(under.behind, ws, &p.stale);
     p.out.clearRetainingCapacity();
-    try p.states_view.draw(&p.out.writer, &p.states);
+    if (p.states.is_open) try p.states_view.draw(&p.out.writer, &p.states) else try p.roms.?.view.draw(&p.out.writer, &p.roms.?.browser);
     return p.out.written();
 }

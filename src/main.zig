@@ -12,7 +12,6 @@ const host = @import("libretro/host.zig");
 const session = @import("term/session.zig");
 const detect_cmd = @import("detect_cmd.zig");
 const detect = @import("term/detect.zig");
-const browse = @import("browse.zig");
 const App = @import("client/App.zig");
 const launch = @import("client/launch.zig");
 const CoreContext = @import("cores/Context.zig");
@@ -139,11 +138,11 @@ fn runCommand(init: std.process.Init) !u8 {
                 break :blk 0;
             }
             var diag: host.Diagnostic = .{};
-            browse.run(init.gpa, io, init.environ_map, &opts, cores_dir, &diag) catch |err| {
+            const logging: launch.Log = .{ .level = cfg.log.level, .file = opts.log_file, .dir = log_dir };
+            break :blk App.temui(init.gpa, io, init.environ_map, &opts, cores_dir, logging, stderr, &diag) catch |err| {
                 if (err == error.Interrupted) return 130;
-                return commandFailed(stderr, "browser", &diag, err);
+                return commandFailed(stderr, "temui", &diag, err);
             };
-            break :blk 0;
         },
         .version => blk: {
             try stdout.print("temui {s}\n", .{build_options.version});
@@ -486,6 +485,8 @@ test {
     _ = @import("client/Sound.zig");
     _ = @import("client/Client.zig");
     _ = @import("client/Player.zig");
+    _ = @import("client/Empty.zig");
+    _ = @import("client/Roms.zig");
     _ = App;
     _ = launch;
     _ = @import("control/sock.zig");
@@ -518,7 +519,6 @@ test {
     _ = @import("play/Terminal.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");
-    _ = browse;
 }
 
 test "vendored libretro.h translates" {

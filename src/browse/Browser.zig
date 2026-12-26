@@ -54,7 +54,7 @@ pub const Effect = union(enum) {
     complete: []const u8,
     abandon_read,
     launch: []const u8,
-    resume_game,
+    close,
     open_controls,
     install,
     install_declined,
@@ -121,7 +121,7 @@ pub const browse_keys = [_]Binding{
     .{ .keys = &.{.{ .char = 'i' }}, .label = "back to the loaded game", .action = .back_to_game },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
     .{ .keys = &.{.leader}, .label = "menu", .action = .menu },
-    .{ .keys = &.{.{ .named = .escape }}, .label = "clear the search / cancel a read / back to the game", .action = .back },
+    .{ .keys = &.{.{ .named = .escape }}, .label = "clear the search / cancel a read / close", .action = .back },
 };
 
 const passthrough_keys = [_]Binding{
@@ -565,7 +565,7 @@ fn run(b: *Browser, a: Action, e: keys.Event, now: i96, out: *Effects) Allocator
         },
         .back_to_game => if (b.loaded != null) {
             log.info("back to the loaded game", .{});
-            out.push(.resume_game);
+            out.push(.close);
         },
         .search => if (b.context() != .search) {
             b.leavePrompt(out);
@@ -636,10 +636,8 @@ fn back(b: *Browser, out: *Effects) Allocator.Error!void {
                 return;
             }
             if (b.pending != null) return b.abandonPending(out);
-            if (b.loaded != null) {
-                log.info("back to the loaded game (Esc)", .{});
-                out.push(.resume_game);
-            }
+            log.info("{s} (Esc)", .{if (b.loaded != null) "back to the loaded game" else "closed"});
+            out.push(.close);
         },
     }
 }
@@ -805,7 +803,7 @@ fn launchOrSwitch(b: *Browser, rom: []u8, stem: []const u8, out: *Effects) Alloc
         if (std.mem.eql(u8, l.path, rom)) {
             b.gpa.free(rom);
             log.info("back to the loaded game", .{});
-            out.push(.resume_game);
+            out.push(.close);
             return;
         }
         return b.openSwitchConfirm(rom, stem, out);
@@ -822,7 +820,7 @@ fn goParent(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
     try b.requestRead(parent_dir, .{ .name = child }, now, out);
 }
 
-fn reread(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
+pub fn reread(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
     const dir = b.dir orelse return;
     const again = try b.gpa.dupe(u8, dir);
     errdefer b.gpa.free(again);
@@ -1454,7 +1452,7 @@ test "Enter on the loaded ROM resumes it; on another it asks first" {
     try h.b.setLoaded("/roms/Mario.sfc", "Mario");
 
     const fx = try h.named(.enter);
-    try testing.expect(has(fx, .resume_game));
+    try testing.expect(has(fx, .close));
     try testing.expectEqual(@as(?[]const u8, null), launched(fx));
 
     _ = try h.char('j');
@@ -1574,9 +1572,9 @@ test "reading: the notice after 250 ms, Esc abandons and keeps the listing" {
     try testing.expectEqual(@as(?u32, null), h.b.readingNotice());
     try testing.expectEqualStrings("/roms", h.b.dir.?);
     try h.expectSelected("a.gb");
-    try testing.expectEqual(@as(usize, 0), (try h.key(.named(.escape), 1600)).len);
+    try testing.expect(has(try h.key(.named(.escape), 1600), .close));
     try h.b.setLoaded("/roms/a.gb", "a");
-    try testing.expect(has(try h.key(.named(.escape), 1650), .resume_game));
+    try testing.expect(has(try h.key(.named(.escape), 1650), .close));
     h.b.clearLoaded();
     _ = try h.key(.char('k'), 1700);
     try testing.expect(has(try h.key(.char('l'), 1700), .read_dir));
@@ -1973,7 +1971,7 @@ test "Esc backs out one layer: box, menu, prompt, filter, then the read" {
     try testing.expect(!has(try h.named(.escape), .abandon_read));
     try testing.expectEqualStrings("", h.b.filter.items);
     try testing.expect(has(try h.named(.escape), .abandon_read));
-    try testing.expectEqual(@as(usize, 0), (try h.named(.escape)).len);
+    try testing.expect(has(try h.named(.escape), .close));
 }
 
 test "quit: Space q asks; Enter or q quits, any other key cancels" {
@@ -2198,10 +2196,10 @@ test "the menu: browser actions, back to game when loaded, and q" {
 
     try testing.expectEqual(@as(usize, 0), (try h.char('i')).len);
     try h.b.setLoaded("/roms/a.gb", "a");
-    try testing.expect(has(try h.char('i'), .resume_game));
+    try testing.expect(has(try h.char('i'), .close));
     _ = try h.char(' ');
     try testing.expectEqual(@as(usize, menu_items_loaded.len), h.b.menu().len);
-    try testing.expect(has(try h.char('i'), .resume_game));
+    try testing.expect(has(try h.char('i'), .close));
 
     try testing.expectEqual(@as(usize, 0), (try h.char('c')).len);
     for ([_][]const MenuItem{ &menu_items, &menu_items_loaded }) |items| {
