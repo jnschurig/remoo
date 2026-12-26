@@ -152,6 +152,7 @@ pub fn runTemui(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
 
     var master = glibc_2_28_pty.posix_openpt(@bitCast(@as(u32, @bitCast(c.O{ .ACCMODE = .RDWR, .NOCTTY = true }))));
     if (master < 0) return error.OpenPtFailed;
+    if (c.fcntl(master, c.F.SETFD, @as(c_int, c.FD_CLOEXEC)) != 0) return error.PtyFailed;
     defer if (master >= 0) {
         _ = c.close(master);
     };

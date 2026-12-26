@@ -2879,6 +2879,39 @@ test "attach: at the game's rate every frame is announced in the turn that ran i
     try testing.expect(f.engine.frame_number >= 60);
 }
 
+test "attach: two clients at different rates each get their own" {
+    var f: Fixture = undefined;
+    try f.init(.{ .paused = false });
+    defer f.deinit();
+    var a = try f.client();
+    defer a.close();
+    var b = try f.client();
+    defer b.close();
+    f.ticking = false;
+    try f.askf(&a, "{{\"id\":1,\"cmd\":\"attach\",\"fps\":60}}", .{}, "\"ok\":true");
+    try f.askf(&b, "{{\"id\":1,\"cmd\":\"attach\",\"fps\":30}}", .{}, "\"ok\":true");
+    const before = f.engine.frame_number;
+    while (f.engine.frame_number < before + 60) {
+        f.fc.t = @max(f.fc.t, f.engine.nextDeadline(f.fc.t).?);
+        f.ticking = true;
+        try Fixture.turn(&f);
+        f.ticking = false;
+    }
+    try testing.expect(try framesUntilReply(&a) >= 60);
+    const half = try framesUntilReply(&b);
+    try testing.expect(half >= 29 and half <= 32);
+}
+
+fn framesUntilReply(c: *Client) !u32 {
+    try c.send("{\"id\":9,\"cmd\":\"info\"}\n");
+    var n: u32 = 0;
+    while (try c.line()) |l| {
+        if (std.mem.startsWith(u8, l, "{\"id\":9,")) return n;
+        n += @intFromBool(std.mem.startsWith(u8, l, "{\"event\":\"frame\""));
+    }
+    return error.Disconnected;
+}
+
 test "without a frame file only inline frames work" {
     const lv = logs.quiet();
     defer logs.restore(lv);

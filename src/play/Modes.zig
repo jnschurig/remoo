@@ -284,13 +284,14 @@ pub fn watch(m: *Modes) void {
     m.sent = @splat(@splat(false));
 }
 
-pub fn follow(m: *Modes, mode: Mode, held_pause: bool) void {
+pub fn follow(m: *Modes, mode: Mode, held_pause: bool) bool {
     m.held_pause = held_pause;
-    if (m.watching or m.path == .disabled or m.mode == mode) return;
+    if (m.watching or m.path == .disabled or m.mode == mode) return false;
     log.info("mode: {t}, as the session is", .{mode});
     m.mode = mode;
     m.releaseAll();
     m.sent = @splat(@splat(false));
+    return true;
 }
 
 pub fn switchToDisabled(m: *Modes, out: *Effects) void {
@@ -928,7 +929,7 @@ const Harness = struct {
 
     fn outside(h: *Harness, paused: bool) void {
         h.paused = paused;
-        h.m.follow(h.m.mode, paused);
+        _ = h.m.follow(h.m.mode, paused);
     }
 
     fn in(h: *Harness, input: keys.Input, t_ms: i96) []const Effect {
@@ -2459,10 +2460,10 @@ test "quick keys: configurable; a modal box or an open menu takes them" {
 test "another client's switch releases the keys, which act once pressed again" {
     var h: Harness = .init(.{ .path = .kitty });
     _ = h.key(press('l'), 0);
-    h.m.follow(.tui, false);
+    _ = h.m.follow(.tui, false);
     try testing.expectEqual(Mode.tui, h.m.view().mode);
     try testing.expect(!h.anyDown());
-    h.m.follow(.game, true);
+    _ = h.m.follow(.game, true);
     try testing.expect(h.m.view().mode == .game and h.m.view().held_pause);
     try testing.expectEqual(0, h.key(kind('l', .repeat), 1).len);
     try testing.expectEqual(0, h.key(kind('l', .release), 2).len);
@@ -2474,7 +2475,7 @@ test "without key releases it stays in TUI mode, whatever the session's is" {
     const lv = logs.quiet();
     defer logs.restore(lv);
     var h: Harness = .init(.{ .path = .disabled });
-    h.m.follow(.game, false);
+    _ = h.m.follow(.game, false);
     try testing.expectEqual(Mode.tui, h.m.view().mode);
     try testing.expect(has(h.key(press('p'), 0), .{ .engine = .pause }));
 
@@ -2518,7 +2519,7 @@ test "a held notice stays until it is taken away" {
 test "watching: no game mode, no key for the core, and only what applies in the menu" {
     var h: Harness = .init(.{ .path = .kitty });
     h.m.watch();
-    h.m.follow(.game, true);
+    _ = h.m.follow(.game, true);
     for ([_]keys.Event{ press('l'), press('i'), named(.enter), named(.escape), ctrl(']'), ctrl('s'), ctrl('l') }) |e| try testing.expectEqual(0, h.key(e, 0).len);
     try testing.expect(h.m.view().watching and !h.m.view().held_pause);
     try testing.expect(has(h.key(press('p'), 1), .{ .engine = .pause }));

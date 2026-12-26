@@ -1157,6 +1157,18 @@ const testing = std.testing;
 const pty = @import("../testing/pty.zig");
 const Deadline = @import("../testing/wait.zig").Deadline;
 const Instances = @import("../testing/Instances.zig");
+const Attached = @import("../testing/Attached.zig");
+const Keys = Attached.Keys;
+const first_picture = Attached.first_picture;
+const menu_shown = Attached.menu_shown;
+const session_menu_shown = Attached.session_menu_shown;
+const quiet_kitty = Attached.quiet_kitty;
+const sessionMenuThen = Attached.sessionMenuThen;
+const info = Attached.info;
+const isListed = Attached.isListed;
+const waitUntilUnlisted = Attached.waitUntilUnlisted;
+const expectRunsOn = Attached.expectRunsOn;
+const screenAt = Attached.screenAt;
 const TestScreen = @import("../testing/TestScreen.zig");
 const testcore = @import("testcore_spec");
 const rom = @import("test_options").testcore_rom;
@@ -1196,44 +1208,6 @@ test "attach: a session that isn't there, and no terminal" {
     try in.expectRun(&.{ "attach", &id }, 1, "", "temui: attach needs a terminal on stdin and stdout\n");
 }
 
-const Attached = struct {
-    in: *const Instances,
-    r: pty.Run,
-
-    fn run(in: *const Instances, id: *const registry.Id, extra: []const [:0]const u8, script: []const pty.Step) !Attached {
-        return runIn(in, id, extra, &.{}, script);
-    }
-
-    fn runIn(in: *const Instances, id: *const registry.Id, extra: []const [:0]const u8, env: []const [:0]const u8, script: []const pty.Step) !Attached {
-        const gpa = testing.allocator;
-        const log_path = try Io.Dir.path.joinZ(gpa, &.{ Io.Dir.path.dirname(in.path).?, "attach.log" });
-        defer gpa.free(log_path);
-        const runtime = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
-        defer gpa.free(runtime);
-        const ref = try gpa.dupeSentinel(u8, id, 0);
-        defer gpa.free(ref);
-        var envs: std.ArrayList([:0]const u8) = .empty;
-        defer envs.deinit(gpa);
-        try envs.append(gpa, runtime);
-        try envs.appendSlice(gpa, env);
-        var args: std.ArrayList([:0]const u8) = .empty;
-        defer args.deinit(gpa);
-        try args.appendSlice(gpa, &.{ "attach", ref, "--renderer", "ascii", "--no-config", "--log-file", log_path });
-        try args.appendSlice(gpa, extra);
-        return .{ .in = in, .r = try pty.runTemui(gpa, .{ .args = args.items, .log_path = log_path, .env = envs.items }, script) };
-    }
-
-    fn deinit(a: *Attached) void {
-        a.r.deinit(testing.allocator);
-    }
-
-    fn expectEnd(a: *const Attached, code: u8, message: []const u8) !void {
-        try a.r.expectExit(code);
-        const leave = try a.r.leaveAt();
-        try pty.expectBetween(a.r.out.items, leave, a.r.out.items.len, message);
-    }
-};
-
 const Ctl = struct {
     in: *const Instances,
     args: []const []const u8,
@@ -1256,8 +1230,6 @@ const Kill = struct {
         try testing.expectEqual(0, std.c.kill(k.pid, .KILL));
     }
 };
-
-const first_picture = "info(client): first picture: frame ";
 
 test "attach: a run that reaches its frame limit closes the client with exit 0" {
     if (is_windows) return error.SkipZigTest;
@@ -1323,30 +1295,6 @@ test "attach: a paused session shows its picture, and closing the client leaves 
 
 fn savesIn(in: *const Instances) ![]u8 {
     return Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(in.path).?, "saves" });
-}
-
-const Keys = struct {
-    const esc = "\x1b[27u";
-    const space = "\x1b[32u";
-    const a_down = "\x1b[108u";
-    const a_up = "\x1b[108;1:3u";
-
-    fn typed(comptime c: u8) []const u8 {
-        return std.fmt.comptimePrint("\x1b[{d}u", .{c});
-    }
-};
-
-const menu_shown = "quit / close";
-const session_menu_shown = "detach: it keeps running";
-
-const Info = struct { frame: u64, paused: bool, speed: f64 };
-
-fn info(in: *const Instances, id: *const registry.Id) !Info {
-    const r = try in.run(&.{ "ctl", id, "info", "--json" });
-    defer r.deinit();
-    const got = try std.json.parseFromSlice(struct { result: Info }, testing.allocator, r.stdout, .{ .ignore_unknown_fields = true });
-    defer got.deinit();
-    return got.value.result;
 }
 
 test "attach: detaching and attaching again keep the frame, pause, speed and mode" {
@@ -1422,34 +1370,6 @@ test "attach: Ctrl-C twice and Space q q end the session with its last client" {
         try in.waitForNone();
         try in.expectNoFiles();
     }
-}
-
-const quiet_kitty: []const [:0]const u8 = &.{ "--no-audio", "--keyboard", "kitty" };
-
-fn sessionMenuThen(comptime last: []const u8) [3]pty.Step {
-    return .{
-        .{ .bytes = Keys.space, .log = first_picture },
-        .{ .bytes = Keys.typed('q'), .out = menu_shown },
-        .{ .bytes = last, .out = session_menu_shown },
-    };
-}
-
-fn isListed(in: *const Instances, id: *const registry.Id) !bool {
-    var l = try in.list();
-    defer l.deinit();
-    for (l.entries) |*e| if (std.mem.eql(u8, &e.id, id)) return true;
-    return false;
-}
-
-fn waitUntilUnlisted(in: *const Instances, id: *const registry.Id) !void {
-    const d: Deadline = .start(testing.io, "the session to end");
-    while (try isListed(in, id)) try d.tick();
-}
-
-fn expectRunsOn(in: *const Instances, id: *const registry.Id) !void {
-    const before = (try info(in, id)).frame;
-    const d: Deadline = .start(testing.io, "the session to run on");
-    while ((try info(in, id)).frame <= before) try d.tick();
 }
 
 test "attach: each way of leaving ends the attached session only, or none" {
@@ -1640,7 +1560,7 @@ test "attach: a key reaches a playable core, and none reaches a watch-only one" 
             .{ .bytes = Keys.typed('q'), .out = menu_shown },
             .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
         };
-        var a: Attached = try .runIn(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{"COLORTERM=truecolor"}, leave_by);
+        var a: Attached = try .runWith(&in, &id, .{ .extra = quiet_kitty, .env = &.{"COLORTERM=truecolor"} }, leave_by);
         defer a.deinit();
         try a.expectEnd(0, "temui: detached from session ");
         try testing.expectEqual(playable, std.mem.find(u8, a.r.out.items, flash) != null);
@@ -1651,12 +1571,6 @@ test "attach: a key reaches a playable core, and none reaches a watch-only one" 
             try testing.expect(!(try info(&in, &id)).paused);
         }
     }
-}
-
-fn screenAt(out: []const u8, end: usize) !TestScreen {
-    var screen: TestScreen = .init(80, 24);
-    try screen.feed(out[std.mem.find(u8, out, "\x1b[?1049h").?..end]);
-    return screen;
 }
 
 test "attach: a panel is drawn over the game's picture, and the picture comes back when it closes" {

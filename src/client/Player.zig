@@ -47,6 +47,7 @@ paused_before: bool = false,
 asked: ?Asked = null,
 answered: ?bool = null,
 passed_over: bool = false,
+panel_elsewhere: ?bool = null,
 slots: [9]States.Slot = @splat(.empty),
 shown: [max_notice]u8 = undefined,
 
@@ -74,6 +75,7 @@ fn forget(p: *Player) void {
     p.asked = null;
     p.answered = null;
     p.passed_over = false;
+    p.panel_elsewhere = null;
     p.slots = @splat(.empty);
     p.panels.sessionChanged();
 }
@@ -86,11 +88,11 @@ pub fn take(p: *Player, r: *Remote, event: Remote.Event, now: i96) Allocator.Err
             p.modes.config.game_name = Io.Dir.path.stem(r.session.rom);
             log.info("controls: {t}", .{system});
             if (r.watchOnly()) p.modes.watch();
-            if (!r.joined) p.follow(r, null);
+            if (!r.joined) _ = p.follow(r, null);
         },
         .status => {
             p.answered = null;
-            if (p.asked == null) p.follow(r, null) else p.passed_over = true;
+            if (p.asked == null) p.tell(p.follow(r, null), now) else p.passed_over = true;
         },
         .reply => |reply| {
             if (reply.cmd == .list_states) p.takeSlots(reply.result);
@@ -108,7 +110,9 @@ pub fn take(p: *Player, r: *Remote, event: Remote.Event, now: i96) Allocator.Err
                 .panel => |d| p.answered = d.paused,
                 else => p.answered = asked.paused,
             };
-            if (mode != null or p.passed_over or reply.result == .failed) p.follow(r, mode);
+            if (mode == null and !p.passed_over and reply.result == .ok) return;
+            const news = p.follow(r, mode);
+            if (reply.result == .ok) p.tell(news, now);
         },
         else => {},
     }
@@ -141,10 +145,28 @@ pub fn showNotice(p: *Player, notice: []const u8, now: i96) void {
     p.panels.dirty = true;
 }
 
-fn follow(p: *Player, r: *const Remote, newer: ?proto.Mode) void {
-    const st = r.status orelse return;
+const News = enum { none, game_mode, tui_mode, panel };
+
+fn tell(p: *Player, news: News, now: i96) void {
+    if (p.modes.notice) |n| if (n.until == null) return;
+    p.showNotice(switch (news) {
+        .none => return,
+        .game_mode => "Another client switched to game mode",
+        .tui_mode => "Another client switched to TUI mode",
+        .panel => "Another client opened a panel",
+    }, now);
+}
+
+fn follow(p: *Player, r: *const Remote, newer: ?proto.Mode) News {
+    const st = r.status orelse return .none;
+    const first = p.panel_elsewhere == null;
+    const opened = st.panel_elsewhere and p.panel_elsewhere == false;
+    p.panel_elsewhere = st.panel_elsewhere;
     const held = if (newer != null and !p.passed_over) p.modes.held_pause else st.paused_by == .pause;
-    p.modes.follow(newer orelse st.mode orelse p.modes.mode, held);
+    const switched = p.modes.follow(newer orelse st.mode orelse p.modes.mode, held);
+    if (first) return .none;
+    if (switched) return if (p.modes.mode == .game) .game_mode else .tui_mode;
+    return if (opened) .panel else .none;
 }
 
 pub fn paused(p: *const Player, r: ?*const Remote) bool {
@@ -837,6 +859,41 @@ test "the controls screen pauses the game; a rebind is saved, and reaches the co
     _ = try f.typed("m");
     try testing.expect(f.p.modes.buttons(0)[@import("libretro").RETRO_DEVICE_ID_JOYPAD_A]);
     try testing.expect((try f.untilReply(.hold)) == .ok);
+}
+
+test "another client's switches and panels are told, this one's own and those before it aren't" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    var other: ControlClient = try .remote(f.entries.entries[0].meta.socket);
+    defer other.close();
+    try other.send("{\"id\":1,\"cmd\":\"join\"}\n{\"id\":2,\"cmd\":\"set_mode\",\"mode\":\"tui\"}\n");
+    try other.expect("\"clients\":1");
+    try other.expect("\"mode\":\"tui\"");
+    try f.until("mode", .tui);
+    try f.until("clients", 2);
+    try testing.expectEqual(null, f.p.modes.view().notice);
+    _ = try f.key(.char('i'));
+    try f.settle();
+    try f.until("mode", .game);
+    try testing.expectEqual(null, f.p.modes.view().notice);
+
+    try other.send("{\"id\":3,\"cmd\":\"set_mode\",\"mode\":\"tui\"}\n");
+    try f.untilNotice("Another client switched to TUI mode");
+    try testing.expectEqual(proto.Mode.tui, f.p.modes.view().mode);
+    try other.send("{\"id\":4,\"cmd\":\"set_mode\",\"mode\":\"game\"}\n");
+    try f.untilNotice("Another client switched to game mode");
+    try testing.expect(!f.p.paused(&f.r));
+    try other.send("{\"id\":5,\"cmd\":\"panel\",\"open\":true}\n");
+    try f.untilNotice("Another client opened a panel");
+    try other.send("{\"id\":6,\"cmd\":\"panel\",\"open\":false}\n");
+    try f.until("panel_elsewhere", false);
+    try testing.expectEqual(null, f.p.modes.view().notice);
+
+    f.p.modes.holdNotice("Saving…");
+    try other.send("{\"id\":7,\"cmd\":\"set_mode\",\"mode\":\"tui\"}\n");
+    try f.until("mode", .tui);
+    try testing.expectEqualStrings("Saving…", f.p.modes.view().notice.?);
 }
 
 test "a panel says so to the other clients, and its pause ends with its client" {
