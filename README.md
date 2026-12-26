@@ -115,7 +115,7 @@ It takes `--core`, `--renderer`, `--keyboard`, `--mode-key`, `--overlay` and `--
 | `?` | Help (in a prompt, `?` is typed instead) |
 | Space (the leader) | The menu: these actions, `c` [controls](#controls), "back to game" when a game is loaded, and `q` quit |
 
-Enter on a ROM launches it with its system's core. If that core isn't installed, temui asks, then installs it as `temui core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `e` in TUI mode goes back to the browser and pauses the game, which stays loaded. The browser then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. Quitting works as in `play`.
+Enter on a ROM launches it with its system's core. If that core isn't installed, temui asks, then installs it as `temui core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `e` in TUI mode goes back to the browser and pauses the game, which stays loaded. The browser then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, temui asks whether to attach to it or start another. Quitting works as in `play`.
 
 Directories are read in the background, so a slow network mount never freezes temui: after a moment a "Reading…" notice appears, and Esc gives up on it. If the remembered directory (or `roms.dir`) is gone or doesn't answer within 3 s, the browser opens the working directory instead and says so. The last launch directory is remembered in `state.json` (see [Configuration](#configuration)).
 
@@ -257,7 +257,7 @@ Each file is written whole (to a temporary file, then renamed) on a background t
 Things to know:
 - Game saves are keyed by system and ROM file name, as in RetroArch: two ROMs with the same name share one.
 - A save state includes the game save. Loading an older state takes the game save back to that point too, and it is then written. After a crash, the next launch resumes from the last time you *quit*, so in-game saves made since then are replaced (`.srm.bak` still has them).
-- Two temui processes playing the same ROM: the last write wins.
+- A ROM that already has a session: `play` and the ROM browser ask whether to attach to it (`a` or Enter), start another (`s`), or cancel (any other key). While two sessions of a ROM run, neither saves by itself (a red glyph in the status line says so), so they can't overwrite each other's progress. Once only one is left, a save by hand (Ctrl-S, for example) turns its automatic saving on again.
 
 ## Controls
 

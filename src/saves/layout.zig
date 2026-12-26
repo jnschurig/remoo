@@ -176,6 +176,29 @@ pub fn saveDir(gpa: std.mem.Allocator, configured: ?[]const u8, env: *const std.
     };
 }
 
+pub fn sramPath(gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const u8, rom: *const Rom) error{OutOfMemory}![]u8 {
+    var nb: PathBuf = undefined;
+    const name = rom.sramName(&nb);
+    const real = dir.realPathFileAlloc(io, ".", gpa) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            log.warn("cannot resolve {s}: {t}", .{ path, err });
+            return Io.Dir.path.join(gpa, &.{ path, name });
+        },
+    };
+    defer gpa.free(real);
+    return Io.Dir.path.join(gpa, &.{ real, name });
+}
+
+pub fn existingSramPath(gpa: std.mem.Allocator, io: Io, save_dir: []const u8, rom: *const Rom) error{OutOfMemory}!?[]u8 {
+    var pb: PathBuf = undefined;
+    const path = try Io.Dir.path.join(gpa, &.{ save_dir, rom.sramDir(&pb) });
+    defer gpa.free(path);
+    var dir = Io.Dir.cwd().openDir(io, path, .{}) catch return null;
+    defer dir.close(io);
+    return try sramPath(gpa, io, dir, path, rom);
+}
+
 pub const PersistError = error{
     BadPersistName,
     RelativePersistDir,

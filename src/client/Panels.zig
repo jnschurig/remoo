@@ -16,6 +16,7 @@ const Explorer = @import("../saves/Explorer.zig");
 const ExplorerView = @import("../saves/ExplorerView.zig");
 const Modes = @import("../play/Modes.zig");
 const proto = @import("../control/proto.zig");
+const SameSaves = @import("../control/SameSaves.zig");
 const Link = @import("Link.zig");
 const Remote = @import("Remote.zig");
 const Roms = @import("Roms.zig");
@@ -115,8 +116,8 @@ pub fn sessionChanged(p: *Panels) void {
     p.redrawAll();
 }
 
-pub fn openSessions(p: *Panels, game: []const u8, now: i96) void {
-    p.sessions.open(game, now);
+pub fn openSessions(p: *Panels, game: []const u8, only: ?SameSaves.Place, now: i96) void {
+    p.sessions.open(game, only, now);
     p.redrawAll();
 }
 

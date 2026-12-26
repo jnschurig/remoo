@@ -638,3 +638,57 @@ test "session browser: two games started, switched, detached, attached again and
     try testing.expectEqual(1, left.entries.len);
     try testing.expectEqualStrings("outside", left.entries[0].meta.name.?);
 }
+
+test "browser: a ROM with running sessions asks: cancel, attach, start another, and choose one of several" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    defer t.in.killAll();
+    const picture = "info(client): first picture";
+    const asks = "info(browse): box: running";
+    const detach: [3]Step = .{
+        .{ .bytes = " ", .log = picture },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "d", .log = "info(input): quit menu opened" },
+    };
+    const again: [2]Step = .{
+        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "\r", .log = read_done },
+    };
+
+    var r = try t.runWithCore(gpa, &([_]Step{
+        open_browser,
+        .{ .bytes = "jj", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
+    } ++ detach ++ again ++ [_]Step{
+        .{ .bytes = "x", .log = asks, .out = "mario is already running" },
+        .{ .bytes = "\r", .log = "info(browse): already running: cancel" },
+        .{ .bytes = "a", .log = asks },
+    } ++ detach ++ again ++ [_]Step{
+        .{ .bytes = "s", .log = asks },
+        .{ .bytes = "", .out = "Autosave off: this game has another session", .act = act(&t, nextSecond) },
+        .{ .bytes = " " },
+    } ++ detach[1..].* ++ [_]Step{
+        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "j", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
+        .{ .bytes = "e", .log = picture },
+        .{ .bytes = "k", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"k\"" },
+        .{ .bytes = "\r", .log = "info(browse): box: switch_game" },
+        .{ .bytes = "a", .log = asks, .out = " in 2 sessions" },
+        .{ .bytes = "ga", .out = "attached" },
+    } ++ detach[0..2].* ++ [_]Step{
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    }));
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try pty.expectCount(r.log_text, "info(app): launched ", 3);
+    try pty.expectCount(r.log_text, "info(app): attached to ", 2);
+    try expectContains(r.out.items, "Sessions of mario");
+    var left = try t.in.list();
+    defer left.deinit();
+    try testing.expectEqual(1, left.entries.len);
+    try testing.expect(std.mem.endsWith(u8, left.entries[0].meta.rom, "mario.nes"));
+}

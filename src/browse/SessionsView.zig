@@ -40,6 +40,7 @@ const Widths = std.EnumArray(Column, usize);
 
 frame: panel.Frame,
 game: []const u8 = "",
+only: ?[]const u8 = null,
 notice: ?[]const u8 = null,
 help_buf: [panel.help_buf_len]u8 = undefined,
 help_lines: [panel.max_help_lines][]const u8 = undefined,
@@ -57,11 +58,16 @@ pub fn draw(v: *View, w: *Writer, s: *Sessions) Writer.Error!void {
     s.cursor.setRows(rows -| 1, s.items().len);
     var header = try v.frame.beginHeader(w);
     try header.plain("─ Sessions ");
+    if (v.only) |name| {
+        try header.plain("of ");
+        try header.escaped(name, header.cols -| 16, false);
+        try header.plain(" ");
+    }
     try v.frame.endHeader(&header);
     const widths = fit(natural(s), g.inner() -| 2);
     for (0..rows) |r| {
         var l: panel.Line = try .body(w, g, g.firstRow() + @as(u32, @intCast(r)));
-        try row(&l, s, &widths, r);
+        try row(&l, s, &widths, r, if (v.only == null) Sessions.none_text else Sessions.none_left_text);
         try l.end();
     }
     try v.frame.drawBottom(w);
@@ -102,12 +108,12 @@ fn besideRom(widths: *const Widths) usize {
     return total;
 }
 
-fn row(l: *panel.Line, s: *const Sessions, widths: *const Widths, r: usize) Writer.Error!void {
+fn row(l: *panel.Line, s: *const Sessions, widths: *const Widths, r: usize, none: []const u8) Writer.Error!void {
     const all = s.items();
     if (all.len == 0) {
         if (r > 0) return;
         try l.plain(" ");
-        return l.plain(if (s.listing == null) Sessions.looking_text else Sessions.none_text);
+        return l.plain(if (s.listing == null) Sessions.looking_text else none);
     }
     if (r == 0) {
         try l.w.writeAll(sgr.dim);
@@ -302,4 +308,14 @@ test "before the first list, without sessions, the question and help" {
     h.v.notice = "Ended mario";
     try h.render();
     try testing.expect(h.has("Ended mario"));
+}
+
+test "the sessions of one ROM say whose they are, also when none is left" {
+    var h: Harness = .init(70, 14);
+    defer h.s.deinit();
+    h.v.only = "mario";
+    try h.list(several[2..3]);
+    try testing.expect(h.has("Sessions of mario"));
+    try h.list(&.{});
+    try h.expectLine(2, " " ++ Sessions.none_left_text);
 }

@@ -38,7 +38,7 @@ pub const Config = struct {
 const default_mapping = map.System.retropad.defaults();
 
 const Mode = common.Mode;
-const Modal = enum { none, help, reset_prompt, end_prompt, input_lost };
+const Modal = enum { none, help, reset_prompt, end_prompt, running_prompt, input_lost };
 const Transient = struct {
     kind: enum { ctrl_c, game_disabled },
     until: i96,
@@ -63,6 +63,7 @@ pub const Effect = union(enum) {
     end_for_all,
     detach,
     open_controls,
+    running: common.Running,
     audio: AudioCmd,
     state: StateCmd,
     sync: Sync.Op,
@@ -239,7 +240,7 @@ rechecking: bool = false,
 watching: bool = false,
 empty: bool = false,
 prompt_buf: [160]u8 = undefined,
-prompt_lines: [2][]const u8 = undefined,
+prompt_lines: [4][]const u8 = undefined,
 
 pub fn init(config: Config) Modes {
     var m: Modes = .{ .config = config, .path = config.path };
@@ -335,8 +336,20 @@ pub fn holdNotice(m: *Modes, text: ?[]const u8) void {
 pub fn askEndForAll(m: *Modes, others: u32, out: *Effects) void {
     var w: std.Io.Writer = .fixed(&m.prompt_buf);
     w.print("{d} other client{s} this session. End it for everyone?", .{ others, if (others == 1) " shows" else "s show" }) catch unreachable;
-    m.prompt_lines = .{ w.buffered(), common.confirm_hint };
+    m.prompt_lines[0..2].* = .{ w.buffered(), common.confirm_hint };
     m.openModal(.end_prompt, out);
+}
+
+pub fn askRunning(m: *Modes, name: []const u8, sessions: usize, out: *Effects) void {
+    var w: std.Io.Writer = .fixed(&m.prompt_buf);
+    common.writeRunning(&w, term_text.utf8Cut(name, m.prompt_buf.len - 64), sessions) catch unreachable;
+    const choices = if (sessions > 1) common.running_choices.several else common.running_choices.one;
+    m.prompt_lines = [_][]const u8{w.buffered()} ++ choices;
+    m.openModal(.running_prompt, out);
+}
+
+pub fn asksRunning(m: *const Modes) bool {
+    return m.modal == .running_prompt;
 }
 
 pub fn tick(m: *Modes, now: i96, out: *Effects) void {
@@ -364,7 +377,8 @@ pub fn nextDeadline(m: *const Modes) ?i96 {
 
 pub fn view(m: *const Modes) View {
     const box: ?Box = switch (m.modal) {
-        .reset_prompt, .end_prompt => .{ .lines = &m.prompt_lines, .modal = true },
+        .reset_prompt, .end_prompt => .{ .lines = m.prompt_lines[0..2], .modal = true },
+        .running_prompt => .{ .lines = &m.prompt_lines, .modal = true },
         .input_lost => .{ .lines = &input_lost_text, .modal = true },
         .none, .help => if (m.transient) |t| .{
             .lines = switch (t.kind) {
@@ -476,6 +490,7 @@ fn gameModifier(m: *const Modes, e: keys.Event) bool {
 }
 
 fn ctrlC(m: *Modes, now: i96, out: *Effects) void {
+    if (m.modal == .running_prompt) return m.answerRunning(.cancel, out);
     if (m.transient) |t| if (t.kind == .ctrl_c and now < t.until) {
         log.info("quit confirmed (second Ctrl-C)", .{});
         out.push(.quit);
@@ -508,8 +523,15 @@ fn dismissModal(m: *Modes, e: keys.Event, paused: bool, out: *Effects) void {
             log.info("end the session for everyone", .{});
             out.push(.end_for_all);
         },
+        .running_prompt => m.answerRunning(common.runningChoice(e), out),
         .input_lost, .help => m.closeModal(out),
     }
+}
+
+fn answerRunning(m: *Modes, answer: common.Running, out: *Effects) void {
+    log.info("already running: {t}", .{answer});
+    m.closeModal(out);
+    out.push(.{ .running = answer });
 }
 
 fn gameKey(m: *Modes, e_in: keys.Event, now: i96, paused: bool, out: *Effects) void {
@@ -798,7 +820,7 @@ fn openResetPrompt(m: *Modes, out: *Effects) void {
     const room = m.prompt_buf.len - "Reset ".len - suffix.len;
     var w: std.Io.Writer = .fixed(&m.prompt_buf);
     w.print("Reset {s}{s}", .{ term_text.utf8Cut(name, room), suffix }) catch unreachable;
-    m.prompt_lines = .{ w.buffered(), common.confirm_hint };
+    m.prompt_lines[0..2].* = .{ w.buffered(), common.confirm_hint };
     m.openModal(.reset_prompt, out);
 }
 
@@ -2556,4 +2578,27 @@ test "the empty screen follows what the terminal says about its keyboard, withou
     try testing.expect(!Effects.hasTag(h.out.slice(), .set_mode));
     h.m.beginSession();
     try testing.expectEqual(Mode.game, h.m.view().mode);
+}
+
+test "a ROM that is running already: attach, start another, or cancel, also with Ctrl-C" {
+    var h: Harness = .init(.{ .path = .kitty });
+    h.m.endSession();
+    for ([_]struct { keys.Event, common.Running }{
+        .{ press('a'), .attach },
+        .{ named(.enter), .attach },
+        .{ press('s'), .another },
+        .{ press('x'), .cancel },
+        .{ named(.escape), .cancel },
+        .{ ctrl('c'), .cancel },
+    }) |c| {
+        h.out.clear();
+        h.m.askRunning("mario", 1, &h.out);
+        try testing.expect(h.m.asksRunning());
+        try testing.expectEqualStrings("mario is already running", h.m.view().box.?.lines[0]);
+        try testing.expect(has(h.key(c[0], 0), .{ .running = c[1] }));
+        try testing.expect(!h.m.asksRunning() and h.m.view().box == null);
+    }
+    h.m.askRunning("mario", 2, &h.out);
+    try testing.expectEqualStrings("mario is already running in 2 sessions", h.m.view().box.?.lines[0]);
+    try testing.expectEqualStrings("a  choose one to attach to", h.m.view().box.?.lines[1]);
 }

@@ -73,12 +73,32 @@ fn count(s: *SameSaves, patience: Io.Duration) ?Count {
 
 fn shares(s: *const SameSaves, e: *const registry.Entry) bool {
     if (std.mem.eql(u8, &e.id, &s.id)) return false;
-    if (e.meta.saves) |p| return std.mem.eql(u8, p, s.saves);
-    return switch (e.meta.kind) {
-        .play, .browser => std.mem.eql(u8, e.meta.rom, s.rom),
-        .run => false,
-    };
+    return (Place{ .saves = s.saves, .rom = s.rom }).isOf(&e.meta);
 }
+
+pub const Place = struct {
+    saves: ?[]const u8,
+    rom: []const u8,
+
+    pub fn isOf(p: Place, meta: *const registry.Metadata) bool {
+        if (meta.saves) |theirs| return if (p.saves) |ours| std.mem.eql(u8, theirs, ours) else false;
+        return switch (meta.kind) {
+            .play, .browser => std.mem.eql(u8, meta.rom, p.rom),
+            .run => false,
+        };
+    }
+
+    pub fn dupe(p: Place, gpa: std.mem.Allocator) std.mem.Allocator.Error!Place {
+        const saves: ?[]const u8 = if (p.saves) |s| try gpa.dupe(u8, s) else null;
+        errdefer if (saves) |s| gpa.free(s);
+        return .{ .saves = saves, .rom = try gpa.dupe(u8, p.rom) };
+    }
+
+    pub fn free(p: Place, gpa: std.mem.Allocator) void {
+        if (p.saves) |s| gpa.free(s);
+        gpa.free(p.rom);
+    }
+};
 
 const testing = std.testing;
 

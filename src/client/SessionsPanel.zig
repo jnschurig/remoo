@@ -10,6 +10,8 @@ const Sessions = @import("../browse/Sessions.zig");
 const View = @import("../browse/SessionsView.zig");
 const Lister = @import("../control/Lister.zig");
 const registry = @import("../control/registry.zig");
+const client = @import("../control/client.zig");
+const SameSaves = @import("../control/SameSaves.zig");
 const Player = @import("Player.zig");
 
 const SessionsPanel = @This();
@@ -20,7 +22,7 @@ pub const Target = struct {
     arena: std.heap.ArenaAllocator,
     meta: registry.Metadata,
 
-    fn of(gpa: Allocator, meta: *const registry.Metadata) Allocator.Error!Target {
+    pub fn of(gpa: Allocator, meta: *const registry.Metadata) Allocator.Error!Target {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         errdefer arena.deinit();
         const own = try meta.dupe(arena.allocator());
@@ -47,6 +49,7 @@ fx: Sessions.Effects = .{},
 dirty: bool = false,
 next_at: i96 = 0,
 target: ?Target = null,
+only: ?SameSaves.Place = null,
 
 pub fn init(gpa: Allocator, io: Io, env: ?dirs.Env, lead: leader.Key, frame: panel.Frame) SessionsPanel {
     return .{ .gpa = gpa, .list = .{ .lead = lead }, .view = .init(frame), .lister = .init(gpa, io, env) };
@@ -57,15 +60,23 @@ pub fn deinit(p: *SessionsPanel) void {
         var unused = t;
         unused.deinit();
     }
+    p.show(null);
     p.lister.deinit();
     p.list.deinit();
+}
+
+fn show(p: *SessionsPanel, only: ?SameSaves.Place) void {
+    if (p.only) |old| old.free(p.gpa);
+    p.only = only;
+    p.view.only = if (only) |o| Io.Dir.path.stem(o.rom) else null;
 }
 
 pub fn isOpen(p: *const SessionsPanel) bool {
     return p.list.is_open;
 }
 
-pub fn open(p: *SessionsPanel, game: []const u8, now: i96) void {
+pub fn open(p: *SessionsPanel, game: []const u8, only: ?SameSaves.Place, now: i96) void {
+    p.show(only);
     p.view.game = game;
     p.next_at = now;
     p.fx.clear();
@@ -99,7 +110,11 @@ pub fn tick(p: *SessionsPanel, now: i96) Allocator.Error!void {
     if (p.lister.takeListing()) |got| switch (got) {
         .listing => |l| {
             var listing = l;
-            if (p.isOpen()) p.list.setListing(listing, &p.fx) else listing.deinit();
+            if (p.isOpen()) {
+                errdefer listing.deinit();
+                if (p.only) |place| try keepOnly(&listing, place);
+                p.list.setListing(listing, &p.fx);
+            } else listing.deinit();
         },
         .failed => |why| if (p.isOpen()) p.list.listFailed(why.message(), &p.fx),
     };
@@ -109,6 +124,12 @@ pub fn tick(p: *SessionsPanel, now: i96) Allocator.Error!void {
     }
     const did = try p.apply();
     std.debug.assert(std.meta.eql(did, Did{}));
+}
+
+fn keepOnly(l: *client.Listing, place: SameSaves.Place) Allocator.Error!void {
+    var kept: std.ArrayList(client.Listed) = .empty;
+    for (l.items) |item| if (place.isOf(item.meta)) try kept.append(l.entries.arena.allocator(), item);
+    l.items = kept.items;
 }
 
 pub fn nextDeadline(p: *const SessionsPanel, now: i96) ?i96 {

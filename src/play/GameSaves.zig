@@ -181,7 +181,7 @@ pub fn open(gs: *GameSaves, sc: Config, rom_path: []const u8) error{OutOfMemory}
     errdefer root.close();
     const abs = try std.Io.Dir.path.join(gs.gpa, &.{ dir, sub });
     errdefer gs.gpa.free(abs);
-    const sram_path = try gs.resolveSram(d, abs, &rom);
+    const sram_path = try layout.sramPath(gs.gpa, gs.io, d, abs, &rom);
     errdefer gs.gpa.free(sram_path);
     gs.saving = .{
         .dir = try gs.gpa.dupe(u8, dir),
@@ -195,20 +195,6 @@ pub fn open(gs: *GameSaves, sc: Config, rom_path: []const u8) error{OutOfMemory}
     };
     log.info("saves: in {s} as {t}/{s}", .{ dir, sc.system, rom.stem() });
     return abs;
-}
-
-fn resolveSram(gs: *const GameSaves, dir: std.Io.Dir, path: []const u8, rom: *const layout.Rom) error{OutOfMemory}![]u8 {
-    var nb: layout.PathBuf = undefined;
-    const name = rom.sramName(&nb);
-    const real = dir.realPathFileAlloc(gs.io, ".", gs.gpa) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => {
-            log.warn("saves: cannot resolve {s}: {t}", .{ path, err });
-            return std.Io.Dir.path.join(gs.gpa, &.{ path, name });
-        },
-    };
-    defer gs.gpa.free(real);
-    return std.Io.Dir.path.join(gs.gpa, &.{ real, name });
 }
 
 fn off(gs: *GameSaves, comptime fmt: []const u8, args: anytype) void {
@@ -279,7 +265,7 @@ fn heard(gs: *GameSaves, s: *Saving, f: Guard.Found) void {
 }
 
 fn saysOff(gs: *GameSaves, why: AutoSave.Reason) void {
-    gs.notice.set("Automatic saving is off: {s}", .{why.text()});
+    gs.notice.set("Autosave off: {s}", .{why.text()});
 }
 
 pub fn start(gs: *GameSaves, now: i96) error{OutOfMemory}!void {
@@ -1216,7 +1202,7 @@ test "automatic saving: another session turns it off until a save by hand after 
     h.turn(3 * s_ns);
     try testing.expectEqual(.other_session, h.gs.automatic().?.off.?);
     try testing.expect(!h.gs.automatic().?.sram.? and !h.gs.automatic().?.state);
-    try testing.expectEqualStrings("Automatic saving is off: another session of this game is running", h.notice.take().?);
+    try testing.expectEqualStrings("Autosave off: this game has another session", h.notice.take().?);
     h.gs.save(.quick);
     h.gs.settle();
     try testing.expectEqual(.other_session, h.gs.automatic().?.off.?);
@@ -1229,7 +1215,7 @@ test "automatic saving: another session turns it off until a save by hand after 
     try testing.expect(!h.hasResume());
     _ = h.notice.take();
     h.gs.attach(31 * s_ns);
-    try testing.expectEqualStrings("Automatic saving is off: another session of this game is running", h.notice.take().?);
+    try testing.expectEqualStrings("Autosave off: this game has another session", h.notice.take().?);
 
     h.gs.save(.{ .slot = 1 });
     h.gs.settle();
@@ -1267,7 +1253,7 @@ test "automatic saving: files changed while detached are left alone, and kept as
     h.gs.attach(s_ns);
     h.gs.settle();
     try testing.expectEqual(.files_changed, h.gs.automatic().?.off.?);
-    try testing.expectEqualStrings("Automatic saving is off: the save files aren't the ones this session knows", h.notice.take().?);
+    try testing.expectEqualStrings("Autosave off: the save files were changed elsewhere", h.notice.take().?);
     try run(1);
     h.turn(30 * s_ns);
     h.gs.detach();

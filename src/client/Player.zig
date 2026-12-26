@@ -6,6 +6,7 @@ const keys = @import("../term/keys.zig");
 const map = @import("../controls/map.zig");
 const ControlsHost = @import("../controls/Host.zig");
 const Sync = @import("../control/Sync.zig");
+const SameSaves = @import("../control/SameSaves.zig");
 const States = @import("../saves/States.zig");
 const text = @import("../term/text.zig");
 const time = @import("../time.zig");
@@ -28,6 +29,7 @@ pub const Outcome = struct {
     force_present: bool = false,
     redraw: bool = false,
     audio: ?Modes.AudioCmd = null,
+    running: ?common.Running = null,
 };
 
 const max_notice = 512;
@@ -190,7 +192,7 @@ fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Er
     if (done.closed or done.leave == .detach) try p.uncover(r);
     if (done.leave) |how| return .{ .leave = how };
     if (done.controls) p.showControls(r, .browser);
-    if (done.sessions) p.showSessions(now);
+    if (done.sessions) p.showSessions(null, now);
     const e = done.handoff orelse return .{};
     p.modes.handle(.{ .key = e }, now, p.paused(r), &p.fx);
     return p.apply(r, now);
@@ -225,11 +227,19 @@ fn showControls(p: *Player, r: ?*const Remote, origin: ControlsHost.Origin) void
 
 fn openSessions(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
     try p.cover(r);
-    p.showSessions(now);
+    p.showSessions(null, now);
 }
 
-fn showSessions(p: *Player, now: i96) void {
-    p.panels.openSessions(if (p.modes.watching) "" else p.modes.config.game_name, now);
+pub fn chooseSession(p: *Player, place: SameSaves.Place, now: i96) Allocator.Error!void {
+    p.showSessions(try place.dupe(p.panels.gpa), now);
+}
+
+fn showSessions(p: *Player, only: ?SameSaves.Place, now: i96) void {
+    p.panels.openSessions(if (p.modes.watching) "" else p.modes.config.game_name, only, now);
+}
+
+pub fn askRunning(p: *Player, name: []const u8, sessions: usize) void {
+    p.modes.askRunning(name, sessions, &p.fx);
 }
 
 pub fn askEndForAll(p: *Player, others: u32) void {
@@ -304,6 +314,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
             .open_explorer => |dir| try p.openStates(r, dir, now),
         },
         .audio => |cmd| out.audio = cmd,
+        .running => |answer| out.running = answer,
         .sync => |op| p.sync.push(op),
         .open_controls => try p.openControls(r),
         .open_browser => try p.openRoms(r, now),
@@ -316,6 +327,7 @@ fn applyEmpty(p: *Player, now: i96) Allocator.Error!Outcome {
     var out: Outcome = .{};
     for (p.fx.slice()) |e| switch (e) {
         .quit => out.leave = .quit,
+        .running => |answer| out.running = answer,
         .open_browser => try p.openRoms(null, now),
         .open_controls => try p.openControls(null),
         .open_sessions => try p.openSessions(null, now),

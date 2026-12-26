@@ -18,6 +18,7 @@ pub const stall_key = "temui_test_stall_after";
 pub const tone_key = "temui_test_tone";
 pub const sram_key = "temui_test_sram";
 pub const serialize_key = "temui_test_serialize";
+pub const serialize_gate_key = "temui_test_serialize_gate";
 pub const memory_map_key = "temui_test_memory_map";
 pub const flash_key = "temui_test_flash";
 

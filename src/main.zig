@@ -489,6 +489,7 @@ test {
     _ = @import("client/Player.zig");
     _ = @import("client/Empty.zig");
     _ = @import("client/Roms.zig");
+    _ = @import("client/Running.zig");
     _ = App;
     _ = launch;
     _ = @import("control/sock.zig");

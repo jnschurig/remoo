@@ -84,7 +84,7 @@ fn write(e: *const Empty, w: *Io.Writer, v: Modes.View) Io.Writer.Error!void {
         .mode = .empty,
         .flag = v.flag,
         .leader = v.leader,
-        .message = if (overflow.len > 0) overflow else if (v.notice) |*n| @as(*const [1][]const u8, n) else &.{},
+        .message = if (overflow.len > 0) overflow else if (v.box != null and v.box.?.modal) v.box.?.lines[0..1] else if (v.notice) |*n| @as(*const [1][]const u8, n) else &.{},
         .icons = c.icons,
     }, c.layout, c.window.cols);
     try statusline.draw(w, c.window.rows, row, c.basic_color);

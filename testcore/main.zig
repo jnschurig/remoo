@@ -344,6 +344,9 @@ export fn retro_serialize(data: ?*anyopaque, size: usize) bool {
         game.sigterm_in_next_serialize = false;
         if (@import("builtin").os.tag != .windows) _ = std.c.raise(.TERM);
     }
+    if (@import("builtin").os.tag != .windows) if (std.c.getenv(spec.serialize_gate_key)) |gate| {
+        while (std.c.access(gate, 0) == 0) _ = std.c.nanosleep(&.{ .sec = 0, .nsec = std.time.ns_per_ms }, null);
+    };
     const out = @as([*]u8, @ptrCast(data orelse return false))[0..save_size];
     out[0] = save_version;
     std.mem.writeInt(u32, out[1..5], game.frame, .little);

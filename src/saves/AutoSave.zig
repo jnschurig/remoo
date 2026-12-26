@@ -11,8 +11,8 @@ pub const Reason = enum {
     pub fn text(r: Reason) []const u8 {
         return switch (r) {
             .detached => "nobody is attached",
-            .other_session => "another session of this game is running",
-            .files_changed => "the save files aren't the ones this session knows",
+            .other_session => "this game has another session",
+            .files_changed => "the save files were changed elsewhere",
         };
     }
 };

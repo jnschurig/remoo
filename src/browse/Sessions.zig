@@ -19,6 +19,7 @@ const Metadata = registry.Metadata;
 
 pub const looking_text = "Looking for sessions…";
 pub const none_text = "No sessions are running";
+pub const none_left_text = "None of its sessions are running any more";
 
 const max_name = 32;
 

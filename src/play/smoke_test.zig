@@ -823,3 +823,223 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
         try testing.expect(!sd.exists(resume_file));
     }
 }
+
+const Beside = struct {
+    in: Instances,
+    sd: SavesDir,
+    env: [:0]u8,
+
+    fn init(b: *Beside, gpa: std.mem.Allocator) !void {
+        b.in = try .init();
+        errdefer b.in.deinit();
+        b.sd = try .init(gpa);
+        errdefer b.sd.deinit(gpa);
+        b.env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{b.in.path}, 0);
+    }
+
+    fn deinit(b: *Beside, gpa: std.mem.Allocator) void {
+        b.in.killAll();
+        gpa.free(b.env);
+        b.sd.deinit(gpa);
+        b.in.deinit();
+    }
+
+    fn start(b: *const Beside, name: []const u8) !void {
+        _ = try b.in.start(&.{ "--rom", @import("test_options").testcore_rom, "--playable", "--saves.dir", b.sd.path, "--name", name });
+    }
+
+    fn play(b: *const Beside, gpa: std.mem.Allocator, script: []const Step) !Run {
+        return b.playWith(gpa, &.{}, script);
+    }
+
+    fn playWith(b: *const Beside, gpa: std.mem.Allocator, extra: []const [:0]const u8, script: []const Step) !Run {
+        const args = try std.mem.concat(gpa, [:0]const u8, &.{ &.{ "--saves.dir", b.sd.path }, extra });
+        defer gpa.free(args);
+        return runPlayEnv(gpa, &.{b.env}, false, args, script);
+    }
+
+    fn expectNames(b: *const Beside, names: []const []const u8) !void {
+        var l = try b.in.list();
+        defer l.deinit();
+        errdefer for (l.entries) |e| std.debug.print("listed: {s} ({s})\n", .{ e.id, e.meta.name orelse "" });
+        try testing.expectEqual(names.len, l.entries.len);
+        for (names, l.entries) |name, e| try testing.expectEqualStrings(name, e.meta.name orelse "");
+    }
+
+    fn endUnnamed(ctx: *const anyopaque) anyerror!void {
+        const b: *const Beside = @ptrCast(@alignCast(ctx));
+        {
+            var l = try b.in.list();
+            defer l.deinit();
+            for (l.entries) |e| if (e.meta.name == null) {
+                const said = try b.in.run(&.{ "ctl", &e.id, "kill" });
+                defer said.deinit();
+                try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, said.term);
+            };
+        }
+        const d: wait.Deadline = .start(testing.io, "the other session to be gone");
+        while (true) : (try d.tick()) {
+            var l = try b.in.list();
+            defer l.deinit();
+            if (l.entries.len == 1) return testing.expectEqualStrings("first", l.entries[0].meta.name.?);
+        }
+    }
+
+    fn savingIsBack(ctx: *const anyopaque) anyerror!void {
+        const b: *const Beside = @ptrCast(@alignCast(ctx));
+        const d: wait.Deadline = .start(testing.io, "automatic saving to be on again");
+        while (true) : (try d.tick()) {
+            const log_text = try b.in.tmp.dir.readFileAlloc(testing.io, "temui.log", testing.allocator, .limited(4 << 20));
+            defer testing.allocator.free(log_text);
+            if (std.mem.find(u8, log_text, "automatic saving is on again, after a save by hand") != null) return;
+        }
+    }
+};
+
+const asks_running = "testcore is already running";
+const first_picture = "info(client): first picture";
+
+fn quitMenuThen(comptime last: []const u8) [3]Step {
+    return .{
+        .{ .bytes = " ", .log = first_picture },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = last, .log = "info(input): quit menu opened" },
+    };
+}
+
+test "play: a ROM with a running session asks; cancelling starts nothing, attaching shows that one" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var b: Beside = undefined;
+    try b.init(gpa);
+    defer b.deinit(gpa);
+    try b.start("first");
+    for ([_][]const u8{ "x", "\x03" }) |key| {
+        var r = try b.play(gpa, &.{.{ .bytes = key, .out = asks_running }});
+        defer r.deinit(gpa);
+        try r.expectExit(0);
+        try b.expectNames(&.{"first"});
+    }
+    try b.sd.tmp.dir.createDirPath(testing.io, "states/other/testcore");
+    try b.sd.tmp.dir.writeFile(testing.io, .{ .sub_path = "states/other/testcore/slot3.state", .data = "never read" });
+    var r = try b.playWith(gpa, &.{ "--state", "3" }, &([_]Step{
+        .{ .bytes = "a", .out = asks_running },
+        .{ .bytes = " ", .log = first_picture, .out = "Already running, so --state wasn't loaded" },
+    } ++ quitMenuThen("d")[1..].*));
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try expectBetween(r.out.items, try r.leaveAt(), r.out.items.len, "(first); it keeps running");
+    try b.expectNames(&.{"first"});
+}
+
+test "play: another session of a running ROM: neither saves by itself, until a save by hand in the one that is left" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var b: Beside = undefined;
+    try b.init(gpa);
+    defer b.deinit(gpa);
+    try b.start("first");
+    try Instances.waitForNextSecond();
+    try b.sd.tmp.dir.writeFile(testing.io, .{ .sub_path = "config.lua", .data = "return { status_line = { game = { left = { 'saving', 'hint' }, center = {}, right = {} } } }" });
+    const config = try std.Io.Dir.path.joinZ(gpa, &.{ b.sd.path, "config.lua" });
+    defer gpa.free(config);
+    const off = "Autosave off: this game has another session";
+    {
+        var r = try b.playWith(gpa, &.{ "--config", config }, &([_]Step{
+            .{ .bytes = "s", .out = asks_running },
+            .{ .bytes = "", .log = first_picture, .out = off },
+            .{ .bytes = " " },
+        } ++ quitMenuThen("d")[1..].*));
+        defer r.deinit(gpa);
+        try r.expectExit(0);
+        try expectContains(r.out.items, "no autosave");
+        try b.expectNames(&.{ "first", "" });
+        try testing.expect(!b.sd.exists(sram_file) and !b.sd.exists(resume_file));
+    }
+    var r = try b.playWith(gpa, &.{ "--config", config }, &([_]Step{
+        .{ .bytes = "a", .out = asks_running ++ " in 2 sessions" },
+        .{ .bytes = "ga", .out = "attached" },
+        .{ .bytes = "", .log = first_picture, .out = "no autosave", .act = .{ .ctx = &b, .func = Beside.endUnnamed } },
+        .{ .bytes = "\x13" },
+        .{ .bytes = "", .out = "Quick saved", .act = .{ .ctx = &b, .func = Beside.savingIsBack } },
+        .{ .bytes = " " },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    }));
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try b.in.expectNone();
+    try b.sd.expectSaved(&r);
+}
+
+test "play: a ROM with several sessions lists only those to choose from; Esc goes back to the question" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var b: Beside = undefined;
+    try b.init(gpa);
+    defer b.deinit(gpa);
+    try b.start("first");
+    try Instances.waitForNextSecond();
+    try b.start("second");
+    try Instances.waitForNextSecond();
+    _ = try b.in.start(&.{ "--rom", @import("test_options").testcore_rom, "--speed", "1", "--name", "apart" });
+    var r = try b.play(gpa, &([_]Step{
+        .{ .bytes = "a", .out = asks_running ++ " in 2 sessions" },
+        .{ .bytes = "\x1b", .out = "second" },
+        .{ .bytes = "a", .out = asks_running ++ " in 2 sessions" },
+        .{ .bytes = "Ga", .out = "second" },
+    } ++ quitMenuThen("d")));
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try expectContains(r.out.items, "Sessions of testcore");
+    try testing.expect(std.mem.find(u8, r.out.items, "apart") == null);
+    try expectBetween(r.out.items, try r.leaveAt(), r.out.items.len, "(second); it keeps running");
+    try b.expectNames(&.{ "first", "second", "apart" });
+}
+
+test "play: a ROM started again while its closed window's session still saves waits for it, resumes, and saves by itself" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var b: Beside = undefined;
+    try b.init(gpa);
+    defer b.deinit(gpa);
+    const gate = try std.Io.Dir.path.join(gpa, &.{ b.sd.path, "gate" });
+    defer gpa.free(gate);
+    const gated = try gpa.printSentinel(testcore.serialize_gate_key ++ "={s}", .{gate}, 0);
+    defer gpa.free(gated);
+    try b.sd.tmp.dir.writeFile(testing.io, .{ .sub_path = "gate", .data = "" });
+    var open: OpenGate = .{ .dir = b.sd.tmp.dir };
+    defer OpenGate.do(&open) catch {};
+    {
+        var closed = try runPlayEnv(gpa, &.{ b.env, gated }, false, &.{ "--saves.dir", b.sd.path }, &.{
+            .{ .bytes = "", .log = "info(play): stats: ", .hangup = .with_sighup },
+        });
+        defer closed.deinit(gpa);
+        const d: wait.Deadline = .start(testing.io, "the closed window's session to say that it is ending");
+        while (true) : (try d.tick()) {
+            var l = try b.in.list();
+            defer l.deinit();
+            try testing.expectEqual(1, l.entries.len);
+            if (l.entries[0].meta.ending) break;
+        }
+        try testing.expect(!b.sd.exists(resume_file));
+    }
+    var r = try b.play(gpa, &([_]Step{
+        .{ .bytes = "", .log = "waiting for another session of this game to end", .act = .{ .ctx = &open, .func = OpenGate.do } },
+    } ++ quitMenuThen("q")));
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try testing.expect(std.mem.find(u8, r.out.items, asks_running) == null);
+    try testing.expect(std.mem.find(u8, r.out.items, "no autosave") == null);
+    try expectContains(r.log_text, "info(saves): load resume: loaded " ++ resume_file);
+    try expectContains(r.log_text, "info(saves): wrote " ++ resume_file);
+}
+
+const OpenGate = struct {
+    dir: std.Io.Dir,
+
+    fn do(ctx: *const anyopaque) anyerror!void {
+        const g: *const OpenGate = @ptrCast(@alignCast(ctx));
+        g.dir.deleteFile(testing.io, "gate") catch |err| if (err != error.FileNotFound) return err;
+    }
+};

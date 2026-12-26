@@ -60,6 +60,7 @@ pub const Effect = union(enum) {
     install,
     install_declined,
     cancel_install,
+    running: common.Running,
     quit,
 };
 
@@ -240,6 +241,7 @@ pub const BoxKind = enum {
     switch_game,
     install,
     installing,
+    running,
     err,
     ctrl_c,
 };
@@ -250,6 +252,7 @@ const Box = union(BoxKind) {
     switch_game: []u8,
     install,
     installing: struct { received: u64 = 0, total: ?u64 = null },
+    running,
     err,
     ctrl_c,
 };
@@ -428,6 +431,15 @@ pub fn askInstall(b: *Browser, core: []const u8, unsigned: bool, out: *Effects) 
     if (unsigned) {
         b.openBox(.install, &.{ first, unsigned_note, install_hint }, first, out);
     } else b.openBox(.install, &.{ first, install_hint }, first, out);
+}
+
+pub fn askRunning(b: *Browser, name: []const u8, sessions: usize, out: *Effects) Allocator.Error!void {
+    var w: std.Io.Writer.Allocating = .init(b.gpa);
+    errdefer w.deinit();
+    common.writeRunning(&w.writer, name, sessions) catch return error.OutOfMemory;
+    const first = try w.toOwnedSlice();
+    const choices = if (sessions > 1) common.running_choices.several else common.running_choices.one;
+    b.openBox(.running, &([_][]const u8{first} ++ choices), first, out);
 }
 
 pub fn installStarted(b: *Browser, core: []const u8, out: *Effects) Allocator.Error!void {
@@ -686,6 +698,7 @@ fn ctrlC(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
             b.closeBox(out);
             out.push(.install_declined);
         },
+        .running => b.answerRunning(.cancel, out),
         else => b.closeBox(out),
     };
     b.ctrl_c_until = now + common.ctrl_c_window_ns;
@@ -733,9 +746,16 @@ fn boxKey(b: *Browser, e: keys.Event, out: *Effects) Allocator.Error!void {
             b.closeBox(out);
             out.push(.cancel_install);
         },
+        .running => b.answerRunning(common.runningChoice(e), out),
         .err => b.closeBox(out),
         .ctrl_c => unreachable,
     }
+}
+
+fn answerRunning(b: *Browser, answer: common.Running, out: *Effects) void {
+    log.info("already running: {t}", .{answer});
+    b.closeBox(out);
+    out.push(.{ .running = answer });
 }
 
 fn takeSwitchTarget(b: *Browser) []u8 {
@@ -2382,4 +2402,27 @@ test "leader: help names the configured leader" {
             try testing.expectEqualStrings(c[1], w.buffered());
         }
     };
+}
+
+test "a ROM that is running already: attach, start another, or cancel, also with Ctrl-C" {
+    var h: Harness = .init();
+    defer h.deinit();
+    for ([_]struct { keys.Event, common.Running }{
+        .{ .char('a'), .attach },
+        .{ .named(.enter), .attach },
+        .{ .char('s'), .another },
+        .{ .named(.escape), .cancel },
+        .{ ctrl('c'), .cancel },
+    }) |c| {
+        try h.b.askRunning("mario", 2, &h.out);
+        const v = h.b.boxView().?;
+        try testing.expectEqual(BoxKind.running, v.kind);
+        try testing.expectEqualStrings("mario is already running in 2 sessions", v.lines[0]);
+        const fx = try h.key(c[0], 0);
+        const answer = for (fx) |e| {
+            if (e == .running) break e.running;
+        } else return error.NoAnswer;
+        try testing.expectEqual(c[1], answer);
+        try testing.expectEqual(null, h.b.box);
+    }
 }

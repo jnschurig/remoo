@@ -12,6 +12,7 @@ const resolve = @import("../cores/resolve.zig");
 const catalog = @import("../cores/catalog.zig");
 const CoreContext = @import("../cores/Context.zig");
 const commands = @import("../cores/commands.zig");
+const common = @import("../ui/common.zig");
 const Browser = @import("../browse/Browser.zig");
 const View = @import("../browse/View.zig");
 const Reader = @import("../browse/Reader.zig");
@@ -42,6 +43,7 @@ pub const Config = struct {
 pub const Launch = struct {
     rom: []u8,
     core: []u8,
+    beside_others: bool = false,
 
     pub fn free(l: Launch, gpa: Allocator) void {
         gpa.free(l.rom);
@@ -128,6 +130,8 @@ fx: Browser.Effects = .{},
 installer: ?Installer = null,
 pending_launch: ?PendingLaunch = null,
 ready: ?Launch = null,
+asked: ?Launch = null,
+to_attach: ?Launch = null,
 left: ?[]u8 = null,
 startup: Startup = .{ .stage = .done, .deadline = 0 },
 read_since: i96 = 0,
@@ -146,7 +150,7 @@ pub fn init(gpa: Allocator, io: Io, cfg: Config) Roms {
 pub fn deinit(r: *Roms) void {
     r.stopInstalling();
     r.dropPendingLaunch();
-    if (r.takeLaunch()) |l| l.free(r.gpa);
+    for ([_]?Launch{ r.ready, r.asked, r.to_attach }) |launch_or_none| if (launch_or_none) |l| l.free(r.gpa);
     if (r.left) |p| r.gpa.free(p);
     r.browser.deinit();
     r.reader.deinit();
@@ -220,6 +224,41 @@ pub fn takeLaunch(r: *Roms) ?Launch {
     return r.ready;
 }
 
+pub fn takeAttach(r: *Roms) ?Launch {
+    defer r.to_attach = null;
+    return r.to_attach;
+}
+
+pub fn askRunning(r: *Roms, l: Launch, sessions: usize, now: i96) Allocator.Error!void {
+    if (r.asked) |old| old.free(r.gpa);
+    r.asked = l;
+    try r.reveal(l.rom, now);
+    try r.browser.askRunning(Io.Dir.path.stem(l.rom), sessions, &r.fx);
+}
+
+fn answered(r: *Roms, answer: common.Running) void {
+    var l = r.asked orelse return;
+    r.asked = null;
+    switch (answer) {
+        .attach => {
+            std.debug.assert(r.to_attach == null);
+            r.to_attach = l;
+        },
+        .another => {
+            std.debug.assert(r.ready == null);
+            l.beside_others = true;
+            r.ready = l;
+        },
+        .cancel => l.free(r.gpa),
+    }
+}
+
+fn reveal(r: *Roms, rom: []const u8, now: i96) Allocator.Error!void {
+    if (r.is_open) return;
+    r.is_open = true;
+    try r.showRom(rom, now);
+}
+
 pub fn launchAtStart(r: *Roms, last: OpenLast, now: i96) Allocator.Error!void {
     log.info("roms.open_last: launching {f}", .{text.escaped(last.rom)});
     if (r.cfg.core.len > 0) {
@@ -250,10 +289,7 @@ pub fn unloaded(r: *Roms) Allocator.Error!void {
 }
 
 pub fn launchFailed(r: *Roms, rom: []const u8, why: []const u8, stopped: bool, now: i96) Allocator.Error!void {
-    if (!r.is_open) {
-        r.is_open = true;
-        try r.showRom(rom, now);
-    }
+    try r.reveal(rom, now);
     try r.showFailure(rom, why, stopped);
 }
 
@@ -317,6 +353,7 @@ fn applyEffects(r: *Roms, t: i96) Allocator.Error!Did {
                 r.dropPendingLaunch();
             },
             .cancel_install => r.cancelInstall(t),
+            .running => |answer| r.answered(answer),
             .quit => did.quit = true,
         };
     }

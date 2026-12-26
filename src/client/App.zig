@@ -22,6 +22,7 @@ const process = @import("../control/process.zig");
 const proto = @import("../control/proto.zig");
 const registry = @import("../control/registry.zig");
 const rundir = @import("../control/rundir.zig");
+const common = @import("../ui/common.zig");
 const Events = @import("../play/Events.zig");
 const Terminal = @import("../play/Terminal.zig");
 const stats_line = @import("../play/stats_line.zig");
@@ -37,6 +38,7 @@ const Panels = @import("Panels.zig");
 const Player = @import("Player.zig");
 const Remote = @import("Remote.zig");
 const Roms = @import("Roms.zig");
+const Running = @import("Running.zig");
 const SessionsPanel = @import("SessionsPanel.zig");
 
 const log = std.log.scoped(.play);
@@ -70,6 +72,7 @@ roms: ?*Roms = null,
 shown: ?Shown = null,
 next: ?Next = null,
 audio_level: ?state.Audio = null,
+to_play: ?ToPlay = null,
 next_log: i96,
 
 const Face = struct {
@@ -88,6 +91,19 @@ const Next = union(enum) {
             .launch => |l| l.free(gpa),
             .attach => |*t| t.deinit(),
         }
+    }
+};
+
+const ToPlay = struct {
+    arena: Allocator,
+    game: launch.Game,
+    cwd: []const u8,
+    core_path: []const u8,
+    duration_ns: ?i96,
+    failed: []const u8 = "",
+
+    fn saved(p: *const ToPlay) Running.Rom {
+        return .{ .path = p.game.rom, .core = p.game.core, .save_dir = p.game.saves.dir, .cwd = p.cwd };
     }
 };
 
@@ -119,6 +135,7 @@ const Closed = union(enum) {
     stopped,
     told_to_stop,
     unanswered,
+    not_started,
 
     fn sessionIsOver(c: Closed) bool {
         return switch (c) {
@@ -171,36 +188,36 @@ pub fn play(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *
     var saves = o.tuning.saves;
     saves.dir = try layout.saveDir(arena, saves.dir, env);
 
-    var said: Io.Writer.Allocating = .init(arena);
     const face: Face = .{ .overlay = o.overlay, .audio = o.audio, .keyboard = o.keyboard, .tuning = &o.tuning };
     const last: Last = last: {
         var term: Terminal = undefined;
         try term.enter(arena, io, env, terminalOptions(opts, face, "play"), diag);
         defer term.leave();
         try term.armWatchdog(diag);
-        const started = try launch.start(arena, io, .{}, .{
-            .rom = o.rom,
-            .core = o.core,
-            .kind = .play,
-            .speed = o.tuning.speed,
-            .paused = o.paused,
-            .state = o.state,
-            .options = o.options(),
-            .system_dir = o.system_dir,
-            .save_dir = o.save_dir,
-            .saves = saves,
-        }, logging, cwd, dir.dir, &said.writer) orelse {
-            log.err("the session didn't start: {s}", .{std.mem.trimEnd(u8, said.written(), "\n")});
-            break :last .{ .told = .{ .code = 1, .text = said.written() } };
-        };
         var store: state.Store = .open(gpa, io, env);
         defer closeStore(&store);
-        store.launched(null, started.meta.rom, try fs_path.join(arena, cwd, o.core_path, builtin.os.tag));
         var a: App = undefined;
         a.init(gpa, io, env, opts, face, logging, .{ .ok = dir.dir }, &term, &store, null, diag);
         defer a.deinit();
-        try a.show(null, started.meta, started.held);
-        a.shown.?.duration_ns = if (o.duration_s) |d| @trunc(d * std.time.ns_per_s) else null;
+        a.to_play = .{
+            .arena = arena,
+            .game = .{
+                .rom = o.rom,
+                .core = o.core,
+                .kind = .play,
+                .speed = o.tuning.speed,
+                .paused = o.paused,
+                .state = o.state,
+                .options = o.options(),
+                .system_dir = o.system_dir,
+                .save_dir = o.save_dir,
+                .saves = saves,
+            },
+            .cwd = cwd,
+            .core_path = try fs_path.join(arena, cwd, o.core_path, builtin.os.tag),
+            .duration_ns = if (o.duration_s) |d| @trunc(d * std.time.ns_per_s) else null,
+        };
+        if (try a.playOrAsk()) |_| break :last a.notShown();
         break :last try a.runToEnd(arena);
     };
     if (last.summary) |*s| {
@@ -414,7 +431,7 @@ fn told(arena: Allocator, io: Io, closed: Closed, meta: *const registry.Metadata
             if (ending.code() == 0) log.info("{f}", .{ending}) else log.err("{f}", .{ending});
             break :ended .{ .code = ending.code(), .text = try arena.print("temui: {f}\n", .{ending}) };
         },
-        .as_asked, .terminal_gone => .{},
+        .as_asked, .terminal_gone, .not_started => .{},
         .detached => .{ .text = try arena.print("temui: detached from session {f}; it keeps running\n", .{which}) },
         .others_stay => |n| .{ .text = try arena.print("temui: session {f} keeps running: {d} other client{s} it\n", .{ which, n, if (n == 1) " shows" else "s show" }) },
         .still_saving => .{ .text = try arena.print("temui: session {f} is still saving\n", .{which}) },
@@ -487,7 +504,7 @@ fn runToEnd(a: *App, arena: Allocator) !Last {
         log.info("{t}: the terminal is gone, or a termination signal came", .{err});
         break :closed .terminal_gone;
     };
-    const s = if (a.shown) |*s| s else return .{ .told = .{} };
+    const s = if (a.shown) |*s| s else return a.notShown();
     if (closed == .terminal_gone) a.leaveAtOnce(s);
     const joined = s.client.remote.joined;
     return .{
@@ -495,6 +512,65 @@ fn runToEnd(a: *App, arena: Allocator) !Last {
         .summary = a.summary(closed),
         .over = if (closed.sessionIsOver() or !joined and s.held.pid != null) s.id() else null,
     };
+}
+
+fn notShown(a: *const App) Last {
+    const failed = if (a.to_play) |*p| p.failed else "";
+    return .{ .told = .{ .code = @intFromBool(failed.len > 0), .text = failed } };
+}
+
+fn playOrAsk(a: *App) !?Closed {
+    const p = &a.to_play.?;
+    const found: Running = try .find(p.arena, a.io, a.dir.?, p.saved(), null);
+    if (found.sessions.len == 0) return a.startPlaying();
+    a.player.end();
+    a.player.askRunning(Io.Dir.path.stem(p.game.rom), found.sessions.len);
+    return null;
+}
+
+fn startPlaying(a: *App) !?Closed {
+    const p = &a.to_play.?;
+    var said: Io.Writer.Allocating = .init(p.arena);
+    const started = try launch.start(p.arena, a.io, .{}, p.game, a.logging, p.cwd, a.dir.?, &said.writer) orelse {
+        log.err("the session didn't start: {s}", .{std.mem.trimEnd(u8, said.written(), "\n")});
+        p.failed = said.written();
+        return .not_started;
+    };
+    a.store.launched(null, started.meta.rom, p.core_path);
+    try a.show(null, started.meta, started.held);
+    a.playing();
+    return null;
+}
+
+fn playing(a: *App) void {
+    const p = a.to_play orelse return;
+    a.shown.?.duration_ns = p.duration_ns;
+    a.to_play = null;
+}
+
+fn answerRunning(a: *App, answer: common.Running, now: i96) !?Closed {
+    const p = &a.to_play.?;
+    switch (answer) {
+        .cancel => return .as_asked,
+        .another => return a.startPlaying(),
+        .attach => {
+            const found: Running = try .find(p.arena, a.io, a.dir.?, p.saved(), null);
+            switch (found.sessions.len) {
+                0 => return a.startPlaying(),
+                1 => {
+                    const ignored = p.game.state != null;
+                    try a.attachTo(try .of(a.gpa, &found.sessions[0]));
+                    if (ignored) a.player.showNotice("Already running, so --state wasn't loaded", now);
+                },
+                else => try a.player.chooseSession(found.place, now),
+            }
+            return null;
+        },
+    }
+}
+
+fn asksAgain(a: *const App) bool {
+    return a.to_play != null and a.shown == null and !a.player.modes.asksRunning() and !a.panels.isOpen();
 }
 
 fn run(a: *App) !Closed {
@@ -550,7 +626,53 @@ fn switchTo(a: *App, t: SessionsPanel.Target) !?Closed {
         return null;
     }
     a.next = .{ .attach = t };
-    return a.startLeaving(.detach, a.clock.now());
+    return a.startLeaving(if (a.panels.sessions.only != null) .quit else .detach, a.clock.now());
+}
+
+fn attachRunning(a: *App, l: Roms.Launch) !?Closed {
+    var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+    defer arena_state.deinit();
+    const found = a.runningWith(arena_state.allocator(), &l) catch |err| {
+        l.free(a.gpa);
+        return err;
+    };
+    if (found.sessions.len == 0) return a.launchOver(l);
+    defer l.free(a.gpa);
+    if (found.sessions.len > 1) {
+        try a.player.chooseSession(found.place, a.clock.now());
+        return null;
+    }
+    const t: SessionsPanel.Target = try .of(a.gpa, &found.sessions[0]);
+    if (a.shown == null) {
+        try a.attachTo(t);
+        return null;
+    }
+    a.next = .{ .attach = t };
+    return a.startLeaving(.quit, a.clock.now());
+}
+
+fn runningWith(a: *App, arena: Allocator, l: *const Roms.Launch) !Running {
+    const b = &a.opts.browse;
+    return .find(arena, a.io, a.dir.?, .{
+        .path = l.rom,
+        .core = if (b.core.len > 0) b.core else l.core,
+        .save_dir = try layout.saveDir(arena, b.tuning.saves.dir, a.env),
+        .cwd = a.roms.?.cfg.cwd,
+    }, if (a.shown) |*s| s.id() else null);
+}
+
+fn asked(a: *App, l: Roms.Launch) !bool {
+    if (l.beside_others or a.dir == null) return false;
+    var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+    defer arena_state.deinit();
+    const found = a.runningWith(arena_state.allocator(), &l) catch |err| {
+        l.free(a.gpa);
+        return err;
+    };
+    if (found.sessions.len == 0) return false;
+    try a.roms.?.askRunning(l, found.sessions.len, a.clock.now());
+    a.panels.redrawAll();
+    return true;
 }
 
 fn attachTo(a: *App, t: SessionsPanel.Target) !void {
@@ -563,9 +685,11 @@ fn attachTo(a: *App, t: SessionsPanel.Target) !void {
     };
     app_log.info("attached to {s}", .{target.meta.id});
     if (a.roms) |roms| try roms.launched(target.meta.rom);
+    a.playing();
 }
 
 fn launchOver(a: *App, l: Roms.Launch) !?Closed {
+    if (try a.asked(l)) return null;
     if (a.shown == null) {
         try a.launchRom(l, false);
         return null;
@@ -623,7 +747,9 @@ fn turn(a: *App) !?Closed {
         return .terminal_gone;
     }
     if (a.mayLeave()) if (a.roms) |roms| if (roms.takeLaunch()) |l| if (try a.launchOver(l)) |closed| return closed;
+    if (a.mayLeave()) if (a.roms) |roms| if (roms.takeAttach()) |l| if (try a.attachRunning(l)) |closed| return closed;
     if (a.mayLeave()) if (a.panels.sessions.takeTarget()) |t| if (try a.switchTo(t)) |closed| return closed;
+    if (a.asksAgain()) if (try a.playOrAsk()) |closed| return closed;
     const now = a.clock.now();
     if (a.shown) |*s| if (try a.follow(s, now)) |closed| return closed;
     a.draw(now) catch |err| {
@@ -814,6 +940,7 @@ fn key(a: *App, in: keys.Input, t: i96) !?Closed {
 
 fn act(a: *App, o: Player.Outcome, t: i96) !?Closed {
     if (o.recheck_keyboard and !is_windows) a.term.recheckKeyboard(t);
+    if (o.running) |answer| return a.answerRunning(answer, t);
     const s = if (a.shown) |*s| s else return if (o.leave != null) .as_asked else null;
     const v = &s.client.picture.viewer;
     if (o.toggle_stats) v.toggleStats();
