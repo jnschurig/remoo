@@ -222,7 +222,7 @@ fn comeAndGo(in: *const Instances, already: usize) !void {
     _ = try s.ok(.step, .{ .n = 20 });
     try waitLs(in, &batch, " 20/50 (40%) ");
 
-    try in.expectRun(&.{ "ctl", "graceful", "speed", "max" }, 0, "speed max\n", "");
+    try in.expectRun(&.{ "speed", "graceful", "max" }, 0, "speed max\n", "");
     {
         var g: Session = try .open(in, graceful);
         defer g.close();
@@ -358,7 +358,7 @@ test "e2e: a player's client that is killed lets go of its button, and the sessi
     const mine = heldAt(&.{.{ .port = 0, .frame = 0, .buttons = .of(&.{.b}) }}, 0, 0);
     const both = heldAt(&.{.{ .port = 0, .frame = 0, .buttons = .of(&.{ .a, .b }) }}, 0, 0);
 
-    var other = try in.spawnPiped(&.{ "ctl", "game", "raw" }, .pipe);
+    var other = try in.spawnPiped(&.{ "raw", "game" }, .pipe);
     defer other.kill(io);
     try other.stdin.?.writeStreamingAll(io, "{\"id\":1,\"cmd\":\"join\"}\n{\"id\":2,\"cmd\":\"hold\",\"port\":0,\"buttons\":[\"a\"]}\n");
     try waitForButtons(&s, both);
@@ -413,7 +413,7 @@ test "e2e: the sound goes to a second client, and back when that is killed" {
     try testing.expectEqual(testcore.sample_rate, (try s.ok(.listen, .{ .on = true })).sample_rate.?);
     const first = try waitForSamples(&s);
 
-    var other = try in.spawnPiped(&.{ "ctl", "game", "raw" }, .pipe);
+    var other = try in.spawnPiped(&.{ "raw", "game" }, .pipe);
     defer other.kill(io);
     try other.stdin.?.writeStreamingAll(io, "{\"id\":1,\"cmd\":\"join\"}\n{\"id\":2,\"cmd\":\"listen\",\"on\":true}\n");
     try waitForSound(&s, .elsewhere);
@@ -502,7 +502,7 @@ test "e2e: a playable run resumes by itself, and says that it is playable and wh
         _ = try s.ok(.step, .{ .n = 2 });
         try s.kill();
     }
-    const listed = [_][]const u8{ "ctl", "spawn", "--rom", rom, "--paused", "--saves.dir", saves, "--playable", "--kind", "play" };
+    const listed = [_][]const u8{ "spawn", "--rom", rom, "--paused", "--saves.dir", saves, "--playable", "--kind", "play" };
     const spawned = try in.run(&listed);
     defer spawned.deinit();
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, spawned.term);

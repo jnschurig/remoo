@@ -547,7 +547,7 @@ test "a player's switches and pauses reach the session, and the session's reach 
     try f.until("mode", .game);
     try testing.expect(!f.r.status.?.paused and f.p.modes.view().mode == .game);
 
-    try f.in.expectCtl(&.{"pause"}, 0, "");
+    try f.in.expectCommand(&.{"pause"}, 0, "");
     try f.until("paused_by", .pause);
     try testing.expect(f.p.modes.view().held_pause and f.p.paused(&f.r));
     const before = f.r.status.?.stats.frame;

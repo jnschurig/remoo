@@ -999,7 +999,7 @@ fn expectArgs(line: []const u8, want: Args) !void {
 
 test "every command's request: its wire form, and back" {
     const cases = [_]struct { Args, []const u8 }{
-        .{ .{ .hello = .{ .protocol = 1, .client = "ctl" } }, "\"hello\",\"protocol\":1,\"client\":\"ctl\"" },
+        .{ .{ .hello = .{ .protocol = 1, .client = "bot" } }, "\"hello\",\"protocol\":1,\"client\":\"bot\"" },
         .{ .{ .hello = .{ .protocol = 1 } }, "\"hello\",\"protocol\":1" },
         .{ .{ .info = .{} }, "\"info\"" },
         .{ .{ .pause = .{} }, "\"pause\"" },

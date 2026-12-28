@@ -2,7 +2,7 @@
 
 Every running game is an *instance*, also called a session: a process of its own, whether `temui play`, the ROM browser or `temui run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
 
-`temui ctl` has subcommands for most of the commands here, such as `watch-ram` for [`watch_ram`](#watch_ram), and `temui ctl <instance> raw` sends lines as they are, for when nothing else can open the socket.
+`temui` has a command for most of the commands here, given as `temui <command> <session>`, such as `temui watch-ram <session>` for [`watch_ram`](#watch_ram), and `temui raw <session>` sends lines as they are, for when nothing else can open the socket.
 
 - [Finding an instance](#finding-an-instance)
 - [Framing](#framing)
@@ -37,7 +37,7 @@ An instance has up to four files there, named by its id:
 | `<id>.frame` | The [shared-memory frame file](#the-shared-memory-frame-file). |
 | `<id>.lock` | Locked for as long as the instance lives. |
 
-An instance that crashed leaves its files behind until the next `temui ls`, `temui ctl` or instance start removes them. So a `<id>.json` may name a socket that nobody listens on; run `temui ls` first, or treat a refused connection as a dead instance.
+An instance that crashed leaves its files behind until the next `temui ls`, session command (`temui <command> <session>`) or instance start removes them. So a `<id>.json` may name a socket that nobody listens on; run `temui ls` first, or treat a refused connection as a dead instance.
 
 ## Framing
 
@@ -759,12 +759,12 @@ $ echo '{"id":1,"cmd":"read_ram","space":"save_ram","addr":0,"len":4}' | ask | j
          60
 ```
 
-A frame as an image, the same one `temui ctl` writes:
+A frame as an image, the same one `temui grab-frame` writes:
 
 ```console
 $ echo '{"id":1,"cmd":"grab_frame","transport":"inline"}' | ask > grab.json
 $ { jq -r '.result | "P6\n\(.width) \(.height)\n255"' grab.json; jq -r .result.data grab.json | base64 -d; } > frame.ppm
-$ temui ctl "$id" grab-frame --out same.ppm
+$ temui grab-frame "$id" --out same.ppm
 frame 60, 256x224: same.ppm
 $ cmp frame.ppm same.ppm && echo same
 same

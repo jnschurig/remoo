@@ -105,7 +105,7 @@ test "a client shows a paused session's picture, in the session's mode, and leav
     defer in.deinit();
     defer in.killAll();
     _ = try in.start(&.{ "--playable", "--paused", "--rom", rom });
-    try in.expectCtl(&.{ "step", "7" }, 0, "frame 7");
+    try in.expectCommand(&.{ "step", "7" }, 0, "frame 7");
     var entries = try in.list();
     defer entries.deinit();
     var dir = try Io.Dir.cwd().openDir(testing.io, in.path, .{});
@@ -138,6 +138,6 @@ test "a client shows a paused session's picture, in the session's mode, and leav
         try testing.expect(std.mem.startsWith(u8, c.label, "testcore · "));
         try testing.expect(c.stats(clock.now()).?.paused);
     }
-    try in.expectCtl(&.{"info"}, 0, "paused");
-    try in.expectCtl(&.{ "step", "1" }, 0, "frame 8");
+    try in.expectCommand(&.{"info"}, 0, "paused");
+    try in.expectCommand(&.{ "step", "1" }, 0, "frame 8");
 }

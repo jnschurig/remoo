@@ -321,14 +321,14 @@ fn noGame(in: *const Instances) !void {
 }
 
 fn killShown(in: *const Instances) !void {
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"kind\":\"browser\"");
-    try in.expectCtl(&.{ "kill", "--force" }, 0, "");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"kind\":\"browser\"");
+    try in.expectCommand(&.{ "kill", "--force" }, 0, "");
 }
 
 fn killCovered(in: *const Instances) !void {
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"covered\":true");
-    try in.expectCtl(&.{ "step", "1" }, 1, "covered");
-    try in.expectCtl(&.{ "kill", "--force" }, 0, "");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"covered\":true");
+    try in.expectCommand(&.{ "step", "1" }, 1, "covered");
+    try in.expectCommand(&.{ "kill", "--force" }, 0, "");
 }
 
 test "browser: a game is an instance while it is loaded; kill unloads it and leaves the empty screen, the browser, or the controls screen, open" {

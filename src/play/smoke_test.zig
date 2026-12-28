@@ -523,36 +523,36 @@ fn listedAndPaused(in: *const Instances) !void {
     try expectContains(listed.stdout, "\"kind\": \"play\"");
     try expectContains(listed.stdout, "\"playable\": true");
     try expectContains(listed.stdout, "\"paused\": false");
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"covered\":false");
-    try in.expectCtl(&.{"pause"}, 0, "");
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"paused\":true");
-    try in.expectCtl(&.{ "step", "3" }, 0, "");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"covered\":false");
+    try in.expectCommand(&.{"pause"}, 0, "");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"paused\":true");
+    try in.expectCommand(&.{ "step", "3" }, 0, "");
 }
 
 fn coveredAnswers(in: *const Instances) !void {
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"covered\":true");
-    try in.expectCtl(&.{ "step", "1" }, 1, "covered");
-    try in.expectCtl(&.{"resume"}, 1, "covered");
-    try in.expectCtl(&.{ "save-state", "4" }, 0, "slot4.state");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"covered\":true");
+    try in.expectCommand(&.{ "step", "1" }, 1, "covered");
+    try in.expectCommand(&.{"resume"}, 1, "covered");
+    try in.expectCommand(&.{ "save-state", "4" }, 0, "slot4.state");
 }
 
 fn coveredPause(in: *const Instances) !void {
     try coveredAnswers(in);
-    try in.expectCtl(&.{"pause"}, 0, "");
+    try in.expectCommand(&.{"pause"}, 0, "");
 }
 
 fn resumed(in: *const Instances) !void {
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"covered\":false");
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"paused\":true");
-    try in.expectCtl(&.{"resume"}, 0, "");
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"paused\":false");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"covered\":false");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"paused\":true");
+    try in.expectCommand(&.{"resume"}, 0, "");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"paused\":false");
 }
 
 fn killed(in: *const Instances) !void {
-    try in.expectCtl(&.{ "kill", "--force" }, 0, "");
+    try in.expectCommand(&.{ "kill", "--force" }, 0, "");
 }
 
-test "play: an instance that ls lists and ctl drives, also behind the controls screen and the explorer" {
+test "play: an instance that ls lists and commands drive, also behind the controls screen and the explorer" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
     var sd: SavesDir = try .init(gpa);
@@ -746,7 +746,7 @@ test "play: a client that is killed leaves its session running, without the term
     defer r.deinit(gpa);
     try expectKilledBy(&r, .KILL);
     try testing.expect(r.terminal_closed);
-    try in.expectCtl(&.{"info"}, 0, "frame ");
+    try in.expectCommand(&.{"info"}, 0, "frame ");
 }
 
 test "play: $TEMUI_PERSIST is for run; play leaves the directory alone" {
@@ -872,7 +872,7 @@ const Beside = struct {
             var l = try b.in.list();
             defer l.deinit();
             for (l.entries) |e| if (e.meta.name == null) {
-                const said = try b.in.run(&.{ "ctl", &e.id, "kill" });
+                const said = try b.in.run(&.{ "kill", &e.id });
                 defer said.deinit();
                 try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, said.term);
             };

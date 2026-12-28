@@ -156,10 +156,10 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Seed:** [roadmap/13-attach-detach-viewer.md](roadmap/13-attach-detach-viewer.md)
 
 ### 14 · Command palette
-- **Goal:** do anything `ctl` can from the TUI, in every terminal.
-- **Scope:** a command palette with completion that sends the same commands as `ctl`. The session list planned here was built in 13. No splits or grid (D5).
+- **Goal:** do anything the session commands (`temui <command> <session>`) can from the TUI, in every terminal.
+- **Scope:** a command palette with completion that sends the same commands as the command line, where the command now comes first: `temui kill bot`, not `temui ctl bot kill`. The session list planned here was built in 13. No splits or grid (D5).
 - **Decisions:** D5, D6, D15.
-- **Acceptance sketch:** a session is spawned, attached, paused, stepped, saved and ended from the palette. Every palette command has a `ctl` equivalent.
+- **Acceptance sketch:** a session is spawned, attached, paused, stepped, saved and ended from the palette. Every palette command has an equivalent on the command line.
 - **Seed:** [roadmap/14-sessions-and-command-palette.md](roadmap/14-sessions-and-command-palette.md)
 
 ### 30 · Rex plugin

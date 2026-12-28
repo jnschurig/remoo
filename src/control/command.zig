@@ -27,7 +27,7 @@ const Which = pick.Which;
 const timeout_s = 5;
 const timeout: Io.Duration = .fromSeconds(timeout_s);
 
-pub const Sub = enum {
+pub const Name = enum {
     info,
     pause,
     @"resume",
@@ -51,8 +51,8 @@ pub const Sub = enum {
     raw,
 };
 
-pub const Ctl = struct {
-    instance: []const u8 = "",
+pub const Command = struct {
+    session: []const u8 = "",
     action: Action = .raw,
     json: bool = false,
 };
@@ -78,7 +78,7 @@ pub const Watched = struct {
 };
 
 pub const Parsed = struct {
-    ctl: Ctl = .{},
+    command: Command = .{},
     help: bool = false,
     verbose: bool = false,
     log_file: ?[]const u8 = null,
@@ -92,13 +92,14 @@ const button_names = text.joinList(@typeInfo(map.Button).@"enum".field_names, " 
 
 const Fail = error{Usage};
 
-pub fn parse(args: []const [:0]const u8) Result {
-    var p: Parser = .{ .args = args };
+pub fn parse(name: Name, args: []const [:0]const u8) Result {
+    var p: Parser = .{ .name = name, .args = args };
     p.parse() catch return .{ .err = p.err };
     return .{ .ok = p.out };
 }
 
 const Parser = struct {
+    name: Name,
     args: []const [:0]const u8,
     i: usize = 0,
     out: Parsed = .{},
@@ -121,26 +122,22 @@ const Parser = struct {
     }
 
     fn parse(p: *Parser) Fail!void {
-        var instance: ?[]const u8 = null;
-        var sub: ?Sub = null;
+        var session: ?[]const u8 = null;
         while (p.i < p.args.len) {
             const arg: []const u8 = p.args[p.i];
             p.i += 1;
             if (arg.len > 1 and arg[0] == '-') {
-                try p.option(arg, sub);
-            } else if (instance == null) {
-                instance = arg;
-            } else if (sub == null) {
-                sub = std.meta.stringToEnum(Sub, arg) orelse
-                    return p.fail(.{ .kind = .invalid_subcommand, .arg = "ctl", .value = arg });
-            } else try p.positional(sub.?, arg);
+                try p.option(arg);
+            } else if (session == null) {
+                session = arg;
+            } else try p.positional(arg);
         }
         if (p.out.help) return;
-        p.out.ctl.instance = instance orelse return p.missing("<instance>", "ctl");
-        p.out.ctl.action = try p.action(sub orelse return p.fail(.{ .kind = .invalid_subcommand, .arg = "ctl" }));
+        p.out.command.session = session orelse return p.missing("<session>");
+        p.out.command.action = try p.action();
     }
 
-    fn option(p: *Parser, arg: []const u8, sub: ?Sub) Fail!void {
+    fn option(p: *Parser, arg: []const u8) Fail!void {
         const eq = std.mem.findScalar(u8, arg, '=');
         const name = arg[0 .. eq orelse arg.len];
         if (eq == null) {
@@ -152,34 +149,34 @@ const Parser = struct {
                 p.out.verbose = true;
                 return;
             }
-            if (eql(name, "--json") and sub != .raw) {
-                p.out.ctl.json = true;
+            if (eql(name, "--json") and p.name != .raw) {
+                p.out.command.json = true;
                 return;
             }
-            if (eql(name, "--force") and (sub == .kill or sub == .@"export-sram")) {
+            if (eql(name, "--force") and (p.name == .kill or p.name == .@"export-sram")) {
                 p.force = true;
                 return;
             }
-            if (eql(name, "--on-change") and sub == .@"watch-ram") {
+            if (eql(name, "--on-change") and p.name == .@"watch-ram") {
                 p.watched.on_change = true;
                 return;
             }
-            if (eql(name, "--inline") and sub == .@"grab-frame") {
+            if (eql(name, "--inline") and p.name == .@"grab-frame") {
                 p.in_reply = true;
                 return;
             }
         }
         if (eql(name, "--log-file")) {
             p.out.log_file = try p.value(arg, eq);
-        } else if (eql(name, "--out") and sub == .@"grab-frame") {
+        } else if (eql(name, "--out") and p.name == .@"grab-frame") {
             p.out_path = try p.value(arg, eq);
-        } else if (eql(name, "--port") and sub == .input) {
+        } else if (eql(name, "--port") and p.name == .input) {
             const v = try p.value(arg, eq);
             const n = number(v);
             if (n == null or n.? >= host.max_ports)
                 return p.bad(name, v, std.fmt.comptimePrint("0 to {d}", .{host.max_ports - 1}));
             p.port = @intCast(n.?);
-        } else if (eql(name, "--frame") and sub == .input) {
+        } else if (eql(name, "--frame") and p.name == .input) {
             const v = try p.value(arg, eq);
             p.frame = number(v) orelse return p.bad(name, v, "a frame number");
         } else return p.fail(.{ .kind = .unknown_option, .arg = arg });
@@ -194,8 +191,8 @@ const Parser = struct {
         return v;
     }
 
-    fn positional(p: *Parser, sub: Sub, arg: []const u8) Fail!void {
-        const most: usize = switch (sub) {
+    fn positional(p: *Parser, arg: []const u8) Fail!void {
+        const most: usize = switch (p.name) {
             .info, .pause, .@"resume", .@"list-states", .reset, .memory, .@"grab-frame", .kill, .raw => 0,
             .step, .speed, .@"save-state", .@"load-state", .@"find-state", .@"delete-state", .@"export-sram", .@"import-sram" => 1,
             .@"read-ram", .@"write-ram" => 3,
@@ -241,8 +238,8 @@ const Parser = struct {
         p.given += 1;
     }
 
-    fn action(p: *Parser, sub: Sub) Fail!Action {
-        switch (sub) {
+    fn action(p: *Parser) Fail!Action {
+        switch (p.name) {
             .info => return .{ .ask = .{ .info = .{} } },
             .pause => return .{ .ask = .{ .pause = .{} } },
             .@"resume" => return .{ .ask = .{ .@"resume" = .{} } },
@@ -250,15 +247,15 @@ const Parser = struct {
             .reset => return .{ .ask = .{ .reset = .{} } },
             .memory => return .{ .ask = .{ .memory = .{} } },
             .kill => return .{ .ask = .{ .kill = .{ .force = p.force } } },
-            .raw => return if (p.out.ctl.json) p.fail(.{ .kind = .unknown_option, .arg = "--json" }) else .raw,
+            .raw => return if (p.out.command.json) p.fail(.{ .kind = .unknown_option, .arg = "--json" }) else .raw,
             .step => {
-                if (p.given == 0) return p.missing("<n>", "ctl step");
+                if (p.given == 0) return p.missing("<n>");
                 const n = number(p.pos[0]) orelse 0;
                 if (n < 1 or n > proto.max_step) return p.bad("<n>", p.pos[0], std.fmt.comptimePrint("1 to {d}", .{proto.max_step}));
                 return .{ .ask = .{ .step = .{ .n = @intCast(n) } } };
             },
             .speed => {
-                if (p.given == 0) return p.missing("<speed>", "ctl speed");
+                if (p.given == 0) return p.missing("<speed>");
                 const s = p.pos[0];
                 if (std.meta.stringToEnum(proto.SpeedStep, s)) |step| return .{ .ask = .{ .set_speed = .{ .step = step } } };
                 if (eql(s, "max")) return .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .max } } } };
@@ -270,40 +267,40 @@ const Parser = struct {
             },
             .input => {
                 const any = std.mem.findScalar(bool, &p.buttons.down, true) != null;
-                if (!any and !p.released) return p.missing("<button>", "ctl input");
+                if (!any and !p.released) return p.missing("<button>");
                 if (any and p.released) return p.bad("<button>", "none", "alone, as it releases every button");
                 return .{ .ask = .{ .set_input = .{ .port = p.port, .buttons = p.buttons, .frame = p.frame } } };
             },
             .@"save-state" => {
-                if (p.given == 0) return p.missing("<state>", "ctl save-state");
+                if (p.given == 0) return p.missing("<state>");
                 const r = stateRef(@FieldType(proto.Args, "save_state"), p.pos[0]) orelse return p.bad("<state>", p.pos[0], states);
                 return .{ .ask = .{ .save_state = r } };
             },
             .@"load-state" => {
-                if (p.given == 0) return p.missing("<state>", "ctl load-state");
+                if (p.given == 0) return p.missing("<state>");
                 const r = stateRef(@FieldType(proto.Args, "load_state"), p.pos[0]) orelse return p.bad("<state>", p.pos[0], "resume, " ++ states);
                 return .{ .ask = .{ .load_state = r } };
             },
             .@"find-state" => {
-                if (p.given == 0) return p.missing("<state>", "ctl find-state");
+                if (p.given == 0) return p.missing("<state>");
                 const r = stateRef(@FieldType(proto.Args, "find_state"), p.pos[0]) orelse return p.bad("<state>", p.pos[0], "resume, " ++ kept_states);
                 return .{ .ask = .{ .find_state = r } };
             },
             .@"delete-state" => {
-                if (p.given == 0) return p.missing("<state>", "ctl delete-state");
+                if (p.given == 0) return p.missing("<state>");
                 const r = stateRef(@FieldType(proto.Args, "delete_state"), p.pos[0]) orelse return p.bad("<state>", p.pos[0], kept_states);
                 return .{ .ask = .{ .delete_state = r } };
             },
-            .@"export-sram" => return .{ .export_sram = .{ .file = try p.file("ctl export-sram"), .replace = p.force } },
-            .@"import-sram" => return .{ .import_sram = .{ .file = try p.file("ctl import-sram") } },
+            .@"export-sram" => return .{ .export_sram = .{ .file = try p.file(), .replace = p.force } },
+            .@"import-sram" => return .{ .import_sram = .{ .file = try p.file() } },
             .@"read-ram" => {
-                const at = try p.place("ctl read-ram", "<length>");
+                const at = try p.place("<length>");
                 const len = number(p.pos[2]) orelse 0;
                 if (len < 1 or len > proto.max_ram) return p.bad("<length>", p.pos[2], std.fmt.comptimePrint("1 to {d}", .{proto.max_ram}));
                 return .{ .ask = .{ .read_ram = .{ .space = at.space, .addr = at.addr, .len = len } } };
             },
             .@"write-ram" => {
-                const at = try p.place("ctl write-ram", "<hex>");
+                const at = try p.place("<hex>");
                 const hex = p.pos[2];
                 const digits = for (hex) |c| {
                     if (!std.ascii.isHex(c)) break false;
@@ -314,11 +311,11 @@ const Parser = struct {
             },
             .@"watch-ram" => {
                 const n = p.given % place_names.len;
-                if (p.given == 0 or n != 0) return p.missing(place_names[n], "ctl watch-ram");
+                if (p.given == 0 or n != 0) return p.missing(place_names[n]);
                 return .{ .watch_ram = p.watched };
             },
             .@"grab-frame" => return .{ .grab_frame = .{
-                .out = p.out_path orelse return p.missing("--out", "ctl grab-frame"),
+                .out = p.out_path orelse return p.missing("--out"),
                 .transport = if (p.in_reply) .@"inline" else .shm,
             } },
         }
@@ -327,9 +324,9 @@ const Parser = struct {
     const Place = struct { space: []const u8, addr: u64 };
     const place_names = [_][]const u8{ "<space>", "<address>", "<length>" };
 
-    fn place(p: *Parser, comptime command: []const u8, comptime last: []const u8) Fail!Place {
+    fn place(p: *Parser, comptime last: []const u8) Fail!Place {
         const names = [_][]const u8{ "<space>", "<address>", last };
-        if (p.given < names.len) return p.missing(names[p.given], command);
+        if (p.given < names.len) return p.missing(names[p.given]);
         return .{ .space = p.pos[0], .addr = try p.address(p.pos[1]) };
     }
 
@@ -337,13 +334,13 @@ const Parser = struct {
         return number(arg) orelse p.bad("<address>", arg, "an offset or a bus address, such as 16 or 0x7E0000");
     }
 
-    fn file(p: *Parser, command: []const u8) Fail![]const u8 {
-        if (p.given == 0 or p.pos[0].len == 0) return p.missing("<file>", command);
+    fn file(p: *Parser) Fail![]const u8 {
+        if (p.given == 0 or p.pos[0].len == 0) return p.missing("<file>");
         return p.pos[0];
     }
 
-    fn missing(p: *Parser, what: []const u8, command: []const u8) Fail {
-        return p.fail(.{ .kind = .missing_required, .arg = what, .value = command });
+    fn missing(p: *Parser, what: []const u8) Fail {
+        return p.fail(.{ .kind = .missing_required, .arg = what, .value = @tagName(p.name) });
     }
 
     fn bad(p: *Parser, what: []const u8, v: []const u8, wants: []const u8) Fail {
@@ -373,8 +370,8 @@ fn stateRef(T: type, s: []const u8) ?T {
     return if (r.check() == null) r else null;
 }
 
-pub fn run(arena: Allocator, io: Io, env: dirs.Env, ctl: *const Ctl, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
-    var r: Run = .{ .arena = arena, .io = io, .ctl = ctl, .stdout = stdout, .stderr = stderr };
+pub fn run(arena: Allocator, io: Io, env: dirs.Env, command: *const Command, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
+    var r: Run = .{ .arena = arena, .io = io, .command = command, .stdout = stdout, .stderr = stderr };
     r.go(env) catch |err| switch (err) {
         error.Failed => return 1,
         else => |e| return e,
@@ -385,7 +382,7 @@ pub fn run(arena: Allocator, io: Io, env: dirs.Env, ctl: *const Ctl, stdout: *Io
 const Run = struct {
     arena: Allocator,
     io: Io,
-    ctl: *const Ctl,
+    command: *const Command,
     stdout: *Io.Writer,
     stderr: *Io.Writer,
     meta: *const registry.Metadata = undefined,
@@ -412,17 +409,17 @@ const Run = struct {
             error.Busy => r.fail("instance {f} has as many clients as it takes", .{what}),
             else => r.lost(err),
         };
-        if (r.ctl.action == .raw) return r.raw(&c);
+        if (r.command.action == .raw) return r.raw(&c);
         defer c.close();
-        if (r.ctl.action == .grab_frame) return r.grabFrame(&c);
-        if (r.ctl.action == .watch_ram) return r.watch(&c) catch |err| switch (err) {
+        if (r.command.action == .grab_frame) return r.grabFrame(&c);
+        if (r.command.action == .watch_ram) return r.watch(&c) catch |err| switch (err) {
             error.WriteFailed => {
                 r.stdout.end = 0;
                 return r.fail("can't write to stdout, so the watch has ended", .{});
             },
             else => |e| return e,
         };
-        const args: proto.Args = switch (r.ctl.action) {
+        const args: proto.Args = switch (r.command.action) {
             .ask => |a| a,
             .write_ram => |w| .{
                 .write_ram = .{
@@ -460,7 +457,7 @@ const Run = struct {
     }
 
     fn find(r: *Run, entries: []const registry.Entry) !*const registry.Entry {
-        return try pick.one(r.arena, entries, r.ctl.instance, "instance", r.stderr) orelse error.Failed;
+        return try pick.one(r.arena, entries, r.command.session, "instance", r.stderr) orelse error.Failed;
     }
 
     fn ask(r: *Run, c: *client.Conn, args: proto.Args) !?std.json.Value {
@@ -468,7 +465,7 @@ const Run = struct {
     }
 
     fn answer(r: *Run, reply: client.Conn.Reply) !?std.json.Value {
-        if (r.ctl.json) {
+        if (r.command.json) {
             try r.stdout.print("{s}\n", .{reply.line});
             return if (reply.outcome == .ok) null else error.Failed;
         }
@@ -482,8 +479,8 @@ const Run = struct {
         const what = Which{ .meta = r.meta };
         if (f.known() == .in_use) if (f.viewers) |n|
             return r.fail("{d} other client{s} watching {f}; --force kills it anyway", .{ n, if (n == 1) " is" else "s are", what });
-        if (f.known() == .exists) if (r.ctl.action == .export_sram)
-            return r.fail("{f} exists already; --force replaces it", .{text.escaped(r.ctl.action.export_sram.file)});
+        if (f.known() == .exists) if (r.command.action == .export_sram)
+            return r.fail("{f} exists already; --force replaces it", .{text.escaped(r.command.action.export_sram.file)});
         return r.fail("{f}: {f}", .{ what, text.escaped(if (f.message.len > 0) f.message else f.code) });
     }
 
@@ -499,14 +496,14 @@ const Run = struct {
     }
 
     fn grabFrame(r: *Run, c: *client.Conn) !void {
-        const g = &r.ctl.action.grab_frame;
+        const g = &r.command.action.grab_frame;
         var pixels: std.ArrayList(u8) = .empty;
         for (0..20) |_| {
             const reply = c.request(r.arena, .{ .grab_frame = .{ .transport = g.transport } }) catch |err| return r.lost(err);
             const v = switch (reply.outcome) {
                 .ok => |v| v,
                 .failed => |f| {
-                    if (r.ctl.json) {
+                    if (r.command.json) {
                         try r.stdout.print("{s}\n", .{reply.line});
                         return error.Failed;
                     }
@@ -528,7 +525,7 @@ const Run = struct {
             };
             if (frame.rgb.len != @as(u64, frame.width) * frame.height * 3) return r.lost(error.BadMessage);
             writePpm(r.io, g.out, frame) catch |err| return r.fail("can't write {f}: {s}", .{ text.escaped(g.out), reason.of(err) });
-            if (r.ctl.json) {
+            if (r.command.json) {
                 try r.stdout.print("{s}\n", .{reply.line});
             } else try r.stdout.print("frame {d}, {d}x{d}: {f}\n", .{ number_, frame.width, frame.height, text.escaped(g.out) });
             return;
@@ -544,7 +541,7 @@ const Run = struct {
 
     fn watch(r: *Run, c: *client.Conn) !void {
         const interrupt = Interrupt.install();
-        const reply = c.request(r.arena, .{ .watch_ram = r.ctl.action.watch_ram.args() }) catch |err| return r.lost(err);
+        const reply = c.request(r.arena, .{ .watch_ram = r.command.action.watch_ram.args() }) catch |err| return r.lost(err);
         c.setTimeout(null) catch |err| return r.lost(err);
         if (!interrupt.begin()) return;
         if (try r.answer(reply)) |v| {
@@ -559,11 +556,11 @@ const Run = struct {
             _ = each.reset(.retain_capacity);
             const message = proto.parseMessage(each.allocator(), l) catch |err| return r.lost(err);
             if (!interrupt.begin()) return;
-            if (r.ctl.json) try r.stdout.print("{s}\n", .{l});
+            if (r.command.json) try r.stdout.print("{s}\n", .{l});
             const ended = switch (message) {
                 .event => |e| switch (e) {
                     .ram => |ram| ended: {
-                        if (!r.ctl.json) try printWatched(r.stdout, ram);
+                        if (!r.command.json) try printWatched(r.stdout, ram);
                         break :ended false;
                     },
                     .exit => true,
@@ -617,7 +614,7 @@ const Lines = struct {
     ended: std.atomic.Value(bool) = .init(false),
     failed: std.atomic.Value(bool) = .init(false),
 
-    const end_id = "temui ctl: end of input";
+    const end_id = "temui: end of input";
     const end_request = "{\"id\":\"" ++ end_id ++ "\",\"cmd\":\"info\"}\n";
 
     fn answer(l: *Lines) bool {
@@ -788,8 +785,12 @@ const Remote = @import("../testing/ControlClient.zig");
 
 const abs_state = if (builtin.os.tag == .windows) "C:\\s\\a.state" else "/s/a.state";
 
+fn parseLine(args: []const [:0]const u8) Result {
+    return parse(std.meta.stringToEnum(Name, args[0]).?, args[1..]);
+}
+
 fn expectAction(args: []const [:0]const u8, want: Action) !void {
-    const p = switch (parse(args)) {
+    const p = switch (parseLine(args)) {
         .ok => |p| p,
         .err => |e| {
             var buf: [512]u8 = undefined;
@@ -799,57 +800,57 @@ fn expectAction(args: []const [:0]const u8, want: Action) !void {
             return error.TestUnexpectedResult;
         },
     };
-    try testing.expectEqualStrings("bot", p.ctl.instance);
-    try testing.expectEqualDeep(want, p.ctl.action);
+    try testing.expectEqualStrings("bot", p.command.session);
+    try testing.expectEqualDeep(want, p.command.action);
 }
 
 test "parse: every command" {
-    try expectAction(&.{ "bot", "info" }, .{ .ask = .{ .info = .{} } });
-    try expectAction(&.{ "bot", "pause" }, .{ .ask = .{ .pause = .{} } });
-    try expectAction(&.{ "bot", "resume" }, .{ .ask = .{ .@"resume" = .{} } });
-    try expectAction(&.{ "bot", "memory" }, .{ .ask = .{ .memory = .{} } });
-    try expectAction(&.{ "bot", "step", "60" }, .{ .ask = .{ .step = .{ .n = 60 } } });
-    try expectAction(&.{ "bot", "speed", "0.5" }, .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .{ .x = 0.5 } } } } });
-    try expectAction(&.{ "bot", "speed", "max" }, .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .max } } } });
-    try expectAction(&.{ "bot", "speed", "slower" }, .{ .ask = .{ .set_speed = .{ .step = .slower } } });
-    try expectAction(&.{ "bot", "input", "a,up", "start", "--port", "1", "--frame=70" }, .{ .ask = .{ .set_input = .{ .port = 1, .buttons = .of(&.{ .a, .up, .start }), .frame = 70 } } });
-    try expectAction(&.{ "bot", "input", "none" }, .{ .ask = .{ .set_input = .{ .port = 0, .buttons = .{} } } });
-    try expectAction(&.{ "bot", "save-state", "3" }, .{ .ask = .{ .save_state = .{ .slot = .{ .n = 3 } } } });
-    try expectAction(&.{ "bot", "save-state", "quick" }, .{ .ask = .{ .save_state = .{ .slot = .{ .named = .quick } } } });
-    try expectAction(&.{ "bot", "save-state", "before boss" }, .{ .ask = .{ .save_state = .{ .name = "before boss" } } });
-    try expectAction(&.{ "bot", "load-state", "resume" }, .{ .ask = .{ .load_state = .{ .slot = .{ .named = .@"resume" } } } });
-    try expectAction(&.{ "bot", "load-state", abs_state }, .{ .ask = .{ .load_state = .{ .path = abs_state } } });
-    try expectAction(&.{ "bot", "list-states" }, .{ .ask = .{ .list_states = .{} } });
-    try expectAction(&.{ "bot", "find-state", "resume" }, .{ .ask = .{ .find_state = .{ .slot = .{ .named = .@"resume" } } } });
-    try expectAction(&.{ "bot", "delete-state", "quick" }, .{ .ask = .{ .delete_state = .{ .slot = .{ .named = .quick } } } });
-    try expectAction(&.{ "bot", "delete-state", "boss" }, .{ .ask = .{ .delete_state = .{ .name = "boss" } } });
-    try expectAction(&.{ "bot", "reset" }, .{ .ask = .{ .reset = .{} } });
-    try expectAction(&.{ "bot", "export-sram", "a.srm" }, .{ .export_sram = .{ .file = "a.srm", .replace = false } });
-    try expectAction(&.{ "bot", "export-sram", "--force", "a.srm" }, .{ .export_sram = .{ .file = "a.srm", .replace = true } });
-    try expectAction(&.{ "bot", "import-sram", "a.srm" }, .{ .import_sram = .{ .file = "a.srm" } });
-    try expectAction(&.{ "bot", "read-ram", "system_ram", "0x10", "16" }, .{ .ask = .{ .read_ram = .{ .space = "system_ram", .addr = 16, .len = 16 } } });
-    try expectAction(&.{ "bot", "write-ram", "save_ram", "8", "00fF" }, .{ .write_ram = .{ .space = "save_ram", .addr = 8, .hex = "00fF" } });
+    try expectAction(&.{ "info", "bot" }, .{ .ask = .{ .info = .{} } });
+    try expectAction(&.{ "pause", "bot" }, .{ .ask = .{ .pause = .{} } });
+    try expectAction(&.{ "resume", "bot" }, .{ .ask = .{ .@"resume" = .{} } });
+    try expectAction(&.{ "memory", "bot" }, .{ .ask = .{ .memory = .{} } });
+    try expectAction(&.{ "step", "bot", "60" }, .{ .ask = .{ .step = .{ .n = 60 } } });
+    try expectAction(&.{ "speed", "bot", "0.5" }, .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .{ .x = 0.5 } } } } });
+    try expectAction(&.{ "speed", "bot", "max" }, .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .max } } } });
+    try expectAction(&.{ "speed", "bot", "slower" }, .{ .ask = .{ .set_speed = .{ .step = .slower } } });
+    try expectAction(&.{ "input", "bot", "a,up", "start", "--port", "1", "--frame=70" }, .{ .ask = .{ .set_input = .{ .port = 1, .buttons = .of(&.{ .a, .up, .start }), .frame = 70 } } });
+    try expectAction(&.{ "input", "bot", "none" }, .{ .ask = .{ .set_input = .{ .port = 0, .buttons = .{} } } });
+    try expectAction(&.{ "save-state", "bot", "3" }, .{ .ask = .{ .save_state = .{ .slot = .{ .n = 3 } } } });
+    try expectAction(&.{ "save-state", "bot", "quick" }, .{ .ask = .{ .save_state = .{ .slot = .{ .named = .quick } } } });
+    try expectAction(&.{ "save-state", "bot", "before boss" }, .{ .ask = .{ .save_state = .{ .name = "before boss" } } });
+    try expectAction(&.{ "load-state", "bot", "resume" }, .{ .ask = .{ .load_state = .{ .slot = .{ .named = .@"resume" } } } });
+    try expectAction(&.{ "load-state", "bot", abs_state }, .{ .ask = .{ .load_state = .{ .path = abs_state } } });
+    try expectAction(&.{ "list-states", "bot" }, .{ .ask = .{ .list_states = .{} } });
+    try expectAction(&.{ "find-state", "bot", "resume" }, .{ .ask = .{ .find_state = .{ .slot = .{ .named = .@"resume" } } } });
+    try expectAction(&.{ "delete-state", "bot", "quick" }, .{ .ask = .{ .delete_state = .{ .slot = .{ .named = .quick } } } });
+    try expectAction(&.{ "delete-state", "bot", "boss" }, .{ .ask = .{ .delete_state = .{ .name = "boss" } } });
+    try expectAction(&.{ "reset", "bot" }, .{ .ask = .{ .reset = .{} } });
+    try expectAction(&.{ "export-sram", "bot", "a.srm" }, .{ .export_sram = .{ .file = "a.srm", .replace = false } });
+    try expectAction(&.{ "export-sram", "bot", "--force", "a.srm" }, .{ .export_sram = .{ .file = "a.srm", .replace = true } });
+    try expectAction(&.{ "import-sram", "bot", "a.srm" }, .{ .import_sram = .{ .file = "a.srm" } });
+    try expectAction(&.{ "read-ram", "bot", "system_ram", "0x10", "16" }, .{ .ask = .{ .read_ram = .{ .space = "system_ram", .addr = 16, .len = 16 } } });
+    try expectAction(&.{ "write-ram", "bot", "save_ram", "8", "00fF" }, .{ .write_ram = .{ .space = "save_ram", .addr = 8, .hex = "00fF" } });
     var watched: Watched = .{ .len = 2, .on_change = true };
     watched.buf[0] = .{ .space = "bus", .addr = 0x7E0000, .len = 2 };
     watched.buf[1] = .{ .space = "rtc", .addr = 8, .len = 1 };
-    try expectAction(&.{ "bot", "watch-ram", "bus", "0x7E0000", "2", "--on-change", "rtc", "8", "1" }, .{ .watch_ram = watched });
-    try expectAction(&.{ "bot", "grab-frame", "--out", "f.ppm" }, .{ .grab_frame = .{ .out = "f.ppm", .transport = .shm } });
-    try expectAction(&.{ "bot", "grab-frame", "--inline", "--out=f.ppm" }, .{ .grab_frame = .{ .out = "f.ppm", .transport = .@"inline" } });
-    try expectAction(&.{ "bot", "kill" }, .{ .ask = .{ .kill = .{} } });
-    try expectAction(&.{ "bot", "kill", "--force" }, .{ .ask = .{ .kill = .{ .force = true } } });
-    try expectAction(&.{ "bot", "raw" }, .raw);
+    try expectAction(&.{ "watch-ram", "bot", "bus", "0x7E0000", "2", "--on-change", "rtc", "8", "1" }, .{ .watch_ram = watched });
+    try expectAction(&.{ "grab-frame", "bot", "--out", "f.ppm" }, .{ .grab_frame = .{ .out = "f.ppm", .transport = .shm } });
+    try expectAction(&.{ "grab-frame", "bot", "--inline", "--out=f.ppm" }, .{ .grab_frame = .{ .out = "f.ppm", .transport = .@"inline" } });
+    try expectAction(&.{ "kill", "bot" }, .{ .ask = .{ .kill = .{} } });
+    try expectAction(&.{ "kill", "bot", "--force" }, .{ .ask = .{ .kill = .{ .force = true } } });
+    try expectAction(&.{ "raw", "bot" }, .raw);
 }
 
 test "parse: options of every command" {
-    const p = parse(&.{ "-v", "bot", "--json", "info", "--log-file", "l" }).ok;
-    try testing.expect(p.ctl.json and p.verbose and !p.help);
+    const p = parse(.info, &.{ "-v", "bot", "--json", "--log-file", "l" }).ok;
+    try testing.expect(p.command.json and p.verbose and !p.help);
     try testing.expectEqualStrings("l", p.log_file.?);
-    try testing.expect(parse(&.{"--help"}).ok.help);
-    try testing.expect(parse(&.{ "bot", "step", "-h" }).ok.help);
+    try testing.expect(parse(.info, &.{"--help"}).ok.help);
+    try testing.expect(parse(.step, &.{ "bot", "-h" }).ok.help);
 }
 
 fn tooManyPlaces() []const [:0]const u8 {
-    var args: []const [:0]const u8 = &.{ "bot", "watch-ram" };
+    var args: []const [:0]const u8 = &.{ "watch-ram", "bot" };
     for (0..proto.max_watch_reads) |_| args = args ++ &[_][:0]const u8{ "rtc", "0", "1" };
     return args ++ &[_][:0]const u8{"bus"};
 }
@@ -857,57 +858,56 @@ fn tooManyPlaces() []const [:0]const u8 {
 test "parse: usage errors" {
     const Case = struct { []const [:0]const u8, []const u8 };
     for ([_]Case{
-        .{ &.{}, "ctl requires '<instance>'" },
-        .{ &.{"bot"}, "ctl needs one of info, pause, " },
-        .{ &.{ "bot", "hop" }, "unknown ctl command 'hop'; expected info, pause, " },
-        .{ &.{ "bot", "info", "x" }, "unexpected argument 'x'" },
-        .{ &.{ "bot", "step", "1", "2" }, "unexpected argument '2'" },
-        .{ &.{ "bot", "pause", "--force" }, "unknown option '--force'" },
-        .{ &.{ "bot", "kill", "--force=1" }, "unknown option '--force=1'" },
-        .{ &.{ "bot", "info", "--inline" }, "unknown option '--inline'" },
-        .{ &.{ "bot", "raw", "--json" }, "unknown option '--json'" },
-        .{ &.{ "bot", "--json", "raw" }, "unknown option '--json'" },
-        .{ &.{ "bot", "step" }, "ctl step requires '<n>'" },
-        .{ &.{ "bot", "step", "0" }, "<n> must be 1 to 1000000; got '0'" },
-        .{ &.{ "bot", "step", "1000001" }, "<n> must be 1 to 1000000; got '1000001'" },
-        .{ &.{ "bot", "speed" }, "ctl speed requires '<speed>'" },
-        .{ &.{ "bot", "speed", "0" }, "<speed> must be a number from " },
-        .{ &.{ "bot", "input" }, "ctl input requires '<button>'" },
-        .{ &.{ "bot", "input", "a", "q" }, "<button> must be b, y, select, " },
-        .{ &.{ "bot", "input", "a", "none" }, "<button> must be alone, as it releases every button; got 'none'" },
-        .{ &.{ "bot", "input", "a", "--port", "99" }, "--port must be 0 to " },
-        .{ &.{ "bot", "input", "a", "--frame", "x" }, "--frame must be a frame number; got 'x'" },
-        .{ &.{ "bot", "input", "a", "--frame" }, "option '--frame' requires a value" },
-        .{ &.{ "bot", "save-state", "a/b" }, "<state> must be 1-9, quick, " },
-        .{ &.{ "bot", "save-state", "resume" }, "<state> must be 1-9, quick, " },
-        .{ &.{ "bot", "load-state" }, "ctl load-state requires '<state>'" },
-        .{ &.{ "bot", "find-state", abs_state }, "<state> must be resume, 1-9, quick or a state name; got '" },
-        .{ &.{ "bot", "delete-state" }, "ctl delete-state requires '<state>'" },
-        .{ &.{ "bot", "delete-state", "resume" }, "<state> must be 1-9, quick or a state name; got 'resume'" },
-        .{ &.{ "bot", "delete-state", abs_state }, "<state> must be 1-9, quick or a state name; got '" },
-        .{ &.{ "bot", "reset", "1" }, "unexpected argument '1'" },
-        .{ &.{ "bot", "export-sram" }, "ctl export-sram requires '<file>'" },
-        .{ &.{ "bot", "import-sram", "--force", "a" }, "unknown option '--force'" },
-        .{ &.{ "bot", "import-sram", "" }, "ctl import-sram requires '<file>'" },
-        .{ &.{ "bot", "read-ram", "rtc" }, "ctl read-ram requires '<address>'" },
-        .{ &.{ "bot", "read-ram", "rtc", "x", "1" }, "<address> must be an offset or a bus address, " },
-        .{ &.{ "bot", "read-ram", "rtc", "0", "1048577" }, "<length> must be 1 to 1048576; got '1048577'" },
-        .{ &.{ "bot", "write-ram", "rtc", "0" }, "ctl write-ram requires '<hex>'" },
-        .{ &.{ "bot", "write-ram", "rtc", "0", "abc" }, "<hex> must be bytes as pairs of hex digits, " },
-        .{ &.{ "bot", "write-ram", "rtc", "0", "0x" }, "<hex> must be bytes as pairs of hex digits, " },
-        .{ &.{ "bot", "read-ram", "rtc", "0", "1", "--on-change" }, "unknown option '--on-change'" },
-        .{ &.{ "bot", "watch-ram" }, "ctl watch-ram requires '<space>'" },
-        .{ &.{ "bot", "watch-ram", "rtc" }, "ctl watch-ram requires '<address>'" },
-        .{ &.{ "bot", "watch-ram", "rtc", "0", "1", "bus", "0" }, "ctl watch-ram requires '<length>'" },
-        .{ &.{ "bot", "watch-ram", "rtc", "x", "1" }, "<address> must be an offset or a bus address, " },
-        .{ &.{ "bot", "watch-ram", "rtc", "0", "0" }, "<length> must be 1 to 65536; got '0'" },
-        .{ &.{ "bot", "watch-ram", "rtc", "0", "65536", "rtc", "0", "1" }, "<length> must be at most 65536 in all places together; got '1'" },
+        .{ &.{"kill"}, "kill requires '<session>'" },
+        .{ &.{ "step", "--json" }, "step requires '<session>'" },
+        .{ &.{ "info", "bot", "x" }, "unexpected argument 'x'" },
+        .{ &.{ "step", "bot", "1", "2" }, "unexpected argument '2'" },
+        .{ &.{ "pause", "bot", "--force" }, "unknown option '--force'" },
+        .{ &.{ "kill", "bot", "--force=1" }, "unknown option '--force=1'" },
+        .{ &.{ "info", "bot", "--inline" }, "unknown option '--inline'" },
+        .{ &.{ "raw", "bot", "--json" }, "unknown option '--json'" },
+        .{ &.{ "raw", "--json", "bot" }, "unknown option '--json'" },
+        .{ &.{ "step", "bot" }, "step requires '<n>'" },
+        .{ &.{ "step", "bot", "0" }, "<n> must be 1 to 1000000; got '0'" },
+        .{ &.{ "step", "bot", "1000001" }, "<n> must be 1 to 1000000; got '1000001'" },
+        .{ &.{ "speed", "bot" }, "speed requires '<speed>'" },
+        .{ &.{ "speed", "bot", "0" }, "<speed> must be a number from " },
+        .{ &.{ "input", "bot" }, "input requires '<button>'" },
+        .{ &.{ "input", "bot", "a", "q" }, "<button> must be b, y, select, " },
+        .{ &.{ "input", "bot", "a", "none" }, "<button> must be alone, as it releases every button; got 'none'" },
+        .{ &.{ "input", "bot", "a", "--port", "99" }, "--port must be 0 to " },
+        .{ &.{ "input", "bot", "a", "--frame", "x" }, "--frame must be a frame number; got 'x'" },
+        .{ &.{ "input", "bot", "a", "--frame" }, "option '--frame' requires a value" },
+        .{ &.{ "save-state", "bot", "a/b" }, "<state> must be 1-9, quick, " },
+        .{ &.{ "save-state", "bot", "resume" }, "<state> must be 1-9, quick, " },
+        .{ &.{ "load-state", "bot" }, "load-state requires '<state>'" },
+        .{ &.{ "find-state", "bot", abs_state }, "<state> must be resume, 1-9, quick or a state name; got '" },
+        .{ &.{ "delete-state", "bot" }, "delete-state requires '<state>'" },
+        .{ &.{ "delete-state", "bot", "resume" }, "<state> must be 1-9, quick or a state name; got 'resume'" },
+        .{ &.{ "delete-state", "bot", abs_state }, "<state> must be 1-9, quick or a state name; got '" },
+        .{ &.{ "reset", "bot", "1" }, "unexpected argument '1'" },
+        .{ &.{ "export-sram", "bot" }, "export-sram requires '<file>'" },
+        .{ &.{ "import-sram", "bot", "--force", "a" }, "unknown option '--force'" },
+        .{ &.{ "import-sram", "bot", "" }, "import-sram requires '<file>'" },
+        .{ &.{ "read-ram", "bot", "rtc" }, "read-ram requires '<address>'" },
+        .{ &.{ "read-ram", "bot", "rtc", "x", "1" }, "<address> must be an offset or a bus address, " },
+        .{ &.{ "read-ram", "bot", "rtc", "0", "1048577" }, "<length> must be 1 to 1048576; got '1048577'" },
+        .{ &.{ "write-ram", "bot", "rtc", "0" }, "write-ram requires '<hex>'" },
+        .{ &.{ "write-ram", "bot", "rtc", "0", "abc" }, "<hex> must be bytes as pairs of hex digits, " },
+        .{ &.{ "write-ram", "bot", "rtc", "0", "0x" }, "<hex> must be bytes as pairs of hex digits, " },
+        .{ &.{ "read-ram", "bot", "rtc", "0", "1", "--on-change" }, "unknown option '--on-change'" },
+        .{ &.{ "watch-ram", "bot" }, "watch-ram requires '<space>'" },
+        .{ &.{ "watch-ram", "bot", "rtc" }, "watch-ram requires '<address>'" },
+        .{ &.{ "watch-ram", "bot", "rtc", "0", "1", "bus", "0" }, "watch-ram requires '<length>'" },
+        .{ &.{ "watch-ram", "bot", "rtc", "x", "1" }, "<address> must be an offset or a bus address, " },
+        .{ &.{ "watch-ram", "bot", "rtc", "0", "0" }, "<length> must be 1 to 65536; got '0'" },
+        .{ &.{ "watch-ram", "bot", "rtc", "0", "65536", "rtc", "0", "1" }, "<length> must be at most 65536 in all places together; got '1'" },
         .{ comptime tooManyPlaces(), "<space> must be in one of at most 256 places; got 'bus'" },
-        .{ &.{ "bot", "grab-frame" }, "ctl grab-frame requires '--out'" },
+        .{ &.{ "grab-frame", "bot" }, "grab-frame requires '--out'" },
     }) |c| {
         var buf: [1024]u8 = undefined;
         var w: Io.Writer = .fixed(&buf);
-        const r = parse(c[0]);
+        const r = parseLine(c[0]);
         if (r == .ok) std.debug.print("parsed, instead of: {s}\n", .{c[1]});
         try testing.expect(r == .err);
         try r.err.write(&w);
@@ -957,7 +957,7 @@ test "watched memory: values, unreadable places and skipped events" {
 
 fn spawnBot(in: *const Instances, extra: []const []const u8) !void {
     const args = try std.mem.concat(testing.allocator, []const u8, &.{
-        &.{ "ctl", "spawn", "--rom", test_options.testcore_rom, "--paused", "--name", "bot" }, extra,
+        &.{ "spawn", "--rom", test_options.testcore_rom, "--paused", "--name", "bot" }, extra,
     });
     defer testing.allocator.free(args);
     const r = try in.run(args);
@@ -966,37 +966,37 @@ fn spawnBot(in: *const Instances, extra: []const []const u8) !void {
     try testing.expectEqual(registry.id_len + 1, r.stdout.len);
 }
 
-test "ctl and ls: drive a run from the command line" {
+test "commands and ls: drive a run from the command line" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    try in.expectRun(&.{ "ctl", "bot", "info" }, 1, "", "temui: no instance 'bot': none are running\n");
+    try in.expectRun(&.{ "info", "bot" }, 1, "", "temui: no instance 'bot': none are running\n");
     try in.expectRun(&.{ "ls", "--json" }, 0, "[]\n", "");
     try spawnBot(&in, &.{});
 
-    try in.expectRun(&.{ "ctl", "bot", "step", "5" }, 0, "frame 5\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "speed", "2" }, 0, "speed 2x\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "speed", "slower" }, 0, "speed 1x\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "input", "a", "--frame", "9" }, 0, "in effect from frame 9\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "input", "a", "--frame", "5" }, 1, "", "): frame 5 isn't ahead: the last frame run is 5\n");
+    try in.expectRun(&.{ "step", "bot", "5" }, 0, "frame 5\n", "");
+    try in.expectRun(&.{ "speed", "bot", "2" }, 0, "speed 2x\n", "");
+    try in.expectRun(&.{ "speed", "bot", "slower" }, 0, "speed 1x\n", "");
+    try in.expectRun(&.{ "input", "bot", "a", "--frame", "9" }, 0, "in effect from frame 9\n", "");
+    try in.expectRun(&.{ "input", "bot", "a", "--frame", "5" }, 1, "", "): frame 5 isn't ahead: the last frame run is 5\n");
     {
-        const r = try in.run(&.{ "ctl", "bot", "memory" });
+        const r = try in.run(&.{ "memory", "bot" });
         defer r.deinit();
         try testing.expectStringStartsWith(r.stdout, "save_ram  8192\nsystem_ram  2048\nrom  ");
         try testing.expectStringEndsWith(r.stdout, "  read-only\n");
     }
-    try in.expectRun(&.{ "ctl", "bot", "write-ram", "system_ram", "0x10", "00ff41" }, 0, "written after frame 5\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "read-ram", "system_ram", "17", "2" }, 0, "00000011  ff 41 " ++ comptime rep("   ", 14) ++ "  |.A|\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "save-state", "1" }, 1, "", "no save directory");
-    try in.expectRun(&.{ "ctl", "bot", "pause", "--json" }, 0, "{\"id\":2,\"ok\":true,\"result\":{\"frame\":5}}\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "read-ram", "bus", "0", "1", "--json" }, 1, "{\"id\":2,\"ok\":false,\"error\":{\"code\":\"unsupported\",\"message\":\"there is no memory space 'bus' here\"}}\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "step" }, 2, "", "temui: ctl step requires '<n>'\n");
+    try in.expectRun(&.{ "write-ram", "bot", "system_ram", "0x10", "00ff41" }, 0, "written after frame 5\n", "");
+    try in.expectRun(&.{ "read-ram", "bot", "system_ram", "17", "2" }, 0, "00000011  ff 41 " ++ comptime rep("   ", 14) ++ "  |.A|\n", "");
+    try in.expectRun(&.{ "save-state", "bot", "1" }, 1, "", "no save directory");
+    try in.expectRun(&.{ "pause", "bot", "--json" }, 0, "{\"id\":2,\"ok\":true,\"result\":{\"frame\":5}}\n", "");
+    try in.expectRun(&.{ "read-ram", "bot", "bus", "0", "1", "--json" }, 1, "{\"id\":2,\"ok\":false,\"error\":{\"code\":\"unsupported\",\"message\":\"there is no memory space 'bus' here\"}}\n", "");
+    try in.expectRun(&.{ "step", "bot" }, 2, "", "temui: step requires '<n>'\n");
 
     var entries = try in.list();
     defer entries.deinit();
     const id = &entries.entries[0].id;
     {
-        const r = try in.run(&.{ "ctl", id, "info" });
+        const r = try in.run(&.{ "info", id });
         defer r.deinit();
         try testing.expectStringStartsWith(r.stdout, "id       ");
         for ([_][]const u8{ "\nname     bot\n", "\nkind     run (detached)\n", "\nstate    paused\n", "\nframe    5\n", "\nviewers  0\n", "\nmemory   save_ram system_ram rom\n", "\nframes   shm inline\n" }) |part|
@@ -1004,25 +1004,19 @@ test "ctl and ls: drive a run from the command line" {
     }
     const running = try testing.allocator.print("temui: no instance 'zz9'; running: {s} (bot)\n", .{id});
     defer testing.allocator.free(running);
-    try in.expectRun(&.{ "ctl", "zz9", "info" }, 1, "", running);
-    {
-        const r = try in.run(&.{ "ctl", "list" });
-        defer r.deinit();
-        try testing.expectStringStartsWith(r.stdout, "id      name  pid ");
-        try testing.expect(std.mem.find(u8, r.stdout, id) != null);
-    }
+    try in.expectRun(&.{ "info", "zz9" }, 1, "", running);
 
     var viewer: Remote = try .remote(entries.entries[0].meta.socket);
     defer viewer.close();
     try viewer.send("{\"id\":1,\"cmd\":\"attach\",\"fps\":1}\n");
     try viewer.expect("\"viewers\":1");
-    try in.expectRun(&.{ "ctl", "bot", "kill" }, 1, "", "temui: 1 other client is watching ");
-    try in.expectRun(&.{ "ctl", "bot", "kill", "--force" }, 0, "killed at frame 5\n", "");
+    try in.expectRun(&.{ "kill", "bot" }, 1, "", "temui: 1 other client is watching ");
+    try in.expectRun(&.{ "kill", "bot", "--force" }, 0, "killed at frame 5\n", "");
     try viewer.expectLast("\"kill\"");
     try in.expectNone();
 }
 
-test "ctl: states, reset, and SRAM out and in" {
+test "commands: states, reset, and SRAM out and in" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
@@ -1032,74 +1026,74 @@ test "ctl: states, reset, and SRAM out and in" {
     const file = try Io.Dir.path.join(testing.allocator, &.{ root, "x.srm" });
     defer testing.allocator.free(file);
     try spawnBot(&in, &.{ "--persist", saves });
-    try in.expectRun(&.{ "ctl", "bot", "list-states" }, 0, "no saved states\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "step", "5" }, 0, "frame 5\n", "");
+    try in.expectRun(&.{ "list-states", "bot" }, 0, "no saved states\n", "");
+    try in.expectRun(&.{ "step", "bot", "5" }, 0, "frame 5\n", "");
     for ([_][]const u8{ "3", "boss" }) |state| {
-        const r = try in.run(&.{ "ctl", "bot", "save-state", state });
+        const r = try in.run(&.{ "save-state", "bot", state });
         defer r.deinit();
         try testing.expectStringStartsWith(r.stdout, "saved frame 5: ");
     }
     {
-        const r = try in.run(&.{ "ctl", "bot", "list-states" });
+        const r = try in.run(&.{ "list-states", "bot" });
         defer r.deinit();
         try testing.expect(std.mem.find(u8, r.stdout, "  3\n") != null);
         try testing.expectStringEndsWith(r.stdout, "  boss\n");
-        const found = try in.run(&.{ "ctl", "bot", "find-state", "boss" });
+        const found = try in.run(&.{ "find-state", "bot", "boss" });
         defer found.deinit();
         try testing.expectStringStartsWith(found.stdout, "exists: ");
-        const missing = try in.run(&.{ "ctl", "bot", "find-state", "bass" });
+        const missing = try in.run(&.{ "find-state", "bot", "bass" });
         defer missing.deinit();
         try testing.expectStringStartsWith(missing.stdout, "no such state: ");
-        const deleted = try in.run(&.{ "ctl", "bot", "delete-state", "boss" });
+        const deleted = try in.run(&.{ "delete-state", "bot", "boss" });
         defer deleted.deinit();
         try testing.expectStringStartsWith(deleted.stdout, "deleted, and kept as .bak: ");
     }
-    try in.expectRun(&.{ "ctl", "bot", "delete-state", "boss" }, 1, "", "boss.state: there is no such file\n");
+    try in.expectRun(&.{ "delete-state", "bot", "boss" }, 1, "", "boss.state: there is no such file\n");
 
     const exported = try testing.allocator.print("exported SRAM of frame 5: {s}\n", .{file});
     defer testing.allocator.free(exported);
     const imported = try testing.allocator.print("imported SRAM and reset after frame 7: {s}\n", .{file});
     defer testing.allocator.free(imported);
-    try in.expectRun(&.{ "ctl", "bot", "export-sram", file }, 0, exported, "");
-    try in.expectRun(&.{ "ctl", "bot", "export-sram", file }, 1, "", "x.srm exists already; --force replaces it\n");
-    try in.expectRun(&.{ "ctl", "bot", "export-sram", file, "--force" }, 0, exported, "");
-    try in.expectRun(&.{ "ctl", "bot", "step", "2" }, 0, "frame 7\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "import-sram", file }, 0, imported, "");
-    try in.expectRun(&.{ "ctl", "bot", "read-ram", "save_ram", "0", "4" }, 0, "00000000  05 00 00 00 " ++ comptime rep("   ", 12) ++ "  |....|\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "reset" }, 0, "reset after frame 7\n", "");
+    try in.expectRun(&.{ "export-sram", "bot", file }, 0, exported, "");
+    try in.expectRun(&.{ "export-sram", "bot", file }, 1, "", "x.srm exists already; --force replaces it\n");
+    try in.expectRun(&.{ "export-sram", "bot", file, "--force" }, 0, exported, "");
+    try in.expectRun(&.{ "step", "bot", "2" }, 0, "frame 7\n", "");
+    try in.expectRun(&.{ "import-sram", "bot", file }, 0, imported, "");
+    try in.expectRun(&.{ "read-ram", "bot", "save_ram", "0", "4" }, 0, "00000000  05 00 00 00 " ++ comptime rep("   ", 12) ++ "  |....|\n", "");
+    try in.expectRun(&.{ "reset", "bot" }, 0, "reset after frame 7\n", "");
 }
 
-test "ctl: the bus, through the core's map" {
+test "commands: the bus, through the core's map" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
     try spawnBot(&in, &.{ "--option", testcore.memory_map_key ++ "=on" });
     {
-        const r = try in.run(&.{ "ctl", "bot", "memory" });
+        const r = try in.run(&.{ "memory", "bot" });
         defer r.deinit();
         try testing.expectStringEndsWith(r.stdout, "  read-only\nbus  4294967296  core map\n" ++
             "  0x000000-0x0007FF\n  0x004000-0x0040FF\n  0x006000-0x0061FF\n  0x006200-0x0062FF  read-only\n");
     }
-    try in.expectRun(&.{ "ctl", "bot", "write-ram", "bus", "0x0810", "00ff41" }, 0, "written after frame 0\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "read-ram", "bus", "0x1011", "2" }, 1, "", "): nothing is mapped at 0x1011 in bus\n");
-    try in.expectRun(&.{ "ctl", "bot", "read-ram", "bus", "0x1811", "2" }, 0, "00001811  ff 41 " ++ comptime rep("   ", 14) ++ "  |.A|\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "read-ram", "system_ram", "0x11", "2" }, 0, "00000011  ff 41 " ++ comptime rep("   ", 14) ++ "  |.A|\n", "");
-    try in.expectRun(&.{ "ctl", "bot", "write-ram", "bus", "0x6200", "00" }, 1, "", "): bus is read-only at 0x6200\n");
+    try in.expectRun(&.{ "write-ram", "bot", "bus", "0x0810", "00ff41" }, 0, "written after frame 0\n", "");
+    try in.expectRun(&.{ "read-ram", "bot", "bus", "0x1011", "2" }, 1, "", "): nothing is mapped at 0x1011 in bus\n");
+    try in.expectRun(&.{ "read-ram", "bot", "bus", "0x1811", "2" }, 0, "00001811  ff 41 " ++ comptime rep("   ", 14) ++ "  |.A|\n", "");
+    try in.expectRun(&.{ "read-ram", "bot", "system_ram", "0x11", "2" }, 0, "00000011  ff 41 " ++ comptime rep("   ", 14) ++ "  |.A|\n", "");
+    try in.expectRun(&.{ "write-ram", "bot", "bus", "0x6200", "00" }, 1, "", "): bus is read-only at 0x6200\n");
 }
 
-test "ctl grab-frame: the golden, over shared memory and inline" {
+test "grab-frame: the golden, over shared memory and inline" {
     inline for (.{ "xrgb8888", "rgb565" }) |format| {
         var in: Instances = try .init();
         defer in.deinit();
         defer in.killAll();
         try spawnBot(&in, &.{ "--option", "temui_test_pixel_format=" ++ format });
-        try in.expectRun(&.{ "ctl", "bot", "step", "60" }, 0, "frame 60\n", "");
+        try in.expectRun(&.{ "step", "bot", "60" }, 0, "frame 60\n", "");
         const want = try Io.Dir.cwd().readFileAlloc(testing.io, @field(test_options, "golden_" ++ format), testing.allocator, .limited(1 << 20));
         defer testing.allocator.free(want);
         for ([_][]const []const u8{ &.{}, &.{"--inline"} }) |how| {
             const out = try Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(in.path).?, "f.ppm" });
             defer testing.allocator.free(out);
-            const args = try std.mem.concat(testing.allocator, []const u8, &.{ &.{ "ctl", "bot", "grab-frame", "--out", out }, how });
+            const args = try std.mem.concat(testing.allocator, []const u8, &.{ &.{ "grab-frame", "bot", "--out", out }, how });
             defer testing.allocator.free(args);
             const r = try in.run(args);
             defer r.deinit();
@@ -1113,27 +1107,27 @@ test "ctl grab-frame: the golden, over shared memory and inline" {
     }
 }
 
-test "ctl raw: one connection for many commands" {
+test "raw: one connection for many commands" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
     try spawnBot(&in, &.{});
     {
-        const r = try in.runWith(&.{ "ctl", "bot", "raw" }, "{\"id\":1,\"cmd\":\"step\",\"n\":500}\n{\"id\":\"b\",\"cmd\":\"pause\"}");
+        const r = try in.runWith(&.{ "raw", "bot" }, "{\"id\":1,\"cmd\":\"step\",\"n\":500}\n{\"id\":\"b\",\"cmd\":\"pause\"}");
         defer r.deinit();
         try testing.expectEqualStrings("", r.stderr);
         try testing.expectEqualStrings("{\"id\":1,\"ok\":true,\"result\":{\"frame\":500}}\n{\"id\":\"b\",\"ok\":true,\"result\":{\"frame\":500}}\n", r.stdout);
         try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, r.term);
     }
     {
-        const r = try in.runWith(&.{ "ctl", "bot", "raw" }, "nope\n{\"id\":2,\"cmd\":\"pause\"}\n");
+        const r = try in.runWith(&.{ "raw", "bot" }, "nope\n{\"id\":2,\"cmd\":\"pause\"}\n");
         defer r.deinit();
         try testing.expectEqualStrings("", r.stderr);
         try testing.expectStringEndsWith(r.stdout, "\n{\"id\":2,\"ok\":true,\"result\":{\"frame\":500}}\n");
         try testing.expectEqual(std.process.Child.Term{ .exited = 1 }, r.term);
     }
     {
-        const r = try in.runWith(&.{ "ctl", "bot", "raw" }, "{\"id\":3,\"cmd\":\"kill\"}\n");
+        const r = try in.runWith(&.{ "raw", "bot" }, "{\"id\":3,\"cmd\":\"kill\"}\n");
         defer r.deinit();
         try testing.expectEqualStrings("", r.stderr);
         try testing.expectEqualStrings("{\"id\":3,\"ok\":true,\"result\":{\"frame\":500}}\n", r.stdout);
@@ -1142,7 +1136,7 @@ test "ctl raw: one connection for many commands" {
     try in.waitForNone();
 }
 
-test "ctl raw ends though stdin closes after the last answer, or stays open when the instance goes" {
+test "raw ends though stdin closes after the last answer, or stays open when the instance goes" {
     const io = testing.io;
     const patience: Io.Timeout = .{ .duration = .{ .raw = wait.default_timeout, .clock = .awake } };
     const answer = "{\"id\":1,\"ok\":true,\"result\":{\"frame\":0}}\n";
@@ -1151,7 +1145,7 @@ test "ctl raw ends though stdin closes after the last answer, or stays open when
         defer in.deinit();
         defer in.killAll();
         try spawnBot(&in, &.{});
-        var child = try in.spawnPiped(&.{ "ctl", "bot", "raw" }, .pipe);
+        var child = try in.spawnPiped(&.{ "raw", "bot" }, .pipe);
         defer child.kill(io);
         var buf: Io.File.MultiReader.Buffer(2) = undefined;
         var output: Io.File.MultiReader = undefined;
@@ -1182,7 +1176,7 @@ const Watching = struct {
     const patience: Io.Timeout = .{ .duration = .{ .raw = wait.default_timeout, .clock = .awake } };
 
     fn init(w: *Watching, in: *const Instances, places: []const []const u8) !void {
-        const args = try std.mem.concat(testing.allocator, []const u8, &.{ &.{ "ctl", "bot", "watch-ram" }, places });
+        const args = try std.mem.concat(testing.allocator, []const u8, &.{ &.{ "watch-ram", "bot" }, places });
         defer testing.allocator.free(args);
         w.child = try in.spawnPiped(args, .ignore);
         w.output.init(testing.allocator, testing.io, w.buf.toStreams(), &.{ w.child.stdout.?, w.child.stderr.? });
@@ -1210,7 +1204,7 @@ const Watching = struct {
     }
 };
 
-test "ctl watch-ram: every frame of a stepped run, until it exits" {
+test "watch-ram: every frame of a stepped run, until it exits" {
     const Case = struct { places: []const []const u8, now: []const u8, later: []const u8 };
     for ([_]Case{
         .{
@@ -1236,13 +1230,13 @@ test "ctl watch-ram: every frame of a stepped run, until it exits" {
         defer in.deinit();
         defer in.killAll();
         try spawnBot(&in, &.{});
-        try in.expectRun(&.{ "ctl", "bot", "write-ram", "system_ram", "0x7F0", "00ff" }, 0, "written after frame 0\n", "");
+        try in.expectRun(&.{ "write-ram", "bot", "system_ram", "0x7F0", "00ff" }, 0, "written after frame 0\n", "");
         var w: Watching = undefined;
         try w.init(&in, case.places);
         defer w.deinit();
         try w.waitForLines(1);
-        try in.expectRun(&.{ "ctl", "bot", "step", "3" }, 0, "frame 3\n", "");
-        try in.expectRun(&.{ "ctl", "bot", "kill" }, 0, "killed at frame 3\n", "");
+        try in.expectRun(&.{ "step", "bot", "3" }, 0, "frame 3\n", "");
+        try in.expectRun(&.{ "kill", "bot" }, 0, "killed at frame 3\n", "");
         try w.end(0);
         const want = try std.mem.concat(testing.allocator, u8, &.{ case.now, case.later });
         defer testing.allocator.free(want);
@@ -1250,18 +1244,18 @@ test "ctl watch-ram: every frame of a stepped run, until it exits" {
     }
 }
 
-test "ctl watch-ram: a refused watch" {
+test "watch-ram: a refused watch" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
     try spawnBot(&in, &.{});
-    try in.expectRun(&.{ "ctl", "bot", "watch-ram", "save_ram", "0", "1", "bus", "0", "1" }, 1, "", "there is no memory space 'bus' here\n");
-    try in.expectRun(&.{ "ctl", "bot", "watch-ram", "save_ram", "0x2000", "1", "--json" }, 1, "{\"id\":2,\"ok\":false,\"error\":{\"code\":\"out_of_range\",\"message\":\"'reads'[0]: save_ram has 8192 bytes; 1 at 8192 go past its end\"}}\n", "");
+    try in.expectRun(&.{ "watch-ram", "bot", "save_ram", "0", "1", "bus", "0", "1" }, 1, "", "there is no memory space 'bus' here\n");
+    try in.expectRun(&.{ "watch-ram", "bot", "save_ram", "0x2000", "1", "--json" }, 1, "{\"id\":2,\"ok\":false,\"error\":{\"code\":\"out_of_range\",\"message\":\"'reads'[0]: save_ram has 8192 bytes; 1 at 8192 go past its end\"}}\n", "");
 }
 
-test "ctl watch-ram: Ctrl-C ends it with whole lines, paused or running" {
+test "watch-ram: Ctrl-C ends it with whole lines, paused or running" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
-    for ([_][]const []const u8{ &.{}, &.{ "ctl", "bot", "resume" } }) |before| {
+    for ([_][]const []const u8{ &.{}, &.{ "resume", "bot" } }) |before| {
         var in: Instances = try .init();
         defer in.deinit();
         defer in.killAll();
@@ -1290,14 +1284,14 @@ test "ctl watch-ram: Ctrl-C ends it with whole lines, paused or running" {
     }
 }
 
-test "ctl watch-ram: a reader that goes ends it" {
+test "watch-ram: a reader that goes ends it" {
     const io = testing.io;
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
     try spawnBot(&in, &.{});
-    try in.expectRun(&.{ "ctl", "bot", "resume" }, 0, "running from frame 0\n", "");
-    var child = try in.spawnPiped(&.{ "ctl", "bot", "watch-ram", "save_ram", "0", "4" }, .ignore);
+    try in.expectRun(&.{ "resume", "bot" }, 0, "running from frame 0\n", "");
+    var child = try in.spawnPiped(&.{ "watch-ram", "bot", "save_ram", "0", "4" }, .ignore);
     defer child.kill(io);
     child.stdout.?.close(io);
     child.stdout = null;
@@ -1309,7 +1303,7 @@ test "ctl watch-ram: a reader that goes ends it" {
     try testing.expectEqual(std.process.Child.Term{ .exited = 1 }, try child.wait(io));
 }
 
-test "ctl watch-ram: an instance that goes without an exit event" {
+test "watch-ram: an instance that goes without an exit event" {
     var in: Instances = try .init();
     defer in.deinit();
     var instance = try in.spawn(&.{ "run", "--headless", "--rom", test_options.testcore_rom, "--paused", "--name", "bot" });

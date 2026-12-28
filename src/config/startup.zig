@@ -347,7 +347,7 @@ test "run --playable keeps all of saves, and nothing else that run doesn't read"
     try f.d.write("temui/config.lua", "return { emulation = { speed = 2 }, audio = { step = 30 }, saves = { resume = false, autosave_interval = 3 } }");
     for ([_][]const [:0]const u8{
         &.{ "run", "--headless", "--rom", "g", "--playable" },
-        &.{ "ctl", "spawn", "--rom", "g", "--playable" },
+        &.{ "spawn", "--rom", "g", "--playable" },
     }) |args| {
         var r = (try f.run(args)).ok;
         defer r.deinit();

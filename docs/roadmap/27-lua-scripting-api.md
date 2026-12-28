@@ -7,7 +7,7 @@ Lua scripts that run alongside a game: watch and change its memory, inject input
 
 ## Context
 - Item 10 vendored PUC Lua behind a C shim that runs `config.lua` once at startup and returns a value tree. Zig never calls the Lua API directly, and no Lua runs after startup.
-- D6 / item 12: the control protocol's commands. Scripts and `ctl` should not grow two different vocabularies.
+- D6 / item 12: the control protocol's commands. Scripts and the command line should not grow two different vocabularies.
 - D8: emulation is paced per frame; a script must not stall it.
 
 ## In scope

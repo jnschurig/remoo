@@ -210,7 +210,7 @@ test "a session whose starter goes away before joining ends itself, and runs no 
         std.debug.print("{s}\n", .{said.written()});
         return error.NotStarted;
     };
-    try in.expectCtl(&.{ "info", "--json" }, 0, "\"frame\":0,");
+    try in.expectCommand(&.{ "info", "--json" }, 0, "\"frame\":0,");
     s.held.letGo(testing.io);
     try in.waitForNone();
 }

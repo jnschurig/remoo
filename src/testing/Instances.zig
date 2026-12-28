@@ -8,6 +8,7 @@ const wait = @import("wait.zig");
 const process = @import("../control/process.zig");
 const Client = @import("ControlClient.zig");
 const client = @import("../control/client.zig");
+const command = @import("../control/command.zig");
 const detach = @import("../control/detach.zig");
 
 const Instances = @This();
@@ -133,8 +134,7 @@ const Command = struct {
         errdefer c.deinit();
         try c.argv.append(gpa, o.temui_exe);
         try c.argv.appendSlice(gpa, args);
-        const drives = std.mem.eql(u8, args[0], "ls") or
-            (std.mem.eql(u8, args[0], "ctl") and !(args.len > 1 and std.mem.eql(u8, args[1], "spawn")));
+        const drives = std.mem.eql(u8, args[0], "ls") or std.meta.stringToEnum(command.Name, args[0]) != null;
         const attaches = std.mem.eql(u8, args[0], "attach");
         if (!drives and !attaches) try c.argv.appendSlice(gpa, &.{ "--core", o.test_core_path });
         if (!drives) try c.argv.appendSlice(gpa, &.{ "--no-config", "--log-file", c.log_path });
@@ -258,7 +258,7 @@ pub fn expectRun(in: *const Instances, args: []const []const u8, code: u8, stdou
     try testing.expectEqual(std.process.Child.Term{ .exited = code }, r.term);
 }
 
-pub fn expectCtl(in: *const Instances, args: []const []const u8, code: u8, part: []const u8) !void {
+pub fn expectCommand(in: *const Instances, args: []const []const u8, code: u8, part: []const u8) !void {
     const id = id: {
         var l = try in.list();
         defer l.deinit();
@@ -268,11 +268,11 @@ pub fn expectCtl(in: *const Instances, args: []const []const u8, code: u8, part:
     defer testing.allocator.free(id);
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(testing.allocator);
-    try argv.appendSlice(testing.allocator, &.{ "ctl", id });
-    try argv.appendSlice(testing.allocator, args);
+    try argv.appendSlice(testing.allocator, &.{ args[0], id });
+    try argv.appendSlice(testing.allocator, args[1..]);
     const r = try in.run(argv.items);
     defer r.deinit();
-    errdefer std.debug.print("ctl {s}: {any}, not {d} with {s}\nstdout: {s}\nstderr: {s}\n", .{ args[0], r.term, code, part, r.stdout, r.stderr });
+    errdefer std.debug.print("{s}: {any}, not {d} with {s}\nstdout: {s}\nstderr: {s}\n", .{ args[0], r.term, code, part, r.stdout, r.stderr });
     try testing.expectEqual(std.process.Child.Term{ .exited = code }, r.term);
     try testing.expect(std.mem.find(u8, if (code == 0) r.stdout else r.stderr, part) != null);
 }

@@ -268,7 +268,7 @@ From the save menu it opens with a name prompt: type a name and press Enter (it 
 | Enter | Export (asks before replacing a file other than the game's normal save), or import (always asks) |
 | Esc | Stop reading a directory, or close |
 
-Exporting to the normal `.srm` is how you save SRAM by hand; `.srm.bak` still holds the save from before this session first wrote it. Importing resets the game. If the file has another size than the game's SRAM, as much as fits is used and a notice says so. `temui ctl export-sram` and `import-sram` do the same from a script.
+Exporting to the normal `.srm` is how you save SRAM by hand; `.srm.bak` still holds the save from before this session first wrote it. Importing resets the game. If the file has another size than the game's SRAM, as much as fits is used and a notice says so. `temui export-sram <session> <file>` and `temui import-sram <session> <file>` do the same from a script.
 
 **Resume.** Quitting a game (Space `q` `q`, Ctrl-C twice, closing the terminal window, `kill`) or ending it (Space `q` `x`) saves its state as `resume.state` and its game save, and the next time you open that ROM (`play`, the browser, `roms.open_last`) it starts there with a "Resumed" notice. Switching to another ROM in the browser does the same for the one you leave. `saves.resume = false` turns this off. `--state` starts somewhere else for one launch, leaving the resume state alone:
 

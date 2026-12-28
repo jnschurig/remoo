@@ -8,7 +8,7 @@ Watch chosen memory addresses of a running session in a terminal of its own, bes
 ## Context
 - D5 — temui has no splits. So this is a client that attaches to a session in a memory view mode and fills its terminal. The terminal, a multiplexer or the Rex plugin ([30](./30-rex-plugin.md)) puts it beside the game.
 - D6 — `watch_ram` sends chosen places after every frame, in any memory space: one watch per connection, at most 256 places and 64 KiB. A slow watcher misses events and never slows the game. A watching connection is neither a viewer nor a client that joined.
-- `temui watch-ram <session>` prints the same values, one line per frame. (It is `temui ctl <session> watch-ram` until 14 puts the command first.)
+- `temui watch-ram <session>` prints the same values, one line per frame.
 - Mesen 2's watch window is a model for behavior: one row per entry, updated in place, changed values in another color, each entry shown as hex, signed, unsigned or binary in 1 to 4 bytes. It is GPL, so none of its code is used.
 
 ## In scope

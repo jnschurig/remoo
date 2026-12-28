@@ -1208,17 +1208,17 @@ test "attach: a session that isn't there, and no terminal" {
     try in.expectRun(&.{ "attach", &id }, 1, "", "temui: attach needs a terminal on stdin and stdout\n");
 }
 
-const Ctl = struct {
+const Order = struct {
     in: *const Instances,
     args: []const []const u8,
 
-    fn act(c: *const Ctl) pty.Act {
+    fn act(c: *const Order) pty.Act {
         return .{ .ctx = c, .func = do };
     }
 
     fn do(ctx: *const anyopaque) anyerror!void {
-        const c: *const Ctl = @ptrCast(@alignCast(ctx));
-        try c.in.expectCtl(c.args, 0, "");
+        const c: *const Order = @ptrCast(@alignCast(ctx));
+        try c.in.expectCommand(c.args, 0, "");
     }
 };
 
@@ -1237,8 +1237,8 @@ test "attach: a run that reaches its frame limit closes the client with exit 0" 
     defer in.deinit();
     defer in.killAll();
     const id = try in.start(&.{ "--paused", "--frames", "40", "--rom", rom });
-    try in.expectCtl(&.{ "step", "1" }, 0, "frame 1");
-    const go: Ctl = .{ .in = &in, .args = &.{"resume"} };
+    try in.expectCommand(&.{ "step", "1" }, 0, "frame 1");
+    const go: Order = .{ .in = &in, .args = &.{"resume"} };
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{.{ .bytes = "", .log = first_picture, .act = go.act() }});
     defer a.deinit();
     try a.expectEnd(0, " ended at frame 40: it has run all its frames");
@@ -1272,7 +1272,7 @@ test "attach: a paused session shows its picture, and closing the client leaves 
     const saves = try savesIn(&in);
     defer testing.allocator.free(saves);
     const id = try in.start(&.{ "--playable", "--paused", "--rom", rom, "--saves.dir", saves });
-    try in.expectCtl(&.{ "step", "5" }, 0, "frame 5");
+    try in.expectCommand(&.{ "step", "5" }, 0, "frame 5");
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{
         .{ .bytes = "\x1b[32u", .log = first_picture ++ "5, " },
         .{ .bytes = "\x1b[113u", .out = "quit / close" },
@@ -1289,8 +1289,8 @@ test "attach: a paused session shows its picture, and closing the client leaves 
     for (screen.cells[0 .. 80 * 23]) |c| drawn += @intFromBool(c.cp != ' ' or c.bg);
     try testing.expect(drawn > 100);
     try pty.expectBetween(out, from, out.len, "paused");
-    try in.expectCtl(&.{"info"}, 0, "paused");
-    try in.expectCtl(&.{ "step", "1" }, 0, "frame 6");
+    try in.expectCommand(&.{"info"}, 0, "paused");
+    try in.expectCommand(&.{ "step", "1" }, 0, "frame 6");
 }
 
 fn savesIn(in: *const Instances) ![]u8 {
@@ -1471,7 +1471,7 @@ const Hang = struct {
 
     fn do(ctx: *const anyopaque) anyerror!void {
         const h: *const Hang = @ptrCast(@alignCast(ctx));
-        try h.in.expectCtl(&.{"resume"}, 0, "");
+        try h.in.expectCommand(&.{"resume"}, 0, "");
         const d: Deadline = .start(testing.io, "the core to hang");
         while (true) : (try d.tick()) {
             const session_log = try h.in.tmp.dir.readFileAlloc(testing.io, "temui.log", testing.allocator, .limited(4 << 20));
@@ -1488,7 +1488,7 @@ test "attach: a session whose core is stuck is stopped, however its only client 
         defer in.deinit();
         defer in.killAll();
         const id = try in.start(&.{ "--playable", "--paused", "--rom", rom, "--option", testcore.hang_key ++ "=30" });
-        try in.expectCtl(&.{ "step", "1" }, 0, "frame 1");
+        try in.expectCommand(&.{ "step", "1" }, 0, "frame 1");
         const hang: Hang = .{ .in = &in };
         const stuck: pty.Act = .{ .ctx = &hang, .func = Hang.do };
         const menu = [_]pty.Step{
@@ -1625,7 +1625,7 @@ const SramCount = struct {
 
     fn do(ctx: *const anyopaque) anyerror!void {
         const c: *const SramCount = @ptrCast(@alignCast(ctx));
-        const r = try c.in.run(&.{ "ctl", c.id, "read-ram", "save_ram", "0", "4", "--json" });
+        const r = try c.in.run(&.{ "read-ram", c.id, "save_ram", "0", "4", "--json" });
         defer r.deinit();
         const got = try std.json.parseFromSlice(struct { result: struct { data: []const u8 } }, testing.allocator, r.stdout, .{ .ignore_unknown_fields = true });
         defer got.deinit();
@@ -1643,8 +1643,8 @@ test "attach: SRAM is exported, changed and imported from the menus; Esc at each
     const saves = try savesIn(&in);
     defer testing.allocator.free(saves);
     const id = try in.start(&.{ "--playable", "--paused", "--rom", rom, "--saves.dir", saves });
-    try in.expectCtl(&.{ "step", "5" }, 0, "frame 5");
-    const change: Ctl = .{ .in = &in, .args = &.{ "step", "3" } };
+    try in.expectCommand(&.{ "step", "5" }, 0, "frame 5");
+    const change: Order = .{ .in = &in, .args = &.{ "step", "3" } };
     const exported: SramCount = .{ .in = &in, .id = &id, .want = 5 };
     const changed: SramCount = .{ .in = &in, .id = &id, .want = 8 };
     const imported: SramCount = .{ .in = &in, .id = &id, .want = 6 };
@@ -1686,8 +1686,8 @@ test "attach: with sound it plays the session's, or says why there is none" {
     defer in.deinit();
     defer in.killAll();
     const id = try in.start(&.{ "--playable", "--paused", "--frames", "90", "--rom", rom, "--option", testcore.tone_key ++ "=off" });
-    try in.expectCtl(&.{ "step", "1" }, 0, "frame 1");
-    const go: Ctl = .{ .in = &in, .args = &.{"resume"} };
+    try in.expectCommand(&.{ "step", "1" }, 0, "frame 1");
+    const go: Order = .{ .in = &in, .args = &.{"resume"} };
     var a: Attached = try .run(&in, &id, &.{ "--keyboard", "kitty" }, &.{.{ .bytes = "", .log = first_picture, .act = go.act() }});
     defer a.deinit();
     try a.expectEnd(0, " ended at frame 90: it has run all its frames");
