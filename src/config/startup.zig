@@ -59,7 +59,7 @@ pub const Failure = struct {
             },
             .flags => {
                 for (f.messages) |m| try w.print("temui: {s}\n", .{m});
-                try w.writeAll("Try 'temui --help' for more information.\n");
+                try w.writeAll(cli.try_help ++ "\n");
             },
         }
     }

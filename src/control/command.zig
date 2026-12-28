@@ -473,9 +473,27 @@ fn stateRef(T: type, s: []const u8) ?T {
     return if (r.check() == null) r else null;
 }
 
-pub fn run(arena: Allocator, io: Io, env: dirs.Env, command: *const Command, reply: ?*[]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
-    var r: Run = .{ .arena = arena, .io = io, .command = command, .reply = reply, .stdout = stdout, .stderr = stderr };
+pub const Details = struct {
+    shown: ?registry.Id = null,
+    is_shown: bool = false,
+    session: ?*const registry.Metadata = null,
+    reply: []const u8 = "",
+};
+
+pub fn run(arena: Allocator, io: Io, env: dirs.Env, command: *const Command, details: ?*Details, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
+    var r: Run = .{ .arena = arena, .io = io, .command = command, .details = details, .stdout = stdout, .stderr = stderr };
     r.go(env) catch |err| switch (err) {
+        error.Failed => return 1,
+        else => |e| return e,
+    };
+    return 0;
+}
+
+pub fn reach(arena: Allocator, io: Io, env: dirs.Env, session: []const u8, details: *Details, stderr: *Io.Writer) !u8 {
+    var none: Io.Writer.Discarding = .init(&.{});
+    const command: Command = .{ .session = session };
+    var r: Run = .{ .arena = arena, .io = io, .command = &command, .details = details, .stdout = &none.writer, .stderr = stderr };
+    r.check(env) catch |err| switch (err) {
         error.Failed => return 1,
         else => |e| return e,
     };
@@ -502,7 +520,7 @@ const Run = struct {
     arena: Allocator,
     io: Io,
     command: *const Command,
-    reply: ?*[]const u8,
+    details: ?*Details,
     stdout: *Io.Writer,
     stderr: *Io.Writer,
     meta: *const registry.Metadata = undefined,
@@ -513,22 +531,47 @@ const Run = struct {
         return error.Failed;
     }
 
-    fn go(r: *Run, env: dirs.Env) !void {
-        const dir = switch (try rundir.open(r.arena, r.io, env)) {
-            .ok => |d| d,
+    fn open(r: *Run, env: dirs.Env) !void {
+        r.dir = switch (try rundir.open(r.arena, r.io, env)) {
+            .ok => |d| d.dir,
             .err => |f| return r.fail("{f}", .{f}),
         };
-        defer dir.dir.close(r.io);
-        r.dir = dir.dir;
-        const l = try registry.list(r.arena, r.io, dir.dir);
+        errdefer r.dir.close(r.io);
+        const l = try registry.list(r.arena, r.io, r.dir);
         r.meta = &(try r.find(l.entries)).meta;
-        const what = Which{ .meta = r.meta };
+        if (r.details) |d| d.session = r.meta;
+    }
 
-        var c = client.Conn.open(r.arena, r.meta, timeout) catch |err| return switch (err) {
+    fn connect(r: *Run) !client.Conn {
+        const what = Which{ .meta = r.meta };
+        return client.Conn.open(r.arena, r.meta, timeout) catch |err| switch (err) {
             error.WrongProtocol => r.fail("instance {f} (temui {f}) speaks protocol {d}; this temui speaks {d}", .{ what, text.escaped(r.meta.temui), r.meta.protocol, proto.version }),
             error.Busy => r.fail("instance {f} has as many clients as it takes", .{what}),
             else => r.lost(err),
         };
+    }
+
+    fn check(r: *Run, env: dirs.Env) !void {
+        try r.open(env);
+        defer r.dir.close(r.io);
+        var c = try r.connect();
+        c.close();
+    }
+
+    fn killsShown(r: *const Run) bool {
+        const d = r.details orelse return false;
+        const shown = d.shown orelse return false;
+        return r.command.action == .ask and r.command.action.ask == .kill and eql(&shown, r.meta.id);
+    }
+
+    fn go(r: *Run, env: dirs.Env) !void {
+        try r.open(env);
+        defer r.dir.close(r.io);
+        if (r.killsShown()) {
+            r.details.?.is_shown = true;
+            return;
+        }
+        var c = try r.connect();
         if (r.command.action == .raw) return r.raw(&c);
         defer c.close();
         if (r.command.action == .grab_frame) return r.grabFrame(&c);
@@ -586,7 +629,7 @@ const Run = struct {
 
     fn request(r: *Run, c: *client.Conn, args: proto.Args) !client.Conn.Reply {
         const reply = c.request(r.arena, args) catch |err| return r.lost(err);
-        if (r.reply) |line| line.* = try r.arena.dupe(u8, reply.line);
+        if (r.details) |d| d.reply = try r.arena.dupe(u8, reply.line);
         return reply;
     }
 

@@ -20,6 +20,7 @@ const core_resolve = @import("cores/resolve.zig");
 const startup = @import("config/startup.zig");
 const config_lua = @import("config/lua.zig");
 const Opening = @import("client/Opening.zig");
+const Runner = @import("client/Runner.zig");
 const Reader = @import("browse/Reader.zig");
 const config_load = @import("config/load.zig");
 const config_command = @import("config/command.zig");
@@ -43,7 +44,7 @@ fn panicRestoring(msg: []const u8, first_trace_addr: ?usize) noreturn {
 
 pub fn main(init: std.process.Init) !u8 {
     const code = try runCommand(init);
-    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned()) exitWithoutCleanup(code);
+    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned() or Runner.anyOrphaned()) exitWithoutCleanup(code);
     return code;
 }
 
@@ -526,6 +527,7 @@ test {
     _ = @import("play/GameSaves.zig");
     _ = @import("play/Viewer.zig");
     _ = @import("play/Terminal.zig");
+    _ = Runner;
     _ = @import("client/clients_test.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");

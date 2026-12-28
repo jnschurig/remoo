@@ -202,6 +202,8 @@ pub const Play = struct {
     }
 };
 
+pub const try_help = "Try 'temui --help' for more information.";
+
 pub const Error = struct {
     kind: Kind,
     arg: []const u8,
@@ -246,7 +248,7 @@ pub const Error = struct {
     pub fn write(e: Error, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.writeAll("temui: ");
         try e.message(w);
-        try w.writeAll("\nTry 'temui --help' for more information.\n");
+        try w.writeAll("\n" ++ try_help ++ "\n");
     }
 
     pub fn message(e: Error, w: *std.Io.Writer) std.Io.Writer.Error!void {

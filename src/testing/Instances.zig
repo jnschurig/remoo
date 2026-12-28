@@ -33,6 +33,18 @@ pub fn env(in: *const Instances) dirs.Env {
     return .{ .temui_runtime_dir = in.path };
 }
 
+pub fn environ(in: *const Instances) !std.process.Environ.Map {
+    var map: std.process.Environ.Map = .init(testing.allocator);
+    errdefer map.deinit();
+    try map.put("TEMUI_RUNTIME_DIR", in.path);
+    if (is_windows) {
+        const root = try testing.environ.getAlloc(testing.allocator, "SystemRoot");
+        defer testing.allocator.free(root);
+        try map.put("SystemRoot", root);
+    }
+    return map;
+}
+
 pub fn list(in: *const Instances) !registry.List {
     var r = switch (try rundir.open(testing.allocator, testing.io, in.env())) {
         .ok => |r| r,
@@ -128,7 +140,7 @@ const Command = struct {
         const o = @import("test_options");
         const gpa = testing.allocator;
         var c: Command = .{
-            .environ = .init(gpa),
+            .environ = try in.environ(),
             .log_path = try Io.Dir.path.join(gpa, &.{ Io.Dir.path.dirname(in.path).?, log_name }),
         };
         errdefer c.deinit();
@@ -138,12 +150,6 @@ const Command = struct {
         const attaches = std.mem.eql(u8, args[0], "attach");
         if (!drives and !attaches) try c.argv.appendSlice(gpa, &.{ "--core", o.test_core_path });
         if (!drives) try c.argv.appendSlice(gpa, &.{ "--no-config", "--log-file", c.log_path });
-        try c.environ.put("TEMUI_RUNTIME_DIR", in.path);
-        if (is_windows) {
-            const root = try testing.environ.getAlloc(gpa, "SystemRoot");
-            defer gpa.free(root);
-            try c.environ.put("SystemRoot", root);
-        }
         return c;
     }
 
