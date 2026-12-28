@@ -10,6 +10,7 @@ pub const Word = struct {
     start: usize,
     end: usize,
     home: bool,
+    at: bool,
 };
 
 pub const Fault = enum {
@@ -42,6 +43,7 @@ pub fn split(arena: Allocator, line: []const u8, home: ?[]const u8, os: Os) Allo
             .start = start,
             .end = i,
             .home = at_home,
+            .at = line[start] == '@',
         });
     }
     return .{ .words = words.items, .fault = fault };
@@ -90,6 +92,10 @@ fn startsAtHome(word: []const u8, os: Os) bool {
     return word.len == 1 or fs_path.isSeparator(word[1], os);
 }
 
+fn isMarked(word: []const u8, os: Os) bool {
+    return startsAtHome(word, os) or (word.len > 0 and word[0] == '@');
+}
+
 pub fn quote(gpa: Allocator, value: []const u8, home: bool, os: Os) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
@@ -103,7 +109,7 @@ pub fn quote(gpa: Allocator, value: []const u8, home: bool, os: Os) Allocator.Er
     } else {
         for (rest, 0..) |c, i| {
             const special = std.mem.findScalar(u8, spaces ++ "\"'\\", c) != null;
-            if (special or (i == 0 and startsAtHome(rest, os) and !home)) try out.append(gpa, '\\');
+            if (special or (i == 0 and !home and isMarked(rest, os))) try out.append(gpa, '\\');
             try out.append(gpa, c);
         }
     }
@@ -111,8 +117,8 @@ pub fn quote(gpa: Allocator, value: []const u8, home: bool, os: Os) Allocator.Er
 }
 
 fn quoteWindows(gpa: Allocator, out: *std.ArrayList(u8), rest: []const u8, os: Os) Allocator.Error!void {
-    const literal_tilde = out.items.len == 0 and startsAtHome(rest, os);
-    if (!literal_tilde and std.mem.findAny(u8, rest, spaces ++ "\"'") == null) return out.appendSlice(gpa, rest);
+    const marked = out.items.len == 0 and isMarked(rest, os);
+    if (!marked and std.mem.findAny(u8, rest, spaces ++ "\"'") == null) return out.appendSlice(gpa, rest);
     var i: usize = 0;
     while (i < rest.len) {
         const q: u8 = if (rest[i] == '"') '\'' else '"';
@@ -193,6 +199,15 @@ test "each word knows its span in the line" {
     }
 }
 
+test "an unquoted @ at the start of a word marks a session" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    for (all) |os| {
+        const got = try split(arena.allocator(), "@bot @ '@bot' \"@\"b a@b", null, os);
+        for ([_]bool{ true, true, false, false, false }, got.words) |at, w| try testing.expectEqual(at, w.at);
+    }
+}
+
 test "an unquoted ~ at the start of a word is the home directory" {
     for (posix) |os| {
         try expectWords(os, "~ ~/a\\ b", &.{ "/home/u", "/home/u/a b" });
@@ -222,12 +237,14 @@ test "quote adds only what is needed" {
         try expectQuoted(os, "the boss's", false, "the\\ boss\\'s");
         try expectQuoted(os, "~/my roms", true, "~/my\\ roms");
         try expectQuoted(os, "~/roms", false, "\\~/roms");
+        try expectQuoted(os, "@x@", false, "\\@x@");
     }
     const w: Os = .windows;
     try expectQuoted(w, "C:\\roms\\x.srm", false, "C:\\roms\\x.srm");
     try expectQuoted(w, "C:\\my roms\\", false, "\"C:\\my roms\\\"");
     try expectQuoted(w, "~\\my roms", true, "~\\\"my roms\"");
     try expectQuoted(w, "~\\roms", false, "\"~\\roms\"");
+    try expectQuoted(w, "@x", false, "\"@x\"");
 }
 
 test "every quoted value splits back to itself" {
@@ -255,6 +272,7 @@ test "every quoted value splits back to itself" {
                 try testing.expectEqual(3, got.words.len);
                 try testing.expectEqualStrings(value.items, got.words[1].value);
                 try testing.expectEqual(home, got.words[1].home);
+                try testing.expect(!got.words[1].at);
             }
         }
     }

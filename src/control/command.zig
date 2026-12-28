@@ -20,6 +20,7 @@ const proto = @import("proto.zig");
 const registry = @import("registry.zig");
 const rundir = @import("rundir.zig");
 const sock = @import("sock.zig");
+const words = @import("words.zig");
 const frame_shm = @import("frame_shm.zig");
 const Interrupt = @import("Interrupt.zig");
 const Which = pick.Which;
@@ -50,6 +51,69 @@ pub const Name = enum {
     kill,
     raw,
 };
+
+pub const Arg = enum { number, speed, button, state, state_or_resume, file, space, hex };
+
+pub const Option = struct {
+    name: []const u8,
+    value: ?Arg = null,
+};
+
+pub const About = struct {
+    text: []const u8,
+    usage: []const u8 = "",
+    args: []const Arg = &.{},
+    repeats: bool = false,
+    options: []const Option = &.{},
+    in_palette: bool = true,
+
+    fn option(a: *const About, name: []const u8) ?*const Option {
+        return for (a.options) |*o| {
+            if (eql(o.name, name)) break o;
+        } else null;
+    }
+};
+
+pub const about: std.EnumArray(Name, About) = .init(.{
+    .info = .{ .text = "What it runs and how it is doing" },
+    .pause = .{ .text = "Pause it" },
+    .@"resume" = .{ .text = "Let it run" },
+    .step = .{ .text = "Run frames while paused", .usage = "<n>", .args = &.{.number} },
+    .speed = .{ .text = "Set the speed: a multiple, max, faster or slower", .usage = "<x>", .args = &.{.speed} },
+    .input = .{
+        .text = "Hold these buttons and no others, or none",
+        .usage = "<button>...",
+        .args = &.{.button},
+        .repeats = true,
+        .options = &.{ .{ .name = "--port", .value = .number }, .{ .name = "--frame", .value = .number } },
+    },
+    .@"save-state" = .{ .text = "Save to 1-9, quick, a name or a file", .usage = "<state>", .args = &.{.state} },
+    .@"load-state" = .{ .text = "Load a saved state", .usage = "<state>", .args = &.{.state_or_resume} },
+    .@"list-states" = .{ .text = "The saved states, with their times" },
+    .@"find-state" = .{ .text = "Whether a state is there, and its file", .usage = "<state>", .args = &.{.state_or_resume} },
+    .@"delete-state" = .{ .text = "Delete a state (kept as .bak)", .usage = "<state>", .args = &.{.state} },
+    .reset = .{ .text = "Press the console's reset button" },
+    .@"export-sram" = .{ .text = "Write the game's SRAM to a file", .usage = "<file>", .args = &.{.file}, .options = &.{.{ .name = "--force" }} },
+    .@"import-sram" = .{ .text = "Replace the game's SRAM with a file's, and reset", .usage = "<file>", .args = &.{.file} },
+    .memory = .{ .text = "List its memory spaces" },
+    .@"read-ram" = .{ .text = "Show bytes of its memory", .usage = "<space> <address> <length>", .args = &.{ .space, .number, .number } },
+    .@"write-ram" = .{ .text = "Write bytes to its memory", .usage = "<space> <address> <hex>", .args = &.{ .space, .number, .hex } },
+    .@"watch-ram" = .{
+        .text = "Print the bytes at these places after every frame",
+        .usage = "<space> <address> <length>",
+        .args = &.{ .space, .number, .number },
+        .repeats = true,
+        .options = &.{.{ .name = "--on-change" }},
+        .in_palette = false,
+    },
+    .@"grab-frame" = .{
+        .text = "Write the last frame as a PPM image",
+        .usage = "--out <file>",
+        .options = &.{ .{ .name = "--out", .value = .file }, .{ .name = "--inline" } },
+    },
+    .kill = .{ .text = "End it, saving as it does on a normal exit", .options = &.{.{ .name = "--force" }} },
+    .raw = .{ .text = "Send stdin's lines and print the answers", .in_palette = false },
+});
 
 pub const Command = struct {
     session: []const u8 = "",
@@ -98,9 +162,50 @@ pub fn parse(name: Name, args: []const [:0]const u8) Result {
     return .{ .ok = p.out };
 }
 
+pub fn parsePalette(arena: Allocator, name: Name, line: []const words.Word) Allocator.Error!Result {
+    if (!about.getPtrConst(name).in_palette) return .{ .err = .{ .kind = .command_line_only, .arg = @tagName(name) } };
+    const args = try arena.alloc([:0]const u8, line.len);
+    for (args, line) |*a, w| a.* = try arena.dupeSentinel(u8, w.value, 0);
+    if (line.len > 0 and line[0].at) {
+        const session = args[0][1..];
+        if (session.len == 0) return .{ .err = .{
+            .kind = .invalid_value,
+            .arg = "@<session>",
+            .value = args[0],
+            .wants = "an id, the start of an id, a name or a pid",
+        } };
+        return parseFor(name, session, args[1..]);
+    }
+    const r = parseFor(name, "", args);
+    if (r == .ok or line.len == 0) return r;
+    const marked = for (line, 0..) |w, i| {
+        if (w.at) break i;
+    } else null;
+    const at = marked orelse for (args, 0..) |a, i| {
+        if (!std.mem.startsWith(u8, a, "-")) break i;
+    } else return r;
+    const session = if (marked != null) args[at][1..] else args[at];
+    if (!registry.validName(session)) return r;
+    const rest = try std.mem.concat(arena, [:0]const u8, &.{ args[0..at], args[at + 1 ..] });
+    if (parseFor(name, session, rest) == .err) return r;
+    return .{ .err = .{
+        .kind = if (marked != null) .misplaced_session else .session_without_at,
+        .arg = args[at],
+        .value = @tagName(name),
+    } };
+}
+
+fn parseFor(name: Name, session: []const u8, args: []const [:0]const u8) Result {
+    var p: Parser = .{ .name = name, .args = args, .session = session, .in_palette = true };
+    p.parse() catch return .{ .err = p.err };
+    return .{ .ok = p.out };
+}
+
 const Parser = struct {
     name: Name,
     args: []const [:0]const u8,
+    session: ?[]const u8 = null,
+    in_palette: bool = false,
     i: usize = 0,
     out: Parsed = .{},
     err: cli.Error = undefined,
@@ -122,24 +227,30 @@ const Parser = struct {
     }
 
     fn parse(p: *Parser) Fail!void {
-        var session: ?[]const u8 = null;
         while (p.i < p.args.len) {
             const arg: []const u8 = p.args[p.i];
             p.i += 1;
             if (arg.len > 1 and arg[0] == '-') {
                 try p.option(arg);
-            } else if (session == null) {
-                session = arg;
+            } else if (p.session == null) {
+                p.session = arg;
             } else try p.positional(arg);
         }
         if (p.out.help) return;
-        p.out.command.session = session orelse return p.missing("<session>");
+        p.out.command.session = p.session orelse return p.missing("<session>");
         p.out.command.action = try p.action();
     }
 
     fn option(p: *Parser, arg: []const u8) Fail!void {
         const eq = std.mem.findScalar(u8, arg, '=');
         const name = arg[0 .. eq orelse arg.len];
+        if (p.in_palette) for ([_][]const u8{ "-h", "--help", "-v", "--verbose", "--json", "--log-file" }) |shell_only| {
+            if (eql(name, shell_only)) return p.fail(.{ .kind = .command_line_only, .arg = name });
+        };
+        if (eql(name, "--log-file")) {
+            p.out.log_file = try p.value(arg, eq);
+            return;
+        }
         if (eq == null) {
             if (eql(name, "-h") or eql(name, "--help")) {
                 p.out.help = true;
@@ -153,33 +264,27 @@ const Parser = struct {
                 p.out.command.json = true;
                 return;
             }
-            if (eql(name, "--force") and (p.name == .kill or p.name == .@"export-sram")) {
-                p.force = true;
-                return;
-            }
-            if (eql(name, "--on-change") and p.name == .@"watch-ram") {
-                p.watched.on_change = true;
-                return;
-            }
-            if (eql(name, "--inline") and p.name == .@"grab-frame") {
-                p.in_reply = true;
-                return;
-            }
         }
-        if (eql(name, "--log-file")) {
-            p.out.log_file = try p.value(arg, eq);
-        } else if (eql(name, "--out") and p.name == .@"grab-frame") {
+        const o = about.getPtrConst(p.name).option(name);
+        if (o == null or (eq != null and o.?.value == null)) return p.fail(.{ .kind = .unknown_option, .arg = arg });
+        if (eql(name, "--force")) {
+            p.force = true;
+        } else if (eql(name, "--on-change")) {
+            p.watched.on_change = true;
+        } else if (eql(name, "--inline")) {
+            p.in_reply = true;
+        } else if (eql(name, "--out")) {
             p.out_path = try p.value(arg, eq);
-        } else if (eql(name, "--port") and p.name == .input) {
+        } else if (eql(name, "--port")) {
             const v = try p.value(arg, eq);
             const n = number(v);
             if (n == null or n.? >= host.max_ports)
                 return p.bad(name, v, std.fmt.comptimePrint("0 to {d}", .{host.max_ports - 1}));
             p.port = @intCast(n.?);
-        } else if (eql(name, "--frame") and p.name == .input) {
+        } else if (eql(name, "--frame")) {
             const v = try p.value(arg, eq);
             p.frame = number(v) orelse return p.bad(name, v, "a frame number");
-        } else return p.fail(.{ .kind = .unknown_option, .arg = arg });
+        } else unreachable;
     }
 
     fn value(p: *Parser, arg: []const u8, eq: ?usize) Fail![]const u8 {
@@ -192,10 +297,7 @@ const Parser = struct {
     }
 
     fn positional(p: *Parser, arg: []const u8) Fail!void {
-        const most: usize = switch (p.name) {
-            .info, .pause, .@"resume", .@"list-states", .reset, .memory, .@"grab-frame", .kill, .raw => 0,
-            .step, .speed, .@"save-state", .@"load-state", .@"find-state", .@"delete-state", .@"export-sram", .@"import-sram" => 1,
-            .@"read-ram", .@"write-ram" => 3,
+        switch (p.name) {
             .@"watch-ram" => return p.watch(arg),
             .input => {
                 p.given += 1;
@@ -211,8 +313,9 @@ const Parser = struct {
                 }
                 return;
             },
-        };
-        if (p.given == most) return p.fail(.{ .kind = .unexpected_argument, .arg = arg });
+            else => {},
+        }
+        if (p.given == about.getPtrConst(p.name).args.len) return p.fail(.{ .kind = .unexpected_argument, .arg = arg });
         p.pos[p.given] = arg;
         p.given += 1;
     }
@@ -370,8 +473,8 @@ fn stateRef(T: type, s: []const u8) ?T {
     return if (r.check() == null) r else null;
 }
 
-pub fn run(arena: Allocator, io: Io, env: dirs.Env, command: *const Command, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
-    var r: Run = .{ .arena = arena, .io = io, .command = command, .stdout = stdout, .stderr = stderr };
+pub fn run(arena: Allocator, io: Io, env: dirs.Env, command: *const Command, reply: ?*[]const u8, stdout: *Io.Writer, stderr: *Io.Writer) !u8 {
+    var r: Run = .{ .arena = arena, .io = io, .command = command, .reply = reply, .stdout = stdout, .stderr = stderr };
     r.go(env) catch |err| switch (err) {
         error.Failed => return 1,
         else => |e| return e,
@@ -379,10 +482,27 @@ pub fn run(arena: Allocator, io: Io, env: dirs.Env, command: *const Command, std
     return 0;
 }
 
+pub const Refused = struct {
+    meta: *const registry.Metadata,
+    action: *const Action,
+    refusal: proto.Refusal,
+
+    pub fn format(r: Refused, w: *Io.Writer) Io.Writer.Error!void {
+        const what = Which{ .meta = r.meta };
+        const f = r.refusal;
+        if (f.known() == .in_use) if (f.viewers) |n|
+            return w.print("{d} other client{s} watching {f}; --force kills it anyway", .{ n, if (n == 1) " is" else "s are", what });
+        if (f.known() == .exists and r.action.* == .export_sram)
+            return w.print("{f} exists already; --force replaces it", .{text.escaped(r.action.export_sram.file)});
+        try w.print("{f}: {f}", .{ what, text.escaped(if (f.message.len > 0) f.message else f.code) });
+    }
+};
+
 const Run = struct {
     arena: Allocator,
     io: Io,
     command: *const Command,
+    reply: ?*[]const u8,
     stdout: *Io.Writer,
     stderr: *Io.Writer,
     meta: *const registry.Metadata = undefined,
@@ -461,7 +581,13 @@ const Run = struct {
     }
 
     fn ask(r: *Run, c: *client.Conn, args: proto.Args) !?std.json.Value {
-        return r.answer(c.request(r.arena, args) catch |err| return r.lost(err));
+        return r.answer(try r.request(c, args));
+    }
+
+    fn request(r: *Run, c: *client.Conn, args: proto.Args) !client.Conn.Reply {
+        const reply = c.request(r.arena, args) catch |err| return r.lost(err);
+        if (r.reply) |line| line.* = try r.arena.dupe(u8, reply.line);
+        return reply;
     }
 
     fn answer(r: *Run, reply: client.Conn.Reply) !?std.json.Value {
@@ -476,12 +602,7 @@ const Run = struct {
     }
 
     fn refused(r: *Run, f: proto.Refusal) (Io.Writer.Error || error{Failed}) {
-        const what = Which{ .meta = r.meta };
-        if (f.known() == .in_use) if (f.viewers) |n|
-            return r.fail("{d} other client{s} watching {f}; --force kills it anyway", .{ n, if (n == 1) " is" else "s are", what });
-        if (f.known() == .exists) if (r.command.action == .export_sram)
-            return r.fail("{f} exists already; --force replaces it", .{text.escaped(r.command.action.export_sram.file)});
-        return r.fail("{f}: {f}", .{ what, text.escaped(if (f.message.len > 0) f.message else f.code) });
+        return r.fail("{f}", .{Refused{ .meta = r.meta, .action = &r.command.action, .refusal = f }});
     }
 
     fn lost(r: *Run, err: anyerror) (Allocator.Error || Io.Writer.Error || error{Failed}) {
@@ -499,7 +620,7 @@ const Run = struct {
         const g = &r.command.action.grab_frame;
         var pixels: std.ArrayList(u8) = .empty;
         for (0..20) |_| {
-            const reply = c.request(r.arena, .{ .grab_frame = .{ .transport = g.transport } }) catch |err| return r.lost(err);
+            const reply = try r.request(c, .{ .grab_frame = .{ .transport = g.transport } });
             const v = switch (reply.outcome) {
                 .ok => |v| v,
                 .failed => |f| {
@@ -913,6 +1034,96 @@ test "parse: usage errors" {
         try r.err.write(&w);
         try testing.expectStringStartsWith(w.buffered(), "temui: ");
         try testing.expectStringStartsWith(w.buffered()["temui: ".len..], c[1]);
+    }
+}
+
+test "about: the options of each command are the ones it takes" {
+    const options = [_][:0]const u8{ "--force", "--on-change", "--inline", "--out", "--port", "--frame" };
+    for (std.enums.values(Name)) |name| {
+        const a = about.getPtrConst(name);
+        for (a.options) |o| {
+            const known = for (options) |k| {
+                if (eql(k, o.name)) break true;
+            } else false;
+            try testing.expect(known);
+        }
+        for (options) |o| {
+            var p: Parser = .{ .name = name, .args = &.{"1"} };
+            if (a.option(o)) |taken| {
+                try p.option(o);
+                try testing.expectEqual(@as(usize, if (taken.value == null) 0 else 1), p.i);
+            } else {
+                try testing.expectError(error.Usage, p.option(o));
+                try testing.expectEqual(cli.Error.Kind.unknown_option, p.err.kind);
+            }
+        }
+    }
+}
+
+fn parseTyped(arena: Allocator, line: []const u8) !Result {
+    const split = try words.split(arena, line, null, .linux);
+    try testing.expectEqual(null, split.fault);
+    return parsePalette(arena, std.meta.stringToEnum(Name, split.words[0].value).?, split.words[1..]);
+}
+
+test "parsePalette: with @<session> or without a session" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const Case = struct { []const u8, []const u8, Action };
+    for ([_]Case{
+        .{ "kill", "", .{ .ask = .{ .kill = .{} } } },
+        .{ "kill @bot --force", "bot", .{ .ask = .{ .kill = .{ .force = true } } } },
+        .{ "step 60", "", .{ .ask = .{ .step = .{ .n = 60 } } } },
+        .{ "step @bot 60", "bot", .{ .ask = .{ .step = .{ .n = 60 } } } },
+        .{ "save-state bot", "", .{ .ask = .{ .save_state = .{ .name = "bot" } } } },
+        .{ "save-state @bot 'the boss'", "bot", .{ .ask = .{ .save_state = .{ .name = "the boss" } } } },
+        .{ "save-state '@bot'", "", .{ .ask = .{ .save_state = .{ .name = "@bot" } } } },
+        .{ "save-state @bot @x", "bot", .{ .ask = .{ .save_state = .{ .name = "@x" } } } },
+        .{ "input a,up --port 1", "", .{ .ask = .{ .set_input = .{ .port = 1, .buttons = .of(&.{ .a, .up }) } } } },
+        .{ "grab-frame @4711 --out f.ppm", "4711", .{ .grab_frame = .{ .out = "f.ppm", .transport = .shm } } },
+    }) |c| {
+        const r = try parseTyped(arena.allocator(), c[0]);
+        try testing.expect(r == .ok);
+        try testing.expectEqualStrings(c[1], r.ok.command.session);
+        try testing.expectEqualDeep(c[2], r.ok.command.action);
+    }
+}
+
+test "parsePalette: mistakes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const Case = struct { []const u8, []const u8 };
+    for ([_]Case{
+        .{ "kill bot", "'kill' doesn't take that; if 'bot' is a session, write 'kill @bot'" },
+        .{ "step bot 60", "'step' doesn't take that; if 'bot' is a session, write 'step @bot'" },
+        .{ "save-state bot boss", "'save-state' doesn't take that; if 'bot' is a session, write 'save-state @bot'" },
+        .{ "input bot a", "'input' doesn't take that; if 'bot' is a session, write 'input @bot'" },
+        .{ "step bot", "<n> must be 1 to 1000000; got 'bot'" },
+        .{ "kill --force bot", "'kill' doesn't take that; if 'bot' is a session, write 'kill @bot'" },
+        .{ "kill 'a b'", "unexpected argument 'a b'" },
+        .{ "kill @bot x", "unexpected argument 'x'" },
+        .{ "kill --force @bot", "the session comes right after the command: 'kill @bot'" },
+        .{ "step 60 @bot", "the session comes right after the command: 'step @bot'" },
+        .{ "step 60 '@bot'", "unexpected argument '@bot'" },
+        .{ "kill @", "@<session> must be an id, the start of an id, a name or a pid; got '@'" },
+        .{ "step", "step requires '<n>'" },
+        .{ "step @bot", "step requires '<n>'" },
+        .{ "info --json", "'--json' is only for the command line" },
+        .{ "info -h", "'-h' is only for the command line" },
+        .{ "info --help", "'--help' is only for the command line" },
+        .{ "info @bot -v", "'-v' is only for the command line" },
+        .{ "info --verbose", "'--verbose' is only for the command line" },
+        .{ "info --log-file=x", "'--log-file' is only for the command line" },
+        .{ "info --force", "unknown option '--force'" },
+        .{ "raw", "'raw' is only for the command line" },
+        .{ "watch-ram @bot rtc 0 1", "'watch-ram' is only for the command line" },
+    }) |c| {
+        const r = try parseTyped(arena.allocator(), c[0]);
+        try testing.expect(r == .err);
+        var buf: [256]u8 = undefined;
+        var w: Io.Writer = .fixed(&buf);
+        try r.err.message(&w);
+        try testing.expectEqualStrings(c[1], w.buffered());
     }
 }
 

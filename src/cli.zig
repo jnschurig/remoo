@@ -238,50 +238,61 @@ pub const Error = struct {
         relative_state,
         invalid_state,
         invalid_value,
+        command_line_only,
+        session_without_at,
+        misplaced_session,
     };
 
     pub fn write(e: Error, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.writeAll("temui: ");
+        try e.message(w);
+        try w.writeAll("\nTry 'temui --help' for more information.\n");
+    }
+
+    pub fn message(e: Error, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (e.kind) {
-            .unknown_option => try w.print("temui: unknown option '{s}'\n", .{e.arg}),
-            .missing_value => try w.print("temui: option '{s}' requires a value\n", .{e.arg}),
-            .unexpected_argument => try w.print("temui: unexpected argument '{s}'\n", .{e.arg}),
-            .run_only, .detect_only, .play_only, .attach_only, .core_only, .config_only => try w.print("temui: option '{s}' is only valid with {s}\n", .{ e.arg, validWith(e.arg) }),
-            .invalid_choice => try w.print("temui: option '{s}' needs one of " ++ comptime term_text.joinList(@typeInfo(Backend).@"enum".field_names ++ .{"auto"}, ", ") ++ "; got '{s}'\n", .{ e.arg, e.value }),
-            .invalid_kind => try w.print("temui: option '{s}' needs one of " ++ comptime term_text.joinList(@typeInfo(registry.Kind).@"enum".field_names, ", ") ++ "; got '{s}'\n", .{ e.arg, e.value }),
+            .unknown_option => try w.print("unknown option '{s}'", .{e.arg}),
+            .missing_value => try w.print("option '{s}' requires a value", .{e.arg}),
+            .unexpected_argument => try w.print("unexpected argument '{s}'", .{e.arg}),
+            .run_only, .detect_only, .play_only, .attach_only, .core_only, .config_only => try w.print("option '{s}' is only valid with {s}", .{ e.arg, validWith(e.arg) }),
+            .invalid_choice => try w.print("option '{s}' needs one of " ++ comptime term_text.joinList(@typeInfo(Backend).@"enum".field_names ++ .{"auto"}, ", ") ++ "; got '{s}'", .{ e.arg, e.value }),
+            .invalid_kind => try w.print("option '{s}' needs one of " ++ comptime term_text.joinList(@typeInfo(registry.Kind).@"enum".field_names, ", ") ++ "; got '{s}'", .{ e.arg, e.value }),
             .invalid_subcommand => {
                 const subs = if (eql(e.arg, "config")) subList(ConfigSub) else if (eql(e.arg, "saves")) subList(SavesSub) else subList(CoreSub);
                 if (e.value.len == 0)
-                    try w.print("temui: {s} needs one of {s}\n", .{ e.arg, subs })
+                    try w.print("{s} needs one of {s}", .{ e.arg, subs })
                 else
-                    try w.print("temui: unknown {s} command '{s}'; expected {s}\n", .{ e.arg, e.value, subs });
+                    try w.print("unknown {s} command '{s}'; expected {s}", .{ e.arg, e.value, subs });
             },
             .unknown_key => if (e.value.len == 0)
-                try w.print("temui: unknown option '{s}': no such config key\n", .{e.arg})
+                try w.print("unknown option '{s}': no such config key", .{e.arg})
             else
-                try w.print("temui: unknown option '{s}' (did you mean --{s}?)\n", .{ e.arg, e.value }),
-            .table_key => try w.print("temui: option '{s}': its value is a table; set it in config.lua\n", .{e.arg}),
+                try w.print("unknown option '{s}' (did you mean --{s}?)", .{ e.arg, e.value }),
+            .table_key => try w.print("option '{s}': its value is a table; set it in config.lua", .{e.arg}),
             .key_not_used => if (eql(e.value, "run") or eql(e.value, "spawn") or eql(e.value, "saves") or eql(e.value, "core"))
-                try w.print("temui: option '{s}' has no effect with '{s}', which takes only {s}\n", .{ e.arg, e.value, if (eql(e.value, "core")) core_flags else run_flags })
+                try w.print("option '{s}' has no effect with '{s}', which takes only {s}", .{ e.arg, e.value, if (eql(e.value, "core")) core_flags else run_flags })
             else
-                try w.print("temui: option '{s}' has no effect with '{s}'\n", .{ e.arg, e.value }),
-            .too_many_sets => try w.print("temui: too many config-key options (at most {d})\n", .{max_sets}),
-            .headless_required => try w.writeAll("temui: run requires --headless (to play interactively, use 'temui play')\n"),
-            .missing_required => try w.print("temui: {s} requires '{s}'\n", .{ e.value, e.arg }),
-            .invalid_number => try w.print("temui: option '{s}' needs a positive integer, got '{s}'\n", .{ e.arg, e.value }),
-            .invalid_positive => try w.print("temui: option '{s}' needs a number from {d} to {d}, got '{s}'\n", .{ e.arg, schema.min_number, schema.max_number, e.value }),
-            .malformed_option => try w.print("temui: option '{s}' needs <key>=<value>, got '{s}'\n", .{ e.arg, e.value }),
-            .too_many_options => try w.print("temui: too many '{s}' options (at most {d})\n", .{ e.arg, max_core_options }),
-            .invalid_keyboard => try w.print("temui: option '{s}' needs one of " ++ comptime term_text.joinList(@typeInfo(Keyboard).@"enum".field_names, ", ") ++ "; got '{s}'\n", .{ e.arg, e.value }),
-            .invalid_speed => try w.print("temui: option '{s}' needs a number from {d} to {d}, or max; got '{s}'\n", .{ e.arg, schema.min_number, schema.max_number, e.value }),
-            .invalid_name => try w.print("temui: option '{s}' needs at most {d} of a-z, 0-9, _ and -; got '{s}'\n", .{ e.arg, registry.max_name, e.value }),
-            .conflict => try w.print("temui: option '{s}' can't be used with '{s}'\n", .{ e.arg, e.value }),
-            .relative_state => try w.print("temui: option '{s}': '{s}' is a relative path; use an absolute path or a state name\n", .{ e.arg, e.value }),
-            .invalid_state => try w.print("temui: option '{s}': '{s}' is not a state name: {s}\n", .{
+                try w.print("option '{s}' has no effect with '{s}'", .{ e.arg, e.value }),
+            .too_many_sets => try w.print("too many config-key options (at most {d})", .{max_sets}),
+            .headless_required => try w.writeAll("run requires --headless (to play interactively, use 'temui play')"),
+            .missing_required => try w.print("{s} requires '{s}'", .{ e.value, e.arg }),
+            .invalid_number => try w.print("option '{s}' needs a positive integer, got '{s}'", .{ e.arg, e.value }),
+            .invalid_positive => try w.print("option '{s}' needs a number from {d} to {d}, got '{s}'", .{ e.arg, schema.min_number, schema.max_number, e.value }),
+            .malformed_option => try w.print("option '{s}' needs <key>=<value>, got '{s}'", .{ e.arg, e.value }),
+            .too_many_options => try w.print("too many '{s}' options (at most {d})", .{ e.arg, max_core_options }),
+            .invalid_keyboard => try w.print("option '{s}' needs one of " ++ comptime term_text.joinList(@typeInfo(Keyboard).@"enum".field_names, ", ") ++ "; got '{s}'", .{ e.arg, e.value }),
+            .invalid_speed => try w.print("option '{s}' needs a number from {d} to {d}, or max; got '{s}'", .{ e.arg, schema.min_number, schema.max_number, e.value }),
+            .invalid_name => try w.print("option '{s}' needs at most {d} of a-z, 0-9, _ and -; got '{s}'", .{ e.arg, registry.max_name, e.value }),
+            .conflict => try w.print("option '{s}' can't be used with '{s}'", .{ e.arg, e.value }),
+            .relative_state => try w.print("option '{s}': '{s}' is a relative path; use an absolute path or a state name", .{ e.arg, e.value }),
+            .invalid_state => try w.print("option '{s}': '{s}' is not a state name: {s}", .{
                 e.arg, e.value, if (state_names.validate(e.value)) |p| p.message() else "use 1-9, quick, a name or an absolute path",
             }),
-            .invalid_value => try w.print("temui: {s} must be {s}; got '{s}'\n", .{ e.arg, e.wants, e.value }),
+            .invalid_value => try w.print("{s} must be {s}; got '{s}'", .{ e.arg, e.wants, e.value }),
+            .command_line_only => try w.print("'{s}' is only for the command line", .{e.arg}),
+            .session_without_at => try w.print("'{s}' doesn't take that; if '{s}' is a session, write '{s} @{s}'", .{ e.value, e.arg, e.value, e.arg }),
+            .misplaced_session => try w.print("the session comes right after the command: '{s} {s}'", .{ e.value, e.arg }),
         }
-        try w.writeAll("Try 'temui --help' for more information.\n");
     }
 };
 
@@ -737,6 +748,26 @@ fn flagList(comptime run: bool) []const u8 {
         return term_text.joinList(names, " and ");
     }
 }
+
+pub const SpawnOption = struct { name: []const u8, valued: bool };
+
+pub const spawn_options = blk: {
+    @setEvalBranchQuota(10_000);
+    var list: []const SpawnOption = &.{};
+    for (std.enums.values(Opt)) |o| {
+        switch (o) {
+            .headless, .detach, .detached_child, .await_client, .kind, .no_server => continue,
+            else => {},
+        }
+        const info = opt_table.get(o);
+        if (info.where) |w| if (!w.allows(.run)) continue;
+        list = list ++ &[_]SpawnOption{.{ .name = opt_names.get(o), .valued = info.valued }};
+    }
+    for (schema.keys) |k| if (k.flag and k.usedByRun(true)) {
+        list = list ++ &[_]SpawnOption{.{ .name = "--" ++ k.path, .valued = true }};
+    };
+    break :blk list;
+};
 
 fn subList(E: type) []const u8 {
     return comptime term_text.joinList(@typeInfo(E).@"enum".field_names, " or ");
@@ -1850,7 +1881,31 @@ test "spawn is run --headless --detach" {
     try testing.expectEqualStrings("spawn", unused.value);
 }
 
+test "spawn_options: spawn takes each of them, with a value or without" {
+    var seen: [4]bool = @splat(false);
+    for (spawn_options) |o| {
+        for ([_][]const u8{ "--rom", "--playable", "--saves.dir", "--config" }, &seen) |name, *found| {
+            if (eql(name, o.name)) found.* = true;
+        }
+        var buf: [64]u8 = undefined;
+        const name = try std.mem.printSentinel(&buf, "{s}", .{o.name}, 0);
+        const alone = parse(&.{ "spawn", "--rom", "g", "--playable", name });
+        try testing.expectEqual(o.valued, alone == .err and alone.err.kind == .missing_value);
+        if (!o.valued) try testing.expect(alone == .ok);
+        if (o.valued) switch (parse(&.{ "spawn", "--rom", "g", "--playable", name, "1" })) {
+            .ok => {},
+            .err => |e| try testing.expectEqual(Error.Kind.malformed_option, e.kind),
+        };
+    }
+    try testing.expect(std.mem.allEqual(bool, &seen, true));
+}
+
 test "usage documents ls, spawn and the session commands" {
     try expectUsageHas(&.{ "temui ls [--json]", "temui <command> <session>", "temui spawn --rom" });
-    for (@typeInfo(control.Name).@"enum".field_names) |name| try expectUsageHas(&.{name});
+    for (std.enums.values(control.Name)) |name| {
+        const about = control.about.getPtrConst(name);
+        var buf: [128]u8 = undefined;
+        try expectUsageHas(&.{try std.mem.print(&buf, "{t}{s}{s}", .{ name, if (about.usage.len > 0) " " else "", about.usage })});
+        for (about.options) |o| try expectUsageHas(&.{o.name});
+    }
 }

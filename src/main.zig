@@ -197,7 +197,7 @@ fn runCommand(init: std.process.Init) !u8 {
             break :blk try saves_import.run(io, arena, &opts.saves, dir, try confirmer(io), stdout, stderr);
         },
         .ls => try ls.run(init.gpa, io, env, opts.json, stdout, stderr),
-        .control => try command.run(init.arena.allocator(), io, env, &opts.control, stdout, stderr),
+        .control => try command.run(init.arena.allocator(), io, env, &opts.control, null, stdout, stderr),
         .core => try coreCommand(init, &opts.core, cores_dir, cfg.cores.buildbot_url, stdout, stderr),
         .run => blk: {
             const arena = init.arena.allocator();
