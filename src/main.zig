@@ -501,6 +501,7 @@ test {
     _ = @import("control/rundir.zig");
     _ = @import("control/registry.zig");
     _ = @import("control/pick.zig");
+    _ = @import("control/words.zig");
     _ = @import("control/LineBuf.zig");
     _ = @import("control/proto.zig");
     _ = @import("control/InputQueue.zig");
