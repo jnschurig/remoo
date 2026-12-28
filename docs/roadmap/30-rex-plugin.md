@@ -42,6 +42,7 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
   - `x` ends the selected session (`ctl kill`), whose pane then closes by itself. It asks first when the answer is `in_use`.
   - `b` balances the splits.
   - Pause and speed keys act on the selected session.
+  - Once [32](./32-memory-view.md) is done: a key opens a memory view of the selected session in a split beside it.
 - The same operations as Rex actions, so they are in its command palette and can be bound to keys.
 - An option that opens a pane for each new headless run as it appears, and closes it when the run ends.
 - **ROMs from Rex's file browser:** opening a ROM plays it in temui. If Rex still can't give a plugin a file type, an action on the selected file instead, with a suggested key.
@@ -61,6 +62,7 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 ## Depends on
 - [12](./12-control-protocol-and-registry.md) — protocol, registry and the CLI.
 - [13](./13-attach-detach-viewer.md) — `temui attach` and playable sessions.
+- [32](./32-memory-view.md) — the memory view, only for opening one from the session manager. The rest doesn't wait for it.
 
 ## Open questions for the cycle's interview
 - What did the recheck change?

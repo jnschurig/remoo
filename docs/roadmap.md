@@ -48,6 +48,8 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 28 | [First-run config offer](roadmap/28-first-run-config-offer.md) | next | 10, 11 | ☐ |
 | 29 | [Memory by bus address](roadmap/29-memory-bus-addressing.md) | next | 12 | ☑ 2026-12-24 |
 | 31 | [Saves on slow disks](roadmap/31-saves-on-slow-disks.md) | next | 12, 25 | ☐ |
+| 32 | [Memory view](roadmap/32-memory-view.md) | next | 12, 13, 14, 29 | ☐ |
+| 33 | [Memory editor](roadmap/33-memory-editor.md) | later | 29, 32 | ☐ |
 
 ---
 
@@ -235,3 +237,17 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Decisions:** D5, D11, D14.
 - **Acceptance sketch:** with every fsync slowed to 1 s, SIGTERM and SIGHUP leave both files complete; a hung core still ends about 1 s after the signal.
 - **Seed:** [roadmap/31-saves-on-slow-disks.md](roadmap/31-saves-on-slow-disks.md)
+
+### 32 · Memory view
+- **Goal:** watch chosen memory addresses of a running session in a terminal of its own, beside the game or anywhere else.
+- **Scope:** a client that attaches to a session in a memory view mode, without splits in temui; addresses as rows with their earlier values, or as columns in a scrolling log; formats per place; adding and removing places while it runs.
+- **Decisions:** D5, D6.
+- **Acceptance sketch:** chosen addresses change in one terminal as the game is played in another; opening and closing the view changes nothing about the game; many watched places don't slow a session at full speed.
+- **Seed:** [roadmap/32-memory-view.md](roadmap/32-memory-view.md)
+
+### 33 · Memory editor
+- **Goal:** see a whole memory space of a running session as hex, change bytes in it, and freeze values so that the game can't change them.
+- **Scope:** a hex view added to 32's memory view; typing over bytes; a new protocol command that holds a place at a value until it is released, for scripts and the palette too.
+- **Decisions:** D5, D6.
+- **Acceptance sketch:** a byte typed in the hex view is what the game reads in the next frame; a frozen value stays the same at any speed until released; read-only places refuse edits with the reason.
+- **Seed:** [roadmap/33-memory-editor.md](roadmap/33-memory-editor.md)
