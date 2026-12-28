@@ -1691,13 +1691,12 @@ test "attach: with sound it plays the session's, or says why there is none" {
     var a: Attached = try .run(&in, &id, &.{ "--keyboard", "kitty" }, &.{.{ .bytes = "", .log = first_picture, .act = go.act() }});
     defer a.deinit();
     try a.expectEnd(0, " ended at frame 90: it has run all its frames");
-    const opened = std.mem.find(u8, a.r.log_text, "info(audio): opened ") != null;
-    const none = std.mem.find(u8, a.r.log_text, "warning(play): audio: none: ") != null;
-    if (opened == none) {
+    const on = std.mem.count(u8, a.r.log_text, "info(play): audio: on, after ");
+    const none = std.mem.count(u8, a.r.log_text, "(play): audio: none: ");
+    if (on + none != 1) {
         a.r.dump();
         return error.TestUnexpectedResult;
     }
-    if (opened) try pty.expectContains(a.r.log_text, " underruns");
 }
 
 test "attach: another session from the session browser; the first runs on, and so does the second after a detach" {

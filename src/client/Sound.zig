@@ -9,13 +9,16 @@ const stats_line = @import("../play/stats_line.zig");
 const state = @import("../state.zig");
 const proto = @import("../control/proto.zig");
 const Link = @import("Link.zig");
+const Opening = @import("Opening.zig");
 const Remote = @import("Remote.zig");
 
 const log = std.log.scoped(.play);
 
 const Sound = @This();
 
-pub const OpenFn = *const fn (Allocator, Output.Config, *Output.Reason) error{ NoAudio, OutOfMemory }!*Output;
+pub const OpenFn = Opening.OpenFn;
+
+const opening_poll_ns: i96 = 5 * std.time.ns_per_ms;
 
 pub const Config = struct {
     on: bool = true,
@@ -31,6 +34,7 @@ const Off = union(enum) {
     waiting,
     turned_off,
     not_offered,
+    opening,
     no_device: Output.Reason,
     stopped,
 
@@ -39,6 +43,7 @@ const Off = union(enum) {
             .waiting => try w.writeAll("not connected yet"),
             .turned_off => try w.writeAll("turned off with --no-audio"),
             .not_offered => try w.writeAll("the session offers no sound"),
+            .opening => try w.writeAll("the audio device is still opening"),
             .no_device => |why| try why.format(w),
             .stopped => try w.writeAll("the audio device stopped"),
         }
@@ -49,6 +54,8 @@ gpa: Allocator,
 io: Io,
 cfg: Config,
 output: ?*Output = null,
+opening: ?*Opening = null,
+opening_since: i96 = 0,
 off: Off,
 off_buf: [160]u8 = undefined,
 asking: ?Link.Ticket = null,
@@ -67,6 +74,10 @@ pub fn init(gpa: Allocator, io: Io, cfg: Config) Sound {
 }
 
 pub fn deinit(s: *Sound) void {
+    if (s.opening) |o| {
+        log.info("audio: none: {f}", .{@as(Off, .opening)});
+        o.abandon();
+    }
     if (s.output) |o| o.close(s.gpa, s.io);
     s.held.deinit(s.gpa);
     s.* = undefined;
@@ -76,7 +87,7 @@ pub fn take(s: *Sound, r: *Remote, event: Remote.Event, now: i96) Allocator.Erro
     switch (event) {
         .ready => try s.ask(r),
         .reply => |reply| {
-            if (reply.ticket == s.asking) try s.answered(r, reply.result);
+            if (reply.ticket == s.asking) try s.answered(reply.result);
             if (reply.result == .ok and reply.result.ok == .leave) s.stop();
         },
         .status => |st| {
@@ -89,7 +100,12 @@ pub fn take(s: *Sound, r: *Remote, event: Remote.Event, now: i96) Allocator.Erro
     }
 }
 
+pub fn nextDeadline(s: *const Sound, now: i96) ?i96 {
+    return if (s.opening != null) now + opening_poll_ns else null;
+}
+
 pub fn update(s: *Sound, r: *Remote) Allocator.Error!void {
+    try s.finishOpening(r);
     const o = s.output orelse return;
     if (o.failed()) {
         s.close(.stopped);
@@ -114,7 +130,7 @@ fn ask(s: *Sound, r: *Remote) Allocator.Error!void {
     if (s.asking == null) s.off = .not_offered;
 }
 
-fn answered(s: *Sound, r: *Remote, result: Link.Reply.Result) Allocator.Error!void {
+fn answered(s: *Sound, result: Link.Reply.Result) Allocator.Error!void {
     s.asking = null;
     const rate = switch (result) {
         .ok => |ok| ok.listen.sample_rate,
@@ -126,19 +142,29 @@ fn answered(s: *Sound, r: *Remote, result: Link.Reply.Result) Allocator.Error!vo
         s.off = .not_offered;
         return;
     };
-    var why: Output.Reason = undefined;
-    const o = s.cfg.open(s.gpa, .{ .core_rate = rate, .buffer_ms = s.cfg.buffer_ms, .period_ms = s.cfg.period_ms }, &why) catch |err| switch (err) {
-        error.OutOfMemory => |e| return e,
-        error.NoAudio => {
+    s.off = .opening;
+    s.opening_since = Io.Clock.awake.now(s.io).nanoseconds;
+    s.opening = try .start(s.gpa, s.io, s.cfg.open, .{ .core_rate = rate, .buffer_ms = s.cfg.buffer_ms, .period_ms = s.cfg.period_ms });
+}
+
+fn finishOpening(s: *Sound, r: *Remote) Allocator.Error!void {
+    const result = (s.opening orelse return).take() orelse return;
+    s.opening = null;
+    const o = switch (result) {
+        .opened => |o| o,
+        .none => |why| {
             log.warn("audio: none: {f}", .{why});
             s.off = .{ .no_device = why };
             return s.giveUp(r);
         },
+        .out_of_memory => return error.OutOfMemory,
     };
     o.main.volume_step = s.cfg.volume_step;
     o.setVolume(s.cfg.volume);
     o.shared.muted.store(s.cfg.muted, .monotonic);
     s.output = o;
+    const took = Io.Clock.awake.now(s.io).nanoseconds - s.opening_since;
+    log.info("audio: on, after {d} ms", .{@divFloor(took, std.time.ns_per_ms)});
 }
 
 fn giveUp(_: *Sound, r: *Remote) Allocator.Error!void {
@@ -539,6 +565,15 @@ fn takeAll(r: *Remote, s: *Sound) !void {
     try s.update(r);
 }
 
+fn untilOpened(r: *Remote, s: *Sound) !void {
+    try takeAll(r, s);
+    const patience: wait.Deadline = .start(testing.io, "the audio device to open");
+    while (s.opening != null) {
+        try patience.tick();
+        try s.update(r);
+    }
+}
+
 const listening = "{\"id\":3,\"ok\":true,\"result\":{\"on\":true,\"sample_rate\":48000}}\n";
 
 test "without a device, or when it stops, another client may have the sound" {
@@ -554,7 +589,7 @@ test "without a device, or when it stops, another client may have the sound" {
         defer s.deinit();
         try joinedPeer(&p, &r, &s);
         try p.say(&r.link, listening);
-        try takeAll(&r, &s);
+        try untilOpened(&r, &s);
         if (opener == noDevice) {
             try testing.expectEqualStrings("the core's sample rate (0) isn't usable", s.status().none);
         } else {
@@ -566,6 +601,47 @@ test "without a device, or when it stops, another client may have the sound" {
         }
         try p.expect(&r.link, "\"cmd\":\"listen\",\"on\":false");
         try testing.expectEqual(null, s.stats());
+    }
+}
+
+const Stuck = struct {
+    var gate: Io.Event = .unset;
+
+    fn open(gpa: Allocator, cfg: Output.Config, why: *Output.Reason) error{ NoAudio, OutOfMemory }!*Output {
+        gate.waitUncancelable(testing.io);
+        return deviceless(gpa, cfg, why);
+    }
+};
+
+test "a device that is slow to open holds up neither the client nor its end" {
+    for ([_]bool{ false, true }) |ends_first| {
+        Stuck.gate = .unset;
+        var p: Peer = undefined;
+        try p.init();
+        defer p.deinit();
+        var r: Remote = try .open(testing.allocator, &p.meta(), true, wait.default_timeout, 0);
+        defer r.deinit();
+        {
+            var s: Sound = .init(testing.allocator, testing.io, .{ .open = Stuck.open });
+            defer s.deinit();
+            errdefer Stuck.gate.set(testing.io);
+            try joinedPeer(&p, &r, &s);
+            try testing.expectEqual(null, s.nextDeadline(0));
+            try p.say(&r.link, listening);
+            try takeAll(&r, &s);
+            try testing.expectEqualStrings("the audio device is still opening", s.status().none);
+            try testing.expectEqual(opening_poll_ns, s.nextDeadline(0).?);
+            if (!ends_first) {
+                Stuck.gate.set(testing.io);
+                try untilOpened(&r, &s);
+                try testing.expect(s.status() == .on);
+                try testing.expectEqual(null, s.nextDeadline(0));
+            }
+        }
+        try testing.expectEqual(ends_first, Opening.anyOrphaned());
+        Stuck.gate.set(testing.io);
+        const patience: wait.Deadline = .start(testing.io, "the abandoned device to close");
+        while (Opening.anyOrphaned()) try patience.tick();
     }
 }
 
@@ -607,7 +683,7 @@ test "when another client takes the sound this one falls silent, and starts over
     defer s.deinit();
     try joinedPeer(&p, &r, &s);
     try p.say(&r.link, listening);
-    try takeAll(&r, &s);
+    try untilOpened(&r, &s);
 
     const samples: [2 * 2400]i16 = @splat(1);
     var a: proto.Audio = .{ .frame = 1, .position = 0, .sample_rate = 48000, .data = .{ .bytes = std.mem.sliceAsBytes(&samples) } };
@@ -641,7 +717,7 @@ test "the audio keys change the client's own level, to be remembered" {
     try testing.expectEqual(null, s.adjust(.volume_up));
     try joinedPeer(&p, &r, &s);
     try p.say(&r.link, listening);
-    try takeAll(&r, &s);
+    try untilOpened(&r, &s);
     try testing.expectEqual(state.Audio{ .volume_pct = 70 }, s.adjust(.volume_up).?);
     try testing.expectEqual(state.Audio{ .volume_pct = 70, .muted = true }, s.adjust(.toggle_mute).?);
     try testing.expectEqual(state.Audio{ .volume_pct = 60 }, s.adjust(.volume_down).?);

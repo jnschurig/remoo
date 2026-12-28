@@ -89,7 +89,7 @@ pub fn stats(c: *const Client, now: i96) ?stats_line.State {
 }
 
 pub fn nextDeadline(c: *const Client, now: i96) ?i96 {
-    return c.picture.nextDeadline(&c.remote, now);
+    return time.earliest(c.picture.nextDeadline(&c.remote, now), c.sound.nextDeadline(now));
 }
 
 const testing = std.testing;
