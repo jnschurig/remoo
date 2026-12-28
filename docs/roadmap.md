@@ -30,7 +30,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 11 | [Game control mapping](roadmap/11-game-control-mapping.md) | MVP | 06, 10 | ☑ 2026-12-09 |
 | 25 | [Persistence](roadmap/25-persistence.md) | MVP | 10 | ☑ 2026-12-12 |
 | 12 | [Control protocol and registry](roadmap/12-control-protocol-and-registry.md) | next | 05 | ☑ 2026-12-22 |
-| 13 | [Attach / detach viewer](roadmap/13-attach-detach-viewer.md) | next | 09, 12 | ☐ |
+| 13 | [Attach / detach viewer](roadmap/13-attach-detach-viewer.md) | next | 09, 12 | ☑ 2026-12-28 |
 | 14 | [Command palette](roadmap/14-sessions-and-command-palette.md) | next | 08, 12, 13 | ☐ |
 | 30 | [Rex plugin](roadmap/30-rex-plugin.md) | next | 12, 13 | ☐ |
 | 15 | [Gamepad](roadmap/15-gamepad.md) | next | 11 | ☐ |
