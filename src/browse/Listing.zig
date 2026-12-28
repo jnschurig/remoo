@@ -16,9 +16,10 @@ pub const Entry = struct {
     name: []const u8,
     system: ?catalog.System,
     show_ext: bool = false,
+    other_file: bool = false,
 
     pub fn isDir(e: Entry) bool {
-        return e.system == null;
+        return e.system == null and !e.other_file;
     }
 
     pub fn stem(e: Entry) []const u8 {
@@ -29,6 +30,7 @@ pub const Entry = struct {
 
 pub const Options = struct {
     include_hidden: bool = false,
+    all_files: bool = false,
     max_entries: u32 = 50_000,
 };
 
@@ -102,8 +104,10 @@ fn readInto(
             },
             else => continue,
         };
-        const system: ?catalog.System = if (is_dir) null else catalog.systemForRom(e.name) orelse continue;
-        try list.append(a, .{ .name = try a.dupe(u8, e.name), .system = system });
+        const system: ?catalog.System = if (is_dir) null else catalog.systemForRom(e.name);
+        const other_file = !is_dir and system == null;
+        if (other_file and !opts.all_files) continue;
+        try list.append(a, .{ .name = try a.dupe(u8, e.name), .system = system, .other_file = other_file });
     }
     if (cancel.load(.monotonic)) return error.Canceled;
 
@@ -145,7 +149,7 @@ fn markDuplicateStems(a: Allocator, entries: []Entry) !void {
     const ctx: Ctx = .{ .e = entries };
     std.mem.sort(usize, idx, ctx, Ctx.less);
     for (idx[0..idx.len -| 1], idx[1..]) |l, r| {
-        if (entries[l].isDir() or !ctx.same(l, r)) continue;
+        if (entries[l].system == null or !ctx.same(l, r)) continue;
         entries[l].show_ext = true;
         entries[r].show_ext = true;
     }

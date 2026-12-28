@@ -11,11 +11,13 @@ const ram_size = spec.ram_size;
 const pixel_format_key = spec.pixel_format_key;
 const marker_key = spec.marker_key;
 const hang_key = spec.hang_key;
+const crash_key = spec.crash_key;
 const stall_key = spec.stall_key;
 const tone_key = spec.tone_key;
 const sram_key = spec.sram_key;
 const serialize_key = spec.serialize_key;
 const memory_map_key = spec.memory_map_key;
+const flash_key = spec.flash_key;
 
 extern "c" fn puts(s: [*:0]const u8) c_int;
 extern "c" fn usleep(us: c_uint) c_int;
@@ -63,11 +65,13 @@ const Game = struct {
     content: []const u8 = &.{},
     frame: u32 = 0,
     hang_after: u32 = 0,
+    crash_after: u32 = 0,
     stall_after: u32 = 0,
     silent: bool = false,
     no_sram: bool = false,
     no_serialize: bool = false,
     sigterm_in_next_serialize: bool = false,
+    flash: bool = false,
     fresh: bool = false,
     phase: u32 = 0,
     ports: [2]u16 = @splat(0),
@@ -103,11 +107,13 @@ export fn retro_set_environment(f: c.retro_environment_t) void {
         .{ .key = pixel_format_key, .value = "Pixel format; xrgb8888|rgb565|0rgb1555" },
         .{ .key = marker_key, .value = "Print a marker on stdout at load; off|on" },
         .{ .key = hang_key, .value = "Hang forever after N frames (0 = never); 0|1|30|60|300" },
+        .{ .key = crash_key, .value = "Crash after N frames (0 = never); 0|1|30|60|300" },
         .{ .key = stall_key, .value = "Take half a second over the frame after N frames (0 = never); 0|1|30|60|300" },
         .{ .key = tone_key, .value = "Play the 440 Hz tone (off: silent samples); on|off" },
         .{ .key = sram_key, .value = "Have SRAM (off: none); on|off" },
         .{ .key = serialize_key, .value = "Support save states (off: none, sigterm: yes, but the first save is sent a SIGTERM); on|off|sigterm" },
         .{ .key = memory_map_key, .value = "Send a memory map; off|on" },
+        .{ .key = flash_key, .value = "Fill the picture with one color while A is held; off|on" },
         .{ .key = null, .value = null },
     };
     _ = env(c.RETRO_ENVIRONMENT_SET_VARIABLES, @ptrCast(@constCast(&vars)));
@@ -172,6 +178,7 @@ export fn retro_set_controller_port_device(port: c_uint, device: c_uint) void {
 export fn retro_reset() void {
     game.frame = 0;
     game.phase = 0;
+    game.fresh = true;
 }
 
 export fn retro_load_game(info: ?*const c.struct_retro_game_info) bool {
@@ -208,12 +215,14 @@ export fn retro_load_game(info: ?*const c.struct_retro_game_info) bool {
     }
     if (optionIs(marker_key, "on")) _ = puts(spec.stdout_marker);
     if (optionValue(hang_key)) |v| game.hang_after = std.fmt.parseInt(u32, v, 10) catch 0;
+    if (optionValue(crash_key)) |v| game.crash_after = std.fmt.parseInt(u32, v, 10) catch 0;
     if (optionValue(stall_key)) |v| game.stall_after = std.fmt.parseInt(u32, v, 10) catch 0;
     if (std.c.getenv(stall_key)) |v| game.stall_after = std.fmt.parseInt(u32, std.mem.span(v), 10) catch 0;
     game.silent = optionIs(tone_key, "off");
     game.no_sram = optionIs(sram_key, "off");
     game.no_serialize = optionIs(serialize_key, "off");
     game.sigterm_in_next_serialize = optionIs(serialize_key, "sigterm");
+    game.flash = optionIs(flash_key, "on");
     if (optionIs(memory_map_key, "on")) sendMemoryMap();
     game.fresh = true;
     game.loaded = true;
@@ -279,6 +288,10 @@ export fn retro_run() void {
         if (@import("builtin").os.tag != .windows) _ = atexit(neverReturns);
         sleepForever();
     }
+    if (game.crash_after != 0 and game.frame >= game.crash_after) {
+        log(c.RETRO_LOG_INFO, "temui test core: crashing after %u frames\n", .{game.frame});
+        std.c.abort();
+    }
     if (game.stall_after != 0 and game.frame == game.stall_after) {
         log(c.RETRO_LOG_INFO, "temui test core: stalling after %u frames\n", .{game.frame});
         sleepMs(500);
@@ -331,6 +344,9 @@ export fn retro_serialize(data: ?*anyopaque, size: usize) bool {
         game.sigterm_in_next_serialize = false;
         if (@import("builtin").os.tag != .windows) _ = std.c.raise(.TERM);
     }
+    if (@import("builtin").os.tag != .windows) if (std.c.getenv(spec.serialize_gate_key)) |gate| {
+        while (std.c.access(gate, 0) == 0) _ = std.c.nanosleep(&.{ .sec = 0, .nsec = std.time.ns_per_ms }, null);
+    };
     const out = @as([*]u8, @ptrCast(data orelse return false))[0..save_size];
     out[0] = save_version;
     std.mem.writeInt(u32, out[1..5], game.frame, .little);
@@ -381,6 +397,8 @@ export fn retro_get_memory_size(id: c_uint) usize {
 
 const Rgb = struct { r: u8, g: u8, b: u8 };
 
+const a_button: u16 = 1 << c.RETRO_DEVICE_ID_JOYPAD_A;
+
 const bar_colors = [8]Rgb{
     .{ .r = 255, .g = 255, .b = 255 }, .{ .r = 255, .g = 255, .b = 0 },
     .{ .r = 0, .g = 255, .b = 255 },   .{ .r = 0, .g = 255, .b = 0 },
@@ -389,6 +407,7 @@ const bar_colors = [8]Rgb{
 };
 
 fn pixelAt(x: u32, y: u32, buttons: u16) Rgb {
+    if (game.flash and buttons & a_button != 0) return .{ .r = spec.flash_rgb[0], .g = spec.flash_rgb[1], .b = spec.flash_rgb[2] };
     if (y < bars_end) {
         const bar = bar_colors[((x / 32) + game.seed % 8) % 8];
         if (x == (game.frame -% 1) % width) return .{ .r = 255 - bar.r, .g = 255 - bar.g, .b = 255 - bar.b };

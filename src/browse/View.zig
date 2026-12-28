@@ -12,6 +12,7 @@ const Browser = @import("Browser.zig");
 const leader = @import("../ui/leader.zig");
 const panel = @import("../ui/panel.zig");
 const Listing = @import("Listing.zig");
+const PathPrompt = @import("PathPrompt.zig");
 
 const View = @This();
 
@@ -22,6 +23,7 @@ const menu_line_len = 48;
 const max_menu = Browser.menu_items_loaded.len;
 
 frame: panel.Frame,
+notice: ?[]const u8 = null,
 help_buf: [panel.help_buf_len]u8 = undefined,
 help_lines: [panel.max_help_lines][]const u8 = undefined,
 menu_text: [max_menu][menu_line_len]u8 = undefined,
@@ -151,13 +153,7 @@ fn listRow(l: *panel.Line, b: *const Browser, fill: Fill, r: usize, rows: usize)
         },
         .candidates => {
             const c = b.candidates().?;
-            const start: usize = if (c.current) |cur| (if (cur >= rows) cur + 1 - rows else 0) else 0;
-            const i = start + r;
-            if (i >= c.items.len) return;
-            const cand = c.items[i];
-            if (if (c.current) |cur| cur == i else false) try l.w.writeAll(sgr.reverse);
-            try l.plain(" ");
-            try entryName(l, cand.name, cand.is_dir, inner, b.config.os);
+            try candidateRow(l, c, r, rows, b.config.os);
         },
         .entries => {
             const s = b.selection();
@@ -177,6 +173,16 @@ fn listRow(l: *panel.Line, b: *const Browser, fill: Fill, r: usize, rows: usize)
             }
         },
     }
+}
+
+pub fn candidateRow(l: *panel.Line, c: PathPrompt.Candidates, r: usize, rows: usize, os: std.Target.Os.Tag) Writer.Error!void {
+    const start: usize = if (c.current) |cur| (if (cur >= rows) cur + 1 - rows else 0) else 0;
+    const i = start + r;
+    if (i >= c.items.len) return;
+    const cand = c.items[i];
+    if (if (c.current) |cur| cur == i else false) try l.w.writeAll(sgr.reverse);
+    try l.plain(" ");
+    try entryName(l, cand.name, cand.is_dir, l.cols -| 2, os);
 }
 
 fn entryName(l: *panel.Line, name: []const u8, is_dir: bool, inner: usize, os: std.Target.Os.Tag) Writer.Error!void {
@@ -223,7 +229,7 @@ fn drawHelp(v: *View, w: *Writer, b: *Browser, area: Rect) Writer.Error![]const 
 
 fn drawStatus(v: *View, w: *Writer, b: *const Browser, overflow: []const []const u8) Writer.Error!void {
     var notice: [1][]const u8 = undefined;
-    const message: []const []const u8 = if (overflow.len > 0) overflow else if (b.noticeText()) |t| blk: {
+    const message: []const []const u8 = if (overflow.len > 0) overflow else if (b.noticeText() orelse v.notice) |t| blk: {
         notice[0] = t;
         break :blk &notice;
     } else &.{};
@@ -494,7 +500,8 @@ test "boxes: menu, quit, an error with an escaped name, and help that scrolls" {
 
     try h.key(.char('q'));
     try h.render();
-    try testing.expect(h.lineHas(6, "Quit? Enter or q to confirm"));
+    try testing.expect(h.lineHas(5, "Quit? Enter or q to confirm"));
+    try testing.expect(h.lineHas(6, "b: session browser"));
     try h.key(.char('x'));
 
     try h.b.showError(&.{ "Launch failed", "cannot load a\x1bb.gb" }, &h.out);

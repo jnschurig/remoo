@@ -33,14 +33,12 @@ pub const Config = struct {
     mapping: *const map.Mapping = &default_mapping,
     game_name: []const u8 = "",
     browser: bool = false,
-    paused: bool = false,
-    quit_resumes: bool = false,
 };
 
 const default_mapping = map.System.retropad.defaults();
 
 const Mode = common.Mode;
-const Modal = enum { none, reset_prompt, input_lost };
+const Modal = enum { none, help, reset_prompt, end_prompt, running_prompt, input_lost };
 const Transient = struct {
     kind: enum { ctrl_c, game_disabled },
     until: i96,
@@ -51,18 +49,29 @@ pub const status_notice_ns: i96 = 8 * std.time.ns_per_s;
 
 pub const Effect = union(enum) {
     engine: Engine.Command,
+    hold: Hold,
     layers_changed,
     toggle_stats,
     quit,
     force_present,
     recheck_keyboard,
     open_browser,
-    close_game,
+    open_sessions,
+    set_mode: SetMode,
+    can_play: bool,
+    end_session,
+    end_for_all,
+    detach,
     open_controls,
+    running: common.Running,
     audio: AudioCmd,
     state: StateCmd,
     sync: Sync.Op,
 };
+
+pub const SetMode = struct { mode: Mode, stay_paused: ?bool = null };
+
+pub const Hold = struct { port: u8, buttons: host.Buttons };
 
 pub const AudioCmd = enum { toggle_mute, volume_up, volume_down };
 
@@ -75,11 +84,12 @@ pub const StateCmd = union(enum) {
     quick_load,
     read_slots,
     open_explorer: StateDir,
+    open_sram: StateDir,
 };
 
 pub const Effects = effects.Effects(Effect, map.max_controllers + 16);
 
-pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, close_game, mute, volume_up, volume_down, slot, named_states };
+pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, slot, named_states, sram, help };
 
 const Menu = enum { leader, framerate, sync, audio, save, load, quit };
 
@@ -124,6 +134,24 @@ pub const menu_items = menuFor(false, false)[0..].*;
 pub const menu_items_disabled = menuFor(false, true)[0..].*;
 const menu_items_browser = menuFor(true, false)[0..].*;
 const menu_items_browser_disabled = menuFor(true, true)[0..].*;
+const menu_items_watching = blk: {
+    var out: [all_items.len]MenuItem = undefined;
+    var n: usize = 0;
+    for (all_items) |item| switch (item.action) {
+        .toggle_pause, .step, .framerate_menu, .toggle_stats, .audio_menu, .quit_menu => {
+            out[n] = item;
+            n += 1;
+        },
+        else => {},
+    };
+    break :blk out[0..n].*;
+};
+pub const empty_items = [_]MenuItem{
+    .{ .key = 'e', .label = "ROM browser", .action = .browser },
+    .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
+    .{ .key = '?', .label = "help", .action = .help },
+    .{ .key = 'q', .label = "quit / sessions", .action = .quit_menu, .direct = false },
+};
 pub const sync_items = [_]MenuItem{
     .{ .key = '+', .label = "faster", .action = .faster, .direct = false },
     .{ .key = '-', .label = "slower", .action = .slower, .direct = false },
@@ -139,8 +167,10 @@ pub const audio_items = [_]MenuItem{
     .{ .key = 'k', .label = "volume up (or ↑)", .action = .volume_up, .direct = false },
     .{ .key = 'j', .label = "volume down (or ↓)", .action = .volume_down, .direct = false },
 };
-pub const state_items = blk: {
-    var out: [10]MenuItem = undefined;
+pub const save_items = stateItems("export SRAM…");
+pub const load_items = stateItems("import SRAM…");
+fn stateItems(comptime sram: []const u8) [11]MenuItem {
+    var out: [11]MenuItem = undefined;
     for (out[0..9], 1..) |*item, n| item.* = .{
         .key = '0' + n,
         .label = std.fmt.comptimePrint("slot {d}", .{n}),
@@ -148,15 +178,19 @@ pub const state_items = blk: {
         .direct = false,
     };
     out[9] = .{ .key = 'e', .label = "named states…", .action = .named_states, .direct = false };
-    break :blk out;
+    out[10] = .{ .key = 's', .label = sram, .action = .sram, .direct = false };
+    return out;
+}
+const quit_item: MenuItem = .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false };
+const sessions_item: MenuItem = .{ .key = 'b', .label = "session browser", .action = .sessions, .direct = false };
+pub const quit_items = [_]MenuItem{ quit_item, sessions_item };
+pub const session_items = [_]MenuItem{
+    quit_item,
+    .{ .key = 'x', .label = "end the session", .action = .end_session, .direct = false },
+    .{ .key = 'd', .label = "detach: it keeps running", .action = .detach, .direct = false },
+    sessions_item,
 };
-pub const quit_items = [_]MenuItem{
-    .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false },
-};
-pub const quit_items_browser = quit_items ++ [_]MenuItem{
-    .{ .key = 'r', .label = "close ROM", .action = .close_game, .direct = false },
-};
-pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, state_items.len, quit_items_browser.len);
+pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, save_items.len, session_items.len);
 
 const game_disabled_text = [_][]const u8{
     "Game input needs the kitty keyboard protocol",
@@ -187,6 +221,9 @@ pub const View = struct {
     leader: leader.Key = .space,
     notice: ?[]const u8 = null,
     held_pause: bool = false,
+    watching: bool = false,
+    empty: bool = false,
+    help: bool = false,
 };
 
 const max_held = 16;
@@ -198,17 +235,19 @@ held_pause: bool = false,
 menu_open: ?Menu = null,
 modal: Modal = .none,
 transient: ?Transient = null,
-notice: ?struct { text: []const u8, until: i96 } = null,
+notice: ?struct { text: []const u8, until: ?i96 } = null,
 held: [max_held]keys.Key = undefined,
 held_len: usize = 0,
 hold: FixedHold = .{},
 sent: [map.max_controllers]host.Buttons = @splat(@splat(false)),
 rechecking: bool = false,
-reset_buf: [160]u8 = undefined,
-reset_lines: [2][]const u8 = undefined,
+watching: bool = false,
+empty: bool = false,
+prompt_buf: [160]u8 = undefined,
+prompt_lines: [4][]const u8 = undefined,
 
 pub fn init(config: Config) Modes {
-    var m: Modes = .{ .config = config, .path = config.path, .held_pause = config.paused };
+    var m: Modes = .{ .config = config, .path = config.path };
     if (config.path == .disabled) {
         m.mode = .tui;
         log.warn("game input disabled: the terminal doesn't report key releases (no kitty keyboard protocol detected); if it has the protocol, try --keyboard kitty", .{});
@@ -216,28 +255,58 @@ pub fn init(config: Config) Modes {
     return m;
 }
 
-pub fn prepareLaunch(m: *Modes, game_name: []const u8, mapping: *const map.Mapping, quit_resumes: bool) void {
-    m.config.game_name = game_name;
-    m.config.mapping = mapping;
-    m.config.quit_resumes = quit_resumes;
-    m.mode = if (m.path == .disabled) .tui else .game;
+pub fn beginSession(m: *Modes) void {
+    m.startOver(if (m.path == .disabled) .tui else .game);
+    m.empty = false;
+    log.info("new game: {t} mode", .{m.mode});
+}
+
+pub fn endSession(m: *Modes) void {
+    m.startOver(.tui);
+    m.empty = true;
+    m.config.game_name = "";
+    if (m.notice) |n| if (n.until == null) {
+        m.notice = null;
+    };
+}
+
+fn startOver(m: *Modes, mode: Mode) void {
+    m.mode = mode;
+    m.watching = false;
     m.held_pause = false;
     m.menu_open = null;
     m.modal = .none;
     m.transient = null;
-    m.notice = null;
     m.releaseAll();
     m.sent = @splat(@splat(false));
-    log.info("new game: {t} mode", .{m.mode});
 }
 
-pub fn switchToDisabled(m: *Modes, paused: bool, out: *Effects) void {
-    if (!m.path.hasReleases()) return;
-    log.warn("the terminal stopped reporting key releases: game input disabled, game paused", .{});
-    m.path = .disabled;
+pub fn watch(m: *Modes) void {
+    m.watching = true;
     m.mode = .tui;
-    m.held_pause = true;
-    if (!paused) out.push(.{ .engine = .pause });
+    m.releaseAll();
+    m.sent = @splat(@splat(false));
+}
+
+pub fn follow(m: *Modes, mode: Mode, held_pause: bool) bool {
+    m.held_pause = held_pause;
+    if (m.watching or m.path == .disabled or m.mode == mode) return false;
+    log.info("mode: {t}, as the session is", .{mode});
+    m.mode = mode;
+    m.releaseAll();
+    m.sent = @splat(@splat(false));
+    return true;
+}
+
+pub fn switchToDisabled(m: *Modes, out: *Effects) void {
+    if (!m.path.hasReleases()) return;
+    log.warn("the terminal stopped reporting key releases: game input disabled", .{});
+    m.path = .disabled;
+    if (m.empty) return out.push(.layers_changed);
+    m.mode = .tui;
+    m.sent = @splat(@splat(false));
+    out.push(.{ .can_play = false });
+    if (m.watching) return m.releaseAll();
     const ctrl_c = if (m.transient) |t| t.kind == .ctrl_c else false;
     if (ctrl_c) {
         m.releaseAll();
@@ -265,10 +334,27 @@ pub fn showNotice(m: *Modes, text: []const u8, now: i96) void {
     m.notice = .{ .text = text, .until = now + status_notice_ns };
 }
 
-pub fn pausedOutside(m: *Modes, paused: bool, out: *Effects) void {
-    m.held_pause = paused;
-    log.info("{s} from outside", .{if (paused) "paused" else "resumed"});
-    out.push(.layers_changed);
+pub fn holdNotice(m: *Modes, text: ?[]const u8) void {
+    m.notice = if (text) |t| .{ .text = t, .until = null } else null;
+}
+
+pub fn askEndForAll(m: *Modes, others: u32, out: *Effects) void {
+    var w: std.Io.Writer = .fixed(&m.prompt_buf);
+    w.print("{d} other client{s} this session. End it for everyone?", .{ others, if (others == 1) " shows" else "s show" }) catch unreachable;
+    m.prompt_lines[0..2].* = .{ w.buffered(), common.confirm_hint };
+    m.openModal(.end_prompt, out);
+}
+
+pub fn askRunning(m: *Modes, name: []const u8, sessions: usize, out: *Effects) void {
+    var w: std.Io.Writer = .fixed(&m.prompt_buf);
+    common.writeRunning(&w, term_text.utf8Cut(name, m.prompt_buf.len - 64), sessions) catch unreachable;
+    const choices = if (sessions > 1) common.running_choices.several else common.running_choices.one;
+    m.prompt_lines = [_][]const u8{w.buffered()} ++ choices;
+    m.openModal(.running_prompt, out);
+}
+
+pub fn asksRunning(m: *const Modes) bool {
+    return m.modal == .running_prompt;
 }
 
 pub fn tick(m: *Modes, now: i96, out: *Effects) void {
@@ -276,7 +362,7 @@ pub fn tick(m: *Modes, now: i96, out: *Effects) void {
         m.transient = null;
         out.push(.layers_changed);
     };
-    if (m.notice) |n| if (now >= n.until) {
+    if (m.notice) |n| if (n.until) |until| if (now >= until) {
         m.notice = null;
         out.push(.layers_changed);
     };
@@ -296,9 +382,10 @@ pub fn nextDeadline(m: *const Modes) ?i96 {
 
 pub fn view(m: *const Modes) View {
     const box: ?Box = switch (m.modal) {
-        .reset_prompt => .{ .lines = &m.reset_lines, .modal = true },
+        .reset_prompt, .end_prompt => .{ .lines = m.prompt_lines[0..2], .modal = true },
+        .running_prompt => .{ .lines = &m.prompt_lines, .modal = true },
         .input_lost => .{ .lines = &input_lost_text, .modal = true },
-        .none => if (m.transient) |t| .{
+        .none, .help => if (m.transient) |t| .{
             .lines = switch (t.kind) {
                 .ctrl_c => &common.ctrl_c_text,
                 .game_disabled => &game_disabled_text,
@@ -308,7 +395,7 @@ pub fn view(m: *const Modes) View {
     };
     return .{
         .mode = m.mode,
-        .flag = switch (m.path) {
+        .flag = if (m.watching) .none else switch (m.path) {
             .kitty, .console => .none,
             .legacy => .legacy,
             .disabled => .game_disabled,
@@ -318,7 +405,8 @@ pub fn view(m: *const Modes) View {
             .framerate => &framerate_items,
             .sync => &sync_items,
             .audio => &audio_items,
-            .save, .load => &state_items,
+            .save => &save_items,
+            .load => &load_items,
             .quit => m.quitItems(),
         } else null,
         .menu_title = if (m.menu_open) |k| switch (k) {
@@ -335,7 +423,10 @@ pub fn view(m: *const Modes) View {
         .box = box,
         .leader = m.config.keys.leader,
         .notice = if (m.notice) |n| n.text else null,
-        .held_pause = m.held_pause,
+        .held_pause = m.held_pause and !m.watching,
+        .watching = m.watching,
+        .empty = m.empty,
+        .help = m.modal == .help,
     };
 }
 
@@ -344,16 +435,20 @@ pub fn buttons(m: *const Modes, port: u8) host.Buttons {
 }
 
 fn quitItems(m: *const Modes) []const MenuItem {
-    return if (m.config.browser) &quit_items_browser else &quit_items;
+    return if (m.empty) &quit_items else &session_items;
 }
 
 fn menu(m: *const Modes) []const MenuItem {
+    if (m.empty) return &empty_items;
+    if (m.watching) return &menu_items_watching;
     const no_game_item = m.path == .disabled or m.mode == .game;
     if (m.config.browser) return if (no_game_item) &menu_items_browser_disabled else &menu_items_browser;
     return if (no_game_item) &menu_items_disabled else &menu_items;
 }
 
 fn directItems(m: *const Modes) []const MenuItem {
+    if (m.empty) return &empty_items;
+    if (m.watching) return &menu_items_watching;
     return if (m.config.browser) &menu_items_browser else &menu_items;
 }
 
@@ -389,7 +484,7 @@ fn handleKey(m: *Modes, e: keys.Event, now: i96, paused: bool, out: *Effects) vo
         .game => m.gameKey(e, now, paused, out),
         .tui => switch (e.kind) {
             .press => m.tuiKey(e, paused, out),
-            .repeat => if (isStepKey(e)) m.run(.step, paused, out),
+            .repeat => if (isStepKey(e) and !m.empty) m.run(.step, paused, out),
             .release => {},
         },
     }
@@ -401,12 +496,13 @@ fn gameModifier(m: *const Modes, e: keys.Event) bool {
 }
 
 fn ctrlC(m: *Modes, now: i96, out: *Effects) void {
+    if (m.modal == .running_prompt) return m.answerRunning(.cancel, out);
     if (m.transient) |t| if (t.kind == .ctrl_c and now < t.until) {
         log.info("quit confirmed (second Ctrl-C)", .{});
         out.push(.quit);
         return;
     };
-    if (m.modal == .input_lost) m.closeModal(out);
+    if (m.modal == .input_lost or m.modal == .end_prompt or m.modal == .help) m.closeModal(out);
     m.menu_open = null;
     m.transient = .{ .kind = .ctrl_c, .until = now + common.ctrl_c_window_ns };
     log.info("Ctrl-C: press it again to quit", .{});
@@ -427,8 +523,21 @@ fn dismissModal(m: *Modes, e: keys.Event, paused: bool, out: *Effects) void {
                 out.push(.force_present);
             }
         },
-        .input_lost => m.closeModal(out),
+        .end_prompt => {
+            m.closeModal(out);
+            if (!enter) return log.info("the session goes on", .{});
+            log.info("end the session for everyone", .{});
+            out.push(.end_for_all);
+        },
+        .running_prompt => m.answerRunning(common.runningChoice(e), out),
+        .input_lost, .help => m.closeModal(out),
     }
+}
+
+fn answerRunning(m: *Modes, answer: common.Running, out: *Effects) void {
+    log.info("already running: {t}", .{answer});
+    m.closeModal(out);
+    out.push(.{ .running = answer });
 }
 
 fn gameKey(m: *Modes, e_in: keys.Event, now: i96, paused: bool, out: *Effects) void {
@@ -439,7 +548,7 @@ fn gameKey(m: *Modes, e_in: keys.Event, now: i96, paused: bool, out: *Effects) v
         return;
     }
     if (m.isModeKey(e)) {
-        if (e.kind == .press) m.setMode(.tui, paused, out);
+        if (e.kind == .press) m.setMode(.tui, out);
         return;
     }
     if (m.quickKey(e)) |cmd| {
@@ -491,13 +600,13 @@ pub fn speedKey(e: keys.Event) ?Action {
 
 fn tuiKey(m: *Modes, e: keys.Event, paused: bool, out: *Effects) void {
     if (m.isLeader(e)) return m.openMenu(out);
-    if (m.isModeKey(e)) return m.enterGame(paused, out);
+    if (m.isModeKey(e)) return m.enterGame(out);
     if (m.quickKey(e)) |cmd| return quick(cmd, out);
-    if (speedKey(e)) |a| return m.run(a, paused, out);
+    if (!m.empty) if (speedKey(e)) |a| return m.run(a, paused, out);
     if (e.mods.chord()) return;
     switch (e.key) {
         .named => |n| switch (n) {
-            .enter => m.enterGame(paused, out),
+            .enter => m.enterGame(out),
             else => {},
         },
         .char => {
@@ -560,18 +669,20 @@ fn audioKey(m: *Modes, e: keys.Event, paused: bool, out: *Effects) void {
 
 fn stateKey(m: *Modes, dir: StateDir, e: keys.Event, out: *Effects) void {
     const c = m.menuChar(e, out) orelse return;
-    const item = itemFor(&state_items, c) orelse return;
+    const item = itemFor(if (dir == .save) &save_items else &load_items, c) orelse return;
     m.closeMenu(out);
     const n: u8 = @intCast(c - '0');
     out.push(.{ .state = switch (item.action) {
         .slot => if (dir == .save) .{ .save_slot = n } else .{ .load_slot = n },
         .named_states => .{ .open_explorer = dir },
+        .sram => .{ .open_sram = dir },
         else => unreachable,
     } });
     log.info("state menu: {t} {u}", .{ dir, c });
 }
 
 fn quickKey(m: *const Modes, e: keys.Event) ?StateCmd {
+    if (m.watching or m.empty) return null;
     if (leader.matches(m.config.keys.quick_save, e)) return .quick_save;
     if (leader.matches(m.config.keys.quick_load, e)) return .quick_load;
     return null;
@@ -586,8 +697,9 @@ fn quick(cmd: StateCmd, out: *Effects) void {
 fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
     log.debug("action: {t}", .{a});
     switch (a) {
-        .toggle_pause => if (m.mode == .tui and m.path != .disabled and paused) {
+        .toggle_pause => if (m.mode == .tui and m.path != .disabled and !m.watching and paused) {
             m.held_pause = !m.held_pause;
+            out.push(.{ .set_mode = .{ .mode = .tui, .stay_paused = m.held_pause } });
             log.info("pause {s} game mode", .{if (m.held_pause) "held into" else "released for"});
         } else {
             m.held_pause = !paused;
@@ -614,29 +726,35 @@ fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
             log.info("{t} opened", .{a});
             out.push(.{ .state = .read_slots });
         },
-        .slot, .named_states => unreachable,
+        .slot, .named_states, .sram => unreachable,
         .mute => out.push(.{ .audio = .toggle_mute }),
         .volume_up => out.push(.{ .audio = .volume_up }),
         .volume_down => out.push(.{ .audio = .volume_down }),
         .controls => out.push(.open_controls),
-        .game => m.enterGame(paused, out),
+        .game => m.enterGame(out),
         .browser => out.push(.open_browser),
+        .sessions => out.push(.open_sessions),
+        .help => m.openModal(.help, out),
         .reset => m.openResetPrompt(out),
         .quit_menu => {
             m.menu_open = .quit;
             log.info("quit menu opened", .{});
         },
         .quit => {
-            log.info("quit ({s})", .{if (m.config.quit_resumes) "the game resumes next time" else "no resume state"});
+            log.info("quit", .{});
             out.push(.quit);
         },
-        .close_game => {
-            log.info("close the game{s}", .{if (m.config.quit_resumes) " (it resumes next time)" else ""});
-            out.push(.close_game);
+        .end_session => {
+            log.info("end the session", .{});
+            out.push(.end_session);
+        },
+        .detach => {
+            log.info("detach", .{});
+            out.push(.detach);
         },
     }
     switch (a) {
-        .game, .browser, .controls, .reset, .quit, .close_game => {},
+        .game, .browser, .sessions, .help, .controls, .reset, .quit, .end_session, .detach => {},
         else => out.push(.layers_changed),
     }
 }
@@ -664,22 +782,25 @@ fn isModeKey(m: *const Modes, e: keys.Event) bool {
     return m.path.hasReleases() and e.key == .named and e.key.named == .escape and !e.mods.chord();
 }
 
-fn enterGame(m: *Modes, paused: bool, out: *Effects) void {
-    if (m.path != .disabled) return m.setMode(.game, paused, out);
+fn enterGame(m: *Modes, out: *Effects) void {
+    if (m.watching or m.empty) return;
+    if (m.path != .disabled) return m.setMode(.game, out);
     if (m.rechecking) return;
     log.info("game mode asked for: asking the terminal for the kitty keyboard protocol again", .{});
     m.rechecking = true;
     out.push(.recheck_keyboard);
 }
 
-pub fn recheckDone(m: *Modes, active: bool, paused: bool, now: i96, out: *Effects) void {
+pub fn recheckDone(m: *Modes, active: bool, now: i96, out: *Effects) void {
     if (!m.rechecking) return;
     m.rechecking = false;
-    if (!active) return m.refuseGame(now, out);
+    if (!active) return if (m.empty) {} else m.refuseGame(now, out);
     log.info("the kitty keyboard protocol is active: game input enabled", .{});
     m.path = .kitty;
+    if (m.empty) return out.push(.layers_changed);
+    out.push(.{ .can_play = true });
     out.push(.layers_changed);
-    if (m.modal == .none) m.setMode(.game, paused, out);
+    if (m.modal == .none) m.setMode(.game, out);
 }
 
 fn refuseGame(m: *Modes, now: i96, out: *Effects) void {
@@ -689,26 +810,24 @@ fn refuseGame(m: *Modes, now: i96, out: *Effects) void {
     out.push(.layers_changed);
 }
 
-fn setMode(m: *Modes, mode: Mode, paused: bool, out: *Effects) void {
+fn setMode(m: *Modes, mode: Mode, out: *Effects) void {
     if (m.mode == mode) return;
     m.releaseAll();
     m.mode = mode;
     m.menu_open = null;
     log.info("mode: {t}", .{mode});
-    switch (mode) {
-        .tui => if (!paused) out.push(.{ .engine = .pause }),
-        .game => if (paused and !m.held_pause) out.push(.{ .engine = .@"resume" }),
-    }
+    m.sent = @splat(@splat(false));
+    out.push(.{ .set_mode = .{ .mode = mode } });
     out.push(.layers_changed);
 }
 
 fn openResetPrompt(m: *Modes, out: *Effects) void {
     const name = if (m.config.game_name.len > 0) m.config.game_name else "the game";
     const suffix = "? Unsaved progress is lost.";
-    const room = m.reset_buf.len - "Reset ".len - suffix.len;
-    var w: std.Io.Writer = .fixed(&m.reset_buf);
+    const room = m.prompt_buf.len - "Reset ".len - suffix.len;
+    var w: std.Io.Writer = .fixed(&m.prompt_buf);
     w.print("Reset {s}{s}", .{ term_text.utf8Cut(name, room), suffix }) catch unreachable;
-    m.reset_lines = .{ w.buffered(), common.confirm_hint };
+    m.prompt_lines[0..2].* = .{ w.buffered(), common.confirm_hint };
     m.openModal(.reset_prompt, out);
 }
 
@@ -768,7 +887,7 @@ fn syncButtons(m: *Modes, out: *Effects) void {
     for (&b, &m.sent, 0..) |*now, *was, port| {
         if (std.mem.eql(bool, now, was)) continue;
         was.* = now.*;
-        out.push(.{ .engine = .{ .set_input = .{ .port = @intCast(port), .buttons = now.* } } });
+        out.push(.{ .hold = .{ .port = @intCast(port), .buttons = now.* } });
     }
 }
 
@@ -807,9 +926,16 @@ const Harness = struct {
                 .@"resume" => h.paused = false,
                 else => {},
             },
-            .recheck_keyboard => if (h.recheck) |active| h.m.recheckDone(active, h.paused, h.t, &h.out),
+            .set_mode => |s| h.paused = s.mode == .tui or h.m.held_pause,
+            .can_play => |can| if (!can) h.outside(true),
+            .recheck_keyboard => if (h.recheck) |active| h.m.recheckDone(active, h.t, &h.out),
             else => {},
         };
+    }
+
+    fn outside(h: *Harness, paused: bool) void {
+        h.paused = paused;
+        _ = h.m.follow(h.m.mode, paused);
     }
 
     fn in(h: *Harness, input: keys.Input, t_ms: i96) []const Effect {
@@ -882,7 +1008,7 @@ test "kitty: press, hold and release drive the bound button" {
     var fx = h.key(press('e'), 0);
     try testing.expect(h.down(.up));
     try testing.expectEqual(1, fx.len);
-    try testing.expect(fx[0] == .engine and fx[0].engine == .set_input);
+    try testing.expect(fx[0] == .hold);
     try testing.expectEqual(0, h.key(kind('e', .repeat), 400).len);
     _ = h.key(press('l'), 410);
     try testing.expect(h.down(.up) and h.down(.a));
@@ -902,27 +1028,27 @@ test "kitty: press, hold and release drive the bound button" {
     try testing.expectEqual(0, h.key(named(.left_shift), 730).len);
 }
 
-test "controllers: each reaches its port; one set_input per changed port" {
+test "controllers: each reaches its port; one hold per changed port" {
     var m = map.System.snes.defaults();
     _ = m.bind(.{ .port = 1, .button = .a }, .{ .char = 'm' });
     _ = m.bind(.{ .port = 1, .button = .up }, .{ .named = .up });
     var h: Harness = .init(.{ .path = .kitty, .mapping = &m });
     var fx = h.key(press('m'), 0);
-    try testing.expect(has(fx, .{ .engine = .{ .set_input = .{ .port = 1, .buttons = blk: {
+    try testing.expect(has(fx, .{ .hold = .{ .port = 1, .buttons = blk: {
         var b: host.Buttons = @splat(false);
         b[@backingInt(Button.a)] = true;
         break :blk b;
-    } } } }));
+    } } }));
     try testing.expectEqual(1, fx.len);
     try testing.expect(h.downAt(1, .a) and !h.down(.a));
     _ = h.key(press('e'), 1);
     _ = h.key(named(.up), 2);
     try testing.expect(h.down(.up) and h.downAt(1, .up) and h.downAt(1, .a));
-    fx = h.key(named(.escape), 3);
+    fx = h.key(press(' '), 3);
     var n: usize = 0;
-    for (fx) |e| if (e == .engine and e.engine == .set_input) {
+    for (fx) |e| if (e == .hold) {
         n += 1;
-        try testing.expect(std.mem.findScalar(bool, &e.engine.set_input.buttons, true) == null);
+        try testing.expect(std.mem.findScalar(bool, &e.hold.buttons, true) == null);
     };
     try testing.expectEqual(2, n);
     try testing.expect(!h.anyDown());
@@ -964,8 +1090,7 @@ test "kitty: Esc enters TUI mode and releases everything; its release is swallow
     try testing.expectEqual(Mode.tui, h.m.view().mode);
     try testing.expect(!h.anyDown());
     try testing.expect(has(fx, .layers_changed));
-    try testing.expect(has(fx, .{ .engine = .{ .set_input = .{ .port = 0, .buttons = @splat(false) } } }));
-    try testing.expect(has(fx, .{ .engine = .pause }) and h.paused);
+    try testing.expect(has(fx, .{ .set_mode = .{ .mode = .tui } }) and !Effects.hasTag(fx, .engine) and h.paused);
     try testing.expectEqual(0, h.key(.{ .key = .{ .named = .escape }, .kind = .repeat }, 20).len);
     try testing.expectEqual(0, h.key(.{ .key = .{ .named = .escape }, .kind = .release }, 30).len);
     try testing.expectEqual(Mode.tui, h.m.view().mode);
@@ -1116,12 +1241,12 @@ test "TUI direct keys" {
     toTui(&h);
     try testing.expect(h.paused);
     var fx = h.key(press('p'), 1);
-    try testing.expect(!has(fx, .{ .engine = .pause }) and !has(fx, .{ .engine = .@"resume" }) and has(fx, .layers_changed));
+    try testing.expect(has(fx, .{ .set_mode = .{ .mode = .tui, .stay_paused = true } }) and !Effects.hasTag(fx, .engine) and has(fx, .layers_changed));
     try testing.expect(h.paused and h.m.view().held_pause);
     fx = h.key(press('.'), 2);
     try testing.expect(has(fx, .{ .engine = .step }) and has(fx, .force_present));
     fx = h.key(press('p'), 3);
-    try testing.expect(!has(fx, .{ .engine = .@"resume" }) and has(fx, .layers_changed));
+    try testing.expect(has(fx, .{ .set_mode = .{ .mode = .tui, .stay_paused = false } }) and !Effects.hasTag(fx, .engine) and has(fx, .layers_changed));
     try testing.expect(h.paused and !h.m.view().held_pause);
     try testing.expect(has(h.key(press('.'), 4), .{ .engine = .step }));
     try testing.expect(has(h.key(press('+'), 5), .{ .engine = .faster }));
@@ -1171,9 +1296,9 @@ test "quit menu: leader q opens it; q quits, Esc and the leader close it, other 
     _ = h.key(press('q'), 2);
     var v = h.m.view();
     try testing.expect(v.box == null);
-    try testing.expectEqual(@as(usize, quit_items.len), v.menu.?.len);
+    try testing.expectEqualSlices(MenuItem, &session_items, v.menu.?);
     try testing.expectEqual(Action.quit, v.menu.?[0].action);
-    for ([_]keys.Event{ press('r'), kind('q', .repeat), kind('q', .release), ctrl('q'), press('x') }, 3..) |e, t|
+    for ([_]keys.Event{ press('r'), kind('q', .repeat), kind('q', .release), ctrl('q'), press('z') }, 3..) |e, t|
         try testing.expect(!hasQuit(h.key(e, @intCast(t))));
     try testing.expect(h.m.view().menu != null);
     try testing.expect(hasQuit(h.key(press('q'), 10)));
@@ -1190,44 +1315,27 @@ test "quit menu: leader q opens it; q quits, Esc and the leader close it, other 
     _ = h.key(press(' '), 5);
     try testing.expect(h.m.view().menu == null);
 
-    h = .init(.{ .path = .kitty, .browser = true });
-    _ = h.key(press(' '), 0);
-    _ = h.key(press('q'), 1);
-    try testing.expectEqual(@as(usize, quit_items_browser.len), h.m.view().menu.?.len);
-    const fx = h.key(press('r'), 2);
-    try testing.expect(has(fx, .close_game) and !hasQuit(fx));
-    try testing.expect(h.m.view().menu == null);
+    for ([_]struct { u21, Effect }{ .{ 'x', .end_session }, .{ 'd', .detach } }) |c| {
+        h = .init(.{ .path = .kitty });
+        _ = h.key(press(' '), 0);
+        _ = h.key(press('q'), 1);
+        const fx = h.key(press(c[0]), 2);
+        try testing.expect(has(fx, c[1]) and !hasQuit(fx));
+        try testing.expect(h.m.view().menu == null);
+    }
 }
 
-test "quit_resumes: the quit menu still asks for q, and Ctrl-C still asks twice; prepareLaunch sets it per game" {
-    var h: Harness = .init(.{ .path = .kitty, .quit_resumes = true });
-    _ = h.key(press(' '), 1);
-    try testing.expect(!hasQuit(h.key(press('q'), 2)));
-    try testing.expect(hasQuit(h.key(press('q'), 3)));
-    h = .init(.{ .path = .kitty, .quit_resumes = true });
-    try testing.expect(!hasQuit(h.key(ctrl('c'), 0)));
+test "Ctrl-C asks twice from anywhere: game mode, TUI mode, a menu, a prompt" {
+    for ([_][]const keys.Event{ &.{}, &.{named(.escape)}, &.{ press(' '), press('a') }, &.{ press(' '), press('r') } }) |before| {
+        var h: Harness = .init(.{ .path = .kitty });
+        for (before) |e| _ = h.key(e, 0);
+        try testing.expect(!hasQuit(h.key(ctrl('c'), 1)));
+        try testing.expect(h.m.view().menu == null);
+        try testing.expect(hasQuit(h.key(ctrl('c'), 2)));
+    }
+    var h: Harness = .init(.{ .path = .kitty });
+    _ = h.key(ctrl('c'), 0);
     try testing.expectEqualStrings(common.ctrl_c_text[0], h.m.view().box.?.lines[0]);
-    h = .init(.{ .path = .kitty, .quit_resumes = true });
-    toTui(&h);
-    try testing.expect(!hasQuit(h.key(ctrl('c'), 1)));
-    h = .init(.{ .path = .kitty, .quit_resumes = true });
-    _ = h.key(press(' '), 0);
-    _ = h.key(press('a'), 1);
-    try testing.expect(!hasQuit(h.key(ctrl('c'), 2)));
-    try testing.expect(h.m.view().menu == null);
-    h = .init(.{ .path = .kitty, .quit_resumes = true });
-    _ = h.key(press(' '), 0);
-    _ = h.key(press('r'), 1);
-    try testing.expect(h.m.view().box.?.modal);
-    try testing.expect(!hasQuit(h.key(ctrl('c'), 2)));
-    try testing.expect(hasQuit(h.key(ctrl('c'), 3)));
-
-    h = .init(.{ .path = .kitty });
-    try testing.expect(!h.m.config.quit_resumes);
-    h.m.prepareLaunch("next", &default_mapping, true);
-    try testing.expect(h.m.config.quit_resumes);
-    h.m.prepareLaunch("other", &default_mapping, false);
-    try testing.expect(!h.m.config.quit_resumes);
 }
 
 test "Ctrl-C: transient prompt, second press within 3 s quits, then it starts over" {
@@ -1340,7 +1448,7 @@ test "disabled: a recheck that finds the protocol enables game input and enters 
     try testing.expect(h.m.view().box == null);
     try testing.expect(!has(h.key(named(.enter), 1), .recheck_keyboard));
     h.out.clear();
-    h.m.recheckDone(true, h.paused, 5 * ms, &h.out);
+    h.m.recheckDone(true, 5 * ms, &h.out);
     var v = h.m.view();
     try testing.expectEqual(Mode.game, v.mode);
     try testing.expectEqual(Flag.none, v.flag);
@@ -1353,7 +1461,7 @@ test "disabled: a recheck that finds the protocol enables game input and enters 
     try testing.expectEqual(Mode.tui, h.m.view().mode);
 
     h.out.clear();
-    h.m.switchToDisabled(h.paused, &h.out);
+    h.m.switchToDisabled(&h.out);
     h.apply();
     v = h.m.view();
     try testing.expectEqual(Flag.game_disabled, v.flag);
@@ -1371,7 +1479,7 @@ test "disabled: a recheck answered with a modal box open enables game input but 
     _ = h.key(press('r'), 2);
     try testing.expect(h.m.view().box.?.modal);
     h.out.clear();
-    h.m.recheckDone(true, h.paused, 3 * ms, &h.out);
+    h.m.recheckDone(true, 3 * ms, &h.out);
     const v = h.m.view();
     try testing.expectEqual(Mode.tui, v.mode);
     try testing.expectEqual(Flag.none, v.flag);
@@ -1385,7 +1493,7 @@ test "legacy: the fixed hold through Modes" {
     try testing.expectEqual(@as(?i96, 1100 * ms), h.m.nextDeadline());
     try testing.expectEqual(0, h.tickAt(1099).len);
     try testing.expect(h.down(.up));
-    try testing.expect(has(h.tickAt(1100), .{ .engine = .{ .set_input = .{ .port = 0, .buttons = @splat(false) } } }));
+    try testing.expect(has(h.tickAt(1100), .{ .hold = .{ .port = 0, .buttons = @splat(false) } }));
 
     var t: i96 = 2000;
     _ = h.key(press('f'), t);
@@ -1455,7 +1563,7 @@ test "switchToDisabled: releases, pauses, the box consumes its key, p resumes" {
     _ = h.key(press('e'), 0);
     try testing.expect(h.down(.up));
     h.out.clear();
-    h.m.switchToDisabled(h.paused, &h.out);
+    h.m.switchToDisabled(&h.out);
     h.apply();
     try testing.expect(!h.anyDown());
     try testing.expect(h.paused);
@@ -1465,7 +1573,7 @@ test "switchToDisabled: releases, pauses, the box consumes its key, p resumes" {
     try testing.expect(v.box.?.modal);
     try testing.expectEqualStrings(input_lost_text[0], v.box.?.lines[0]);
     h.out.clear();
-    h.m.switchToDisabled(h.paused, &h.out);
+    h.m.switchToDisabled(&h.out);
     try testing.expectEqual(0, h.out.len);
     const fx = h.key(press('p'), 10);
     try testing.expect(!has(fx, .{ .engine = .@"resume" }));
@@ -1490,7 +1598,7 @@ test "switchToDisabled while paused, from the menu; Ctrl-C replaces the box" {
     _ = h.key(press(' '), 2);
     try testing.expect(h.paused);
     h.out.clear();
-    h.m.switchToDisabled(h.paused, &h.out);
+    h.m.switchToDisabled(&h.out);
     try testing.expect(!has(h.out.slice(), .{ .engine = .pause }));
     h.apply();
     try testing.expect(h.m.view().menu == null);
@@ -1518,7 +1626,7 @@ test "switchToDisabled set off by Ctrl-C: the prompt stays, and the next Ctrl-C 
     var h: Harness = .init(.{ .path = .kitty });
     _ = h.key(ctrl('c'), 0);
     h.out.clear();
-    h.m.switchToDisabled(h.paused, &h.out);
+    h.m.switchToDisabled(&h.out);
     h.apply();
     try testing.expect(h.paused);
     const v = h.m.view();
@@ -1544,12 +1652,12 @@ test "every menu item has a distinct key; only the menus other than the leader's
         for (audio_items[0..i]) |b| try testing.expect(a.key != b.key);
         try testing.expect(!a.direct);
     }
-    for (state_items, 0..) |a, i| {
-        for (state_items[0..i]) |b| try testing.expect(a.key != b.key);
+    for (save_items, 0..) |a, i| {
+        for (save_items[0..i]) |b| try testing.expect(a.key != b.key);
         try testing.expect(!a.direct);
     }
-    for (quit_items_browser, 0..) |a, i| {
-        for (quit_items_browser[0..i]) |b| try testing.expect(a.key != b.key);
+    for (session_items, 0..) |a, i| {
+        for (session_items[0..i]) |b| try testing.expect(a.key != b.key);
         try testing.expect(!a.direct);
     }
 }
@@ -1672,7 +1780,7 @@ test "audio menu: Ctrl-C closes it for the prompt; a modal box closes it" {
     toTui(&d);
     _ = d.key(press(' '), 1);
     _ = d.key(press('a'), 2);
-    d.m.switchToDisabled(false, &d.out);
+    d.m.switchToDisabled(&d.out);
     v = d.m.view();
     try testing.expect(v.menu == null and v.box.?.modal);
 }
@@ -1821,34 +1929,30 @@ test "controls: c opens it from the menu in every variant and both modes, never 
     }
 }
 
-test "prepareLaunch: a fresh game in game mode, or TUI mode when disabled" {
+test "beginSession: a fresh game in game mode, or TUI mode when disabled" {
     var h: Harness = .init(.{ .path = .kitty, .browser = true });
     toTui(&h);
+    _ = h.key(press('p'), 5);
     _ = h.key(press(' '), 10);
-    h.m.showNotice("of the game that was stopped", 10);
-    var nes = map.System.nes.defaults();
-    _ = nes.bind(.{ .port = 1, .button = .a }, .{ .char = 'm' });
-    h.m.prepareLaunch("Other", &nes, false);
+    const nes = map.System.nes.defaults();
+    h.m.config.mapping = &nes;
+    h.m.beginSession();
     var v = h.m.view();
     try testing.expectEqual(Mode.game, v.mode);
-    try testing.expect(v.menu == null and v.box == null and v.notice == null);
+    try testing.expect(v.menu == null and v.box == null and !v.held_pause);
     try testing.expect(!h.anyDown());
-    try testing.expectEqualStrings("Other", h.m.config.game_name);
-    _ = h.key(press('m'), 20);
-    try testing.expect(h.m.buttons(1)[@backingInt(Button.a)]);
-    _ = h.key(kind('m', .release), 21);
     try testing.expectEqual(0, h.key(press('i'), 22).len);
 
     const lv = logs.quiet();
     defer logs.restore(lv);
     var d: Harness = .init(.{ .path = .disabled, .browser = true });
-    d.m.prepareLaunch("Other", &default_mapping, false);
+    d.m.beginSession();
     v = d.m.view();
     try testing.expectEqual(Mode.tui, v.mode);
     try testing.expectEqual(Flag.game_disabled, v.flag);
 }
 
-test "prepareLaunch keeps the path a recheck learned" {
+test "beginSession keeps the path a recheck learned" {
     const lv = logs.quiet();
     defer logs.restore(lv);
     var h: Harness = .init(.{ .path = .disabled, .browser = true });
@@ -1856,7 +1960,7 @@ test "prepareLaunch keeps the path a recheck learned" {
     _ = h.key(press('i'), 0);
     try testing.expectEqual(Path.kitty, h.m.path);
     _ = h.key(named(.escape), 10);
-    h.m.prepareLaunch("Next", &default_mapping, false);
+    h.m.beginSession();
     try testing.expectEqual(Mode.game, h.m.view().mode);
     try testing.expectEqual(Flag.none, h.m.view().flag);
 }
@@ -1876,7 +1980,7 @@ test "game mode: Space opens the leader menu without leaving game mode, releases
         try testing.expect(h.down(.up));
         const fx = h.key(press(' '), 10);
         try testing.expect(has(fx, .layers_changed));
-        try testing.expect(has(fx, .{ .engine = .{ .set_input = .{ .port = 0, .buttons = @splat(false) } } }));
+        try testing.expect(has(fx, .{ .hold = .{ .port = 0, .buttons = @splat(false) } }));
         const v = h.m.view();
         try testing.expectEqual(Mode.game, v.mode);
         try testing.expect(!v.audio_menu and v.box == null);
@@ -2005,7 +2109,7 @@ test "game mode menu: the quit menu and the reset prompt end in game mode with n
     var h = openInGame(.kitty, false);
     _ = h.key(press('q'), 20);
     try testing.expect(h.m.view().menu != null and h.m.view().box == null);
-    try testing.expect(!hasQuit(h.key(press('x'), 30)));
+    try testing.expect(!hasQuit(h.key(press('z'), 30)));
     try testing.expect(!hasQuit(h.key(named(.escape), 35)));
     var v = h.m.view();
     try testing.expect(v.box == null and v.menu == null);
@@ -2108,21 +2212,20 @@ test "notice: shows for its time and lets keys through" {
     try testing.expectEqual(@as(?i96, null), h.m.nextDeadline());
 }
 
-test "TUI mode pauses the game and game mode resumes it" {
+test "a switch asks the session for the mode, which pauses in TUI mode and goes on in game mode" {
     var h: Harness = .init(.{ .path = .kitty });
-    try testing.expect(!h.paused);
     var fx = h.key(named(.escape), 0);
-    try testing.expect(has(fx, .{ .engine = .pause }) and h.paused);
-    try testing.expect(!h.m.view().held_pause);
+    try testing.expect(has(fx, .{ .set_mode = .{ .mode = .tui } }) and !Effects.hasTag(fx, .engine));
+    try testing.expect(h.paused and !h.m.view().held_pause);
     fx = h.key(named(.escape), 10);
     try testing.expectEqual(Mode.game, h.m.view().mode);
-    try testing.expect(has(fx, .{ .engine = .@"resume" }) and !h.paused);
+    try testing.expect(has(fx, .{ .set_mode = .{ .mode = .game } }) and !Effects.hasTag(fx, .engine) and !h.paused);
     _ = h.key(ctrl(']'), 20);
     try testing.expect(h.paused);
     _ = h.key(named(.enter), 30);
     try testing.expect(!h.paused);
     fx = h.key(press(' '), 40);
-    try testing.expect(!has(fx, .{ .engine = .pause }) and !h.paused);
+    try testing.expect(!Effects.hasTag(fx, .set_mode) and !Effects.hasTag(fx, .engine) and !h.paused);
 }
 
 test "p in TUI mode holds the pause into game mode; Space p in game mode toggles both" {
@@ -2130,19 +2233,18 @@ test "p in TUI mode holds the pause into game mode; Space p in game mode toggles
     toTui(&h);
     _ = h.key(press('p'), 10);
     try testing.expect(h.m.view().held_pause);
-    var fx = h.key(named(.escape), 20);
+    _ = h.key(named(.escape), 20);
     try testing.expectEqual(Mode.game, h.m.view().mode);
-    try testing.expect(!has(fx, .{ .engine = .@"resume" }) and h.paused);
+    try testing.expect(h.paused and h.m.view().held_pause);
     _ = h.key(press(' '), 30);
-    fx = h.key(press('p'), 40);
+    var fx = h.key(press('p'), 40);
     try testing.expect(has(fx, .{ .engine = .@"resume" }) and !h.paused and !h.m.view().held_pause);
     _ = h.key(press(' '), 50);
     fx = h.key(press('p'), 60);
     try testing.expect(has(fx, .{ .engine = .pause }) and h.paused and h.m.view().held_pause);
-    fx = h.key(named(.escape), 70);
-    try testing.expect(!has(fx, .{ .engine = .pause }));
-    fx = h.key(named(.escape), 80);
-    try testing.expect(!has(fx, .{ .engine = .@"resume" }) and h.paused);
+    _ = h.key(named(.escape), 70);
+    _ = h.key(named(.escape), 80);
+    try testing.expect(h.paused and h.m.view().held_pause);
     toTui(&h);
     _ = h.key(press('p'), 90);
     try testing.expect(!h.m.view().held_pause);
@@ -2150,27 +2252,22 @@ test "p in TUI mode holds the pause into game mode; Space p in game mode toggles
     try testing.expect(!h.paused);
 }
 
-test "a pause or resume from outside acts in either mode, and holds on the return to game mode" {
+test "a pause or resume from outside shows in either mode, and holds on the return to game mode" {
     var h: Harness = .init(.{ .path = .kitty });
-    h.paused = true;
-    h.out.clear();
-    h.m.pausedOutside(true, &h.out);
-    try testing.expect(has(h.out.slice(), .layers_changed) and h.m.view().held_pause);
+    h.outside(true);
+    try testing.expect(h.m.view().held_pause);
     toTui(&h);
-    var fx = h.key(named(.escape), 10);
-    try testing.expect(!has(fx, .{ .engine = .@"resume" }) and h.paused);
-    h.paused = false;
-    h.m.pausedOutside(false, &h.out);
+    _ = h.key(named(.escape), 10);
+    try testing.expect(h.paused and h.m.view().held_pause);
+    h.outside(false);
     try testing.expect(!h.m.view().held_pause);
     toTui(&h);
-    try testing.expect(h.paused);
-    h.paused = false;
-    h.m.pausedOutside(false, &h.out);
-    fx = h.key(named(.escape), 20);
+    h.outside(false);
+    _ = h.key(named(.escape), 20);
     try testing.expectEqual(Mode.game, h.m.view().mode);
-    try testing.expect(!has(fx, .{ .engine = .@"resume" }) and !h.paused and !h.m.view().held_pause);
+    try testing.expect(!h.paused and !h.m.view().held_pause);
     toTui(&h);
-    h.m.pausedOutside(true, &h.out);
+    h.outside(true);
     _ = h.key(named(.escape), 30);
     try testing.expect(h.paused and h.m.view().held_pause);
 }
@@ -2178,8 +2275,7 @@ test "a pause or resume from outside acts in either mode, and holds on the retur
 test "p in TUI mode pauses at once a game resumed from outside" {
     var h: Harness = .init(.{ .path = .kitty });
     toTui(&h);
-    h.paused = false;
-    h.m.pausedOutside(false, &h.out);
+    h.outside(false);
     const fx = h.key(press('p'), 10);
     try testing.expect(has(fx, .{ .engine = .pause }) and h.paused and h.m.view().held_pause);
 }
@@ -2188,18 +2284,6 @@ test "p is never a direct key in game mode" {
     var h: Harness = .init(.{ .path = .kitty });
     const fx = h.key(press('p'), 0);
     try testing.expect(!has(fx, .{ .engine = .pause }) and !h.paused);
-}
-
-test "--paused holds the pause; a new game lets go of it" {
-    var h: Harness = .init(.{ .path = .kitty, .paused = true });
-    h.paused = true;
-    try testing.expect(h.m.view().held_pause);
-    toTui(&h);
-    _ = h.key(named(.escape), 10);
-    try testing.expect(h.paused);
-    var m = map.System.retropad.defaults();
-    h.m.prepareLaunch("next", &m, false);
-    try testing.expect(!h.m.view().held_pause);
 }
 
 test "TUI mode: . steps on presses and repeats, not releases" {
@@ -2215,8 +2299,8 @@ test "TUI mode: . steps on presses and repeats, not releases" {
 test "game mode, paused: . steps, held buttons apply to the stepped frame, . never reaches the game" {
     var m = map.System.retropad.defaults();
     _ = m.bind(.{ .port = 0, .button = .a }, .{ .char = '.' });
-    var h: Harness = .init(.{ .path = .kitty, .mapping = &m, .paused = true });
-    h.paused = true;
+    var h: Harness = .init(.{ .path = .kitty, .mapping = &m });
+    h.outside(true);
     var fx = h.key(press('e'), 0);
     try testing.expect(h.down(.up));
     fx = h.key(press('.'), 10);
@@ -2265,7 +2349,7 @@ test "losing release events holds the pause; a recheck returns to game mode stil
     defer logs.restore(lv);
     var h: Harness = .init(.{ .path = .kitty });
     h.out.clear();
-    h.m.switchToDisabled(h.paused, &h.out);
+    h.m.switchToDisabled(&h.out);
     h.apply();
     try testing.expect(h.paused and h.m.view().held_pause);
     _ = h.key(press('x'), 10);
@@ -2290,7 +2374,7 @@ test "state menus: Space s and Space l open them in both modes; a slot key acts 
         try testing.expect(has(fx, .{ .state = .read_slots }) and has(fx, .layers_changed));
         var v = h.m.view();
         try testing.expectEqual(dir, v.state_menu.?);
-        try testing.expectEqual(state_items.len, v.menu.?.len);
+        try testing.expectEqual(save_items.len, v.menu.?.len);
         try testing.expect(!v.audio_menu);
         try testing.expectEqual(was_paused, h.paused);
         fx = h.key(press('3'), 30);
@@ -2314,6 +2398,16 @@ test "state menus: e opens the explorer; other keys do nothing and leave the men
     _ = h.key(press(' '), 4);
     _ = h.key(press('s'), 5);
     try testing.expectEqual(StateCmd{ .open_explorer = .save }, stateFx(h.key(press('E'), 6)).?);
+}
+
+test "state menus: s opens the SRAM prompt that fits the menu" {
+    for ([_]StateDir{ .save, .load }) |dir| {
+        var h: Harness = .init(.{ .path = .kitty });
+        _ = h.key(press(' '), 0);
+        _ = h.key(press(if (dir == .save) 's' else 'l'), 1);
+        try testing.expectEqual(StateCmd{ .open_sram = dir }, stateFx(h.key(press('s'), 2)).?);
+        try testing.expect(h.m.view().menu == null);
+    }
 }
 
 test "state menus: Esc and the leader back out one layer; Ctrl-C closes them for the prompt" {
@@ -2377,4 +2471,151 @@ test "quick keys: configurable; a modal box or an open menu takes them" {
     defer logs.restore(lv);
     var d: Harness = .init(.{ .path = .disabled });
     try testing.expectEqual(StateCmd.quick_save, stateFx(d.key(ctrl('s'), 0)).?);
+}
+
+test "another client's switch releases the keys, which act once pressed again" {
+    var h: Harness = .init(.{ .path = .kitty });
+    _ = h.key(press('l'), 0);
+    _ = h.m.follow(.tui, false);
+    try testing.expectEqual(Mode.tui, h.m.view().mode);
+    try testing.expect(!h.anyDown());
+    _ = h.m.follow(.game, true);
+    try testing.expect(h.m.view().mode == .game and h.m.view().held_pause);
+    try testing.expectEqual(0, h.key(kind('l', .repeat), 1).len);
+    try testing.expectEqual(0, h.key(kind('l', .release), 2).len);
+    _ = h.key(press('l'), 3);
+    try testing.expect(h.down(.a));
+}
+
+test "without key releases it stays in TUI mode, whatever the session's is" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = .init(.{ .path = .disabled });
+    _ = h.m.follow(.game, false);
+    try testing.expectEqual(Mode.tui, h.m.view().mode);
+    try testing.expect(has(h.key(press('p'), 0), .{ .engine = .pause }));
+
+    h = .init(.{ .path = .kitty });
+    h.out.clear();
+    h.m.switchToDisabled(&h.out);
+    try testing.expect(has(h.out.slice(), .{ .can_play = false }) and !has(h.out.slice(), .{ .engine = .pause }));
+    _ = h.key(press('z'), 1);
+    h.recheck = true;
+    const fx = h.key(press('i'), 2);
+    try testing.expect(has(fx, .{ .can_play = true }) and has(fx, .{ .set_mode = .{ .mode = .game } }));
+}
+
+test "the prompt before ending a session that others show: only Enter ends it" {
+    var h: Harness = .init(.{ .path = .kitty });
+    for ([_]struct { keys.Event, bool }{ .{ named(.escape), false }, .{ press('x'), false }, .{ named(.enter), true } }) |c| {
+        h.out.clear();
+        h.m.askEndForAll(2, &h.out);
+        const box = h.m.view().box.?;
+        try testing.expectEqualStrings("2 other clients show this session. End it for everyone?", box.lines[0]);
+        try testing.expect(box.modal);
+        try testing.expectEqual(c[1], has(h.key(c[0], 0), .end_for_all));
+        try testing.expect(h.m.view().box == null and h.m.view().mode == .game);
+    }
+    h.m.askEndForAll(1, &h.out);
+    try testing.expectEqualStrings("1 other client shows this session. End it for everyone?", h.m.view().box.?.lines[0]);
+    _ = h.key(ctrl('c'), 1);
+    try testing.expectEqualStrings(common.ctrl_c_text[0], h.m.view().box.?.lines[0]);
+}
+
+test "a held notice stays until it is taken away" {
+    var h: Harness = .init(.{ .path = .kitty });
+    h.m.holdNotice("Saving…");
+    try testing.expectEqual(null, h.m.nextDeadline());
+    _ = h.tickAt(1000 * std.time.ms_per_s);
+    try testing.expectEqualStrings("Saving…", h.m.view().notice.?);
+    h.m.holdNotice(null);
+    try testing.expectEqual(null, h.m.view().notice);
+}
+
+test "watching: no game mode, no key for the core, and only what applies in the menu" {
+    var h: Harness = .init(.{ .path = .kitty });
+    h.m.watch();
+    _ = h.m.follow(.game, true);
+    for ([_]keys.Event{ press('l'), press('i'), named(.enter), named(.escape), ctrl(']'), ctrl('s'), ctrl('l') }) |e| try testing.expectEqual(0, h.key(e, 0).len);
+    try testing.expect(h.m.view().watching and !h.m.view().held_pause);
+    try testing.expect(has(h.key(press('p'), 1), .{ .engine = .pause }));
+    try testing.expect(has(h.key(press('p'), 2), .{ .engine = .@"resume" }));
+    _ = h.key(press(' '), 3);
+    try testing.expect(!h.paused);
+    for (h.m.view().menu.?) |item| try testing.expect(item.action != .game and item.action != .controls and item.action != .save_menu and item.action != .reset);
+    _ = h.key(press('q'), 4);
+    try testing.expectEqual(session_items.len, h.m.view().menu.?.len);
+    try testing.expect(has(h.key(press('x'), 5), .end_session));
+    _ = h.key(press(' '), 6);
+    _ = h.key(press('q'), 7);
+    try testing.expect(has(h.key(press('d'), 8), .detach));
+}
+
+test "the empty screen: only what needs no game, and Ctrl-C twice" {
+    var h: Harness = .init(.{ .path = .kitty, .browser = true });
+    h.m.holdNotice("Saving…");
+    h.m.endSession();
+    try testing.expectEqual(null, h.m.view().notice);
+    try testing.expect(h.m.view().empty and h.m.view().mode == .tui);
+    for ([_]keys.Event{ press('l'), press('i'), press('p'), press('.'), press('o'), press('+'), press('0'), press('c'), named(.enter), named(.escape), ctrl(']'), ctrl('s'), ctrl('l'), kind('.', .repeat) }) |e| try testing.expectEqual(0, h.key(e, 0).len);
+    try testing.expect(has(h.key(press('e'), 1), .open_browser));
+    _ = h.key(press(' '), 2);
+    try testing.expectEqual(empty_items.len, h.m.view().menu.?.len);
+    try testing.expect(has(h.key(press('c'), 3), .open_controls));
+    _ = h.key(press('?'), 4);
+    try testing.expect(h.m.view().help and h.m.view().menu == null);
+    _ = h.key(press('e'), 5);
+    try testing.expect(!h.m.view().help);
+    _ = h.key(press('?'), 6);
+    _ = h.key(ctrl('c'), 7);
+    try testing.expect(!h.m.view().help and h.m.view().box != null);
+    try testing.expect(hasQuit(h.key(ctrl('c'), 8)));
+    _ = h.key(press(' '), 9);
+    _ = h.key(press('q'), 10);
+    try testing.expectEqual(quit_items.len, h.m.view().menu.?.len);
+    try testing.expect(has(h.key(press('b'), 11), .open_sessions));
+    _ = h.key(press(' '), 12);
+    _ = h.key(press('q'), 13);
+    try testing.expect(hasQuit(h.key(press('q'), 14)));
+}
+
+test "the empty screen follows what the terminal says about its keyboard, without a box or a mode" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = .init(.{ .path = .kitty });
+    h.m.endSession();
+    h.m.switchToDisabled(&h.out);
+    try testing.expect(h.m.view().box == null and h.m.view().flag == .game_disabled);
+    h.m.beginSession();
+    try testing.expect(h.m.view().mode == .tui and !h.m.view().empty);
+    h.m.rechecking = true;
+    h.m.endSession();
+    h.out.clear();
+    h.m.recheckDone(true, 0, &h.out);
+    try testing.expect(!Effects.hasTag(h.out.slice(), .set_mode));
+    h.m.beginSession();
+    try testing.expectEqual(Mode.game, h.m.view().mode);
+}
+
+test "a ROM that is running already: attach, start another, or cancel, also with Ctrl-C" {
+    var h: Harness = .init(.{ .path = .kitty });
+    h.m.endSession();
+    for ([_]struct { keys.Event, common.Running }{
+        .{ press('a'), .attach },
+        .{ named(.enter), .attach },
+        .{ press('s'), .another },
+        .{ press('x'), .cancel },
+        .{ named(.escape), .cancel },
+        .{ ctrl('c'), .cancel },
+    }) |c| {
+        h.out.clear();
+        h.m.askRunning("mario", 1, &h.out);
+        try testing.expect(h.m.asksRunning());
+        try testing.expectEqualStrings("mario is already running", h.m.view().box.?.lines[0]);
+        try testing.expect(has(h.key(c[0], 0), .{ .running = c[1] }));
+        try testing.expect(!h.m.asksRunning() and h.m.view().box == null);
+    }
+    h.m.askRunning("mario", 2, &h.out);
+    try testing.expectEqualStrings("mario is already running in 2 sessions", h.m.view().box.?.lines[0]);
+    try testing.expectEqualStrings("a  choose one to attach to", h.m.view().box.?.lines[1]);
 }

@@ -5,6 +5,7 @@ const dirs = @import("../fs/dirs.zig");
 const rundir = @import("../control/rundir.zig");
 const registry = @import("../control/registry.zig");
 const wait = @import("wait.zig");
+const process = @import("../control/process.zig");
 const Client = @import("ControlClient.zig");
 const client = @import("../control/client.zig");
 const detach = @import("../control/detach.zig");
@@ -66,9 +67,20 @@ fn printLog(in: *const Instances) void {
     std.debug.print("{s}:\n{s}\n", .{ log_name, text });
 }
 
+pub fn waitForNextSecond() !void {
+    const now = Io.Timestamp.now(testing.io, .real).toSeconds();
+    const d: wait.Deadline = .start(testing.io, "the next second, so that sessions list in the order they started");
+    while (Io.Timestamp.now(testing.io, .real).toSeconds() == now) try d.tick();
+}
+
 pub fn killAll(in: *const Instances) void {
     var l = in.list() catch return;
     defer l.deinit();
+    if (l.entries.len == 0) return;
+    var dir = Io.Dir.cwd().openDir(testing.io, in.path, .{ .iterate = true }) catch return;
+    defer dir.close(testing.io);
+    defer for (l.entries) |e| if (registry.isLive(testing.allocator, testing.io, dir, e.id, .fromSeconds(1)) catch false)
+        process.end(e.meta.pid) catch {};
     for (l.entries) |e| {
         var c: Client = Client.remote(e.meta.socket) catch continue;
         defer c.close();
@@ -123,7 +135,9 @@ const Command = struct {
         try c.argv.appendSlice(gpa, args);
         const drives = std.mem.eql(u8, args[0], "ls") or
             (std.mem.eql(u8, args[0], "ctl") and !(args.len > 1 and std.mem.eql(u8, args[1], "spawn")));
-        if (!drives) try c.argv.appendSlice(gpa, &.{ "--core", o.test_core_path, "--no-config", "--log-file", c.log_path });
+        const attaches = std.mem.eql(u8, args[0], "attach");
+        if (!drives and !attaches) try c.argv.appendSlice(gpa, &.{ "--core", o.test_core_path });
+        if (!drives) try c.argv.appendSlice(gpa, &.{ "--no-config", "--log-file", c.log_path });
         try c.environ.put("TEMUI_RUNTIME_DIR", in.path);
         if (is_windows) {
             const root = try testing.environ.getAlloc(gpa, "SystemRoot");

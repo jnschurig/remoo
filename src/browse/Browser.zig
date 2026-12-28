@@ -13,6 +13,7 @@ const effects = @import("../ui/effects.zig");
 const KeySpec = keytable.KeySpec;
 const path = @import("../fs/path.zig");
 const pathinput = @import("pathinput.zig");
+const PathPrompt = @import("PathPrompt.zig");
 const Listing = @import("Listing.zig");
 const fs_reason = @import("../fs/reason.zig");
 const catalog = @import("../cores/catalog.zig");
@@ -29,7 +30,7 @@ const truncated_text = std.fmt.comptimePrint(
     "This directory has too many entries; only the first {d} were read",
     .{(Listing.Options{}).max_entries},
 );
-pub const no_matches_text = "no matches";
+pub const no_matches_text = PathPrompt.no_matches_text;
 pub const install_hint = "Enter installs, any other key cancels";
 const installing_hint = "Esc cancels";
 pub const unsigned_note = "macOS builds are unsigned: trusted on first download.";
@@ -54,15 +55,19 @@ pub const Effect = union(enum) {
     complete: []const u8,
     abandon_read,
     launch: []const u8,
-    resume_game,
+    close,
     open_controls,
+    open_sessions,
     install,
     install_declined,
     cancel_install,
+    running: common.Running,
     quit,
 };
 
 pub const Effects = effects.Effects(Effect, 16);
+
+pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"b: session browser"};
 
 pub const Action = enum {
     down,
@@ -121,7 +126,7 @@ pub const browse_keys = [_]Binding{
     .{ .keys = &.{.{ .char = 'i' }}, .label = "back to the loaded game", .action = .back_to_game },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
     .{ .keys = &.{.leader}, .label = "menu", .action = .menu },
-    .{ .keys = &.{.{ .named = .escape }}, .label = "clear the search / cancel a read / back to the game", .action = .back },
+    .{ .keys = &.{.{ .named = .escape }}, .label = "clear the search / cancel a read / close", .action = .back },
 };
 
 const passthrough_keys = [_]Binding{
@@ -237,6 +242,7 @@ pub const BoxKind = enum {
     switch_game,
     install,
     installing,
+    running,
     err,
     ctrl_c,
 };
@@ -247,6 +253,7 @@ const Box = union(BoxKind) {
     switch_game: []u8,
     install,
     installing: struct { received: u64 = 0, total: ?u64 = null },
+    running,
     err,
     ctrl_c,
 };
@@ -263,12 +270,6 @@ pub const Context = enum { browse, search, path };
 
 const Search = struct {
     prev: ?[]u8,
-};
-
-const PathPrompt = struct {
-    text: std.ArrayList(u8) = .empty,
-    cycle: ?pathinput.Cycle = null,
-    msg: ?[]u8 = null,
 };
 
 gpa: Allocator,
@@ -427,6 +428,15 @@ pub fn askInstall(b: *Browser, core: []const u8, unsigned: bool, out: *Effects) 
     } else b.openBox(.install, &.{ first, install_hint }, first, out);
 }
 
+pub fn askRunning(b: *Browser, name: []const u8, sessions: usize, out: *Effects) Allocator.Error!void {
+    var w: std.Io.Writer.Allocating = .init(b.gpa);
+    errdefer w.deinit();
+    common.writeRunning(&w.writer, name, sessions) catch return error.OutOfMemory;
+    const first = try w.toOwnedSlice();
+    const choices = if (sessions > 1) common.running_choices.several else common.running_choices.one;
+    b.openBox(.running, &([_][]const u8{first} ++ choices), first, out);
+}
+
 pub fn installStarted(b: *Browser, core: []const u8, out: *Effects) Allocator.Error!void {
     const first = try b.gpa.print("Installing {s}", .{core});
     b.openBox(.{ .installing = .{} }, &.{ first, "", installing_hint }, first, out);
@@ -565,7 +575,7 @@ fn run(b: *Browser, a: Action, e: keys.Event, now: i96, out: *Effects) Allocator
         },
         .back_to_game => if (b.loaded != null) {
             log.info("back to the loaded game", .{});
-            out.push(.resume_game);
+            out.push(.close);
         },
         .search => if (b.context() != .search) {
             b.leavePrompt(out);
@@ -591,7 +601,7 @@ fn run(b: *Browser, a: Action, e: keys.Event, now: i96, out: *Effects) Allocator
             out.push(.open_controls);
         },
         .back => try b.back(out),
-        .quit => b.openBox(.quit, &common.quit_prompt_text, null, out),
+        .quit => b.openBox(.quit, &quit_text, null, out),
         .ctrl_c => try b.ctrlC(now, out),
         .type => try b.typeChar(e.produced().?, out),
         .backspace => try b.editPrompt(.backspace, out),
@@ -636,10 +646,8 @@ fn back(b: *Browser, out: *Effects) Allocator.Error!void {
                 return;
             }
             if (b.pending != null) return b.abandonPending(out);
-            if (b.loaded != null) {
-                log.info("back to the loaded game (Esc)", .{});
-                out.push(.resume_game);
-            }
+            log.info("{s} (Esc)", .{if (b.loaded != null) "back to the loaded game" else "closed"});
+            out.push(.close);
         },
     }
 }
@@ -685,6 +693,7 @@ fn ctrlC(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
             b.closeBox(out);
             out.push(.install_declined);
         },
+        .running => b.answerRunning(.cancel, out),
         else => b.closeBox(out),
     };
     b.ctrl_c_until = now + common.ctrl_c_window_ns;
@@ -699,6 +708,9 @@ fn boxKey(b: *Browser, e: keys.Event, out: *Effects) Allocator.Error!void {
         .quit => if (common.confirmsQuit(e)) {
             log.info("quit confirmed", .{});
             out.push(.quit);
+        } else if (!e.mods.chord() and e.produced() == 'b') {
+            b.closeBox(out);
+            out.push(.open_sessions);
         } else {
             log.info("quit cancelled", .{});
             b.closeBox(out);
@@ -729,9 +741,16 @@ fn boxKey(b: *Browser, e: keys.Event, out: *Effects) Allocator.Error!void {
             b.closeBox(out);
             out.push(.cancel_install);
         },
+        .running => b.answerRunning(common.runningChoice(e), out),
         .err => b.closeBox(out),
         .ctrl_c => unreachable,
     }
+}
+
+fn answerRunning(b: *Browser, answer: common.Running, out: *Effects) void {
+    log.info("already running: {t}", .{answer});
+    b.closeBox(out);
+    out.push(.{ .running = answer });
 }
 
 fn takeSwitchTarget(b: *Browser) []u8 {
@@ -805,7 +824,7 @@ fn launchOrSwitch(b: *Browser, rom: []u8, stem: []const u8, out: *Effects) Alloc
         if (std.mem.eql(u8, l.path, rom)) {
             b.gpa.free(rom);
             log.info("back to the loaded game", .{});
-            out.push(.resume_game);
+            out.push(.close);
             return;
         }
         return b.openSwitchConfirm(rom, stem, out);
@@ -822,7 +841,7 @@ fn goParent(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
     try b.requestRead(parent_dir, .{ .name = child }, now, out);
 }
 
-fn reread(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
+pub fn reread(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
     const dir = b.dir orelse return;
     const again = try b.gpa.dupe(u8, dir);
     errdefer b.gpa.free(again);
@@ -869,49 +888,30 @@ fn openSearch(b: *Browser, out: *Effects) Allocator.Error!void {
 }
 
 fn typeChar(b: *Browser, c: u21, out: *Effects) Allocator.Error!void {
-    var buf: [4]u8 = undefined;
-    const n = std.unicode.utf8Encode(c, &buf) catch return;
     switch (b.context()) {
         .search => {
+            var buf: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(c, &buf) catch return;
             try b.filter.appendSlice(b.gpa, buf[0..n]);
             try b.applyFilter(out);
         },
         .path => {
-            const pp = &b.path_prompt.?;
-            try pp.text.appendSlice(b.gpa, buf[0..n]);
-            b.promptEdited(pp);
+            try b.path_prompt.?.typeChar(b.gpa, c);
             out.push(.redraw);
         },
         .browse => unreachable,
     }
 }
 
-const Edit = enum { backspace, clear, delete_word };
-
-fn editPrompt(b: *Browser, edit: Edit, out: *Effects) Allocator.Error!void {
-    const buf = switch (b.context()) {
-        .search => &b.filter,
-        .path => &b.path_prompt.?.text,
-        .browse => unreachable,
-    };
-    const keep = switch (edit) {
-        .backspace => text.lastCodePointStart(buf.items),
-        .clear => 0,
-        .delete_word => pathinput.deleteWord(buf.items, b.config.os),
-    };
-    if (keep == buf.items.len) return;
-    buf.shrinkRetainingCapacity(keep);
+fn editPrompt(b: *Browser, edit: PathPrompt.Edit, out: *Effects) Allocator.Error!void {
     if (b.path_prompt) |*pp| {
-        b.promptEdited(pp);
-        out.push(.redraw);
-    } else try b.applyFilter(out);
-}
-
-fn promptEdited(b: *Browser, pp: *PathPrompt) void {
-    if (pp.cycle) |*c| c.deinit(b.gpa);
-    pp.cycle = null;
-    if (pp.msg) |m| b.gpa.free(m);
-    pp.msg = null;
+        if (pp.apply(b.gpa, edit, b.config.os)) out.push(.redraw);
+        return;
+    }
+    const keep = PathPrompt.keptBy(edit, b.filter.items, b.config.os);
+    if (keep == b.filter.items.len) return;
+    b.filter.shrinkRetainingCapacity(keep);
+    try b.applyFilter(out);
 }
 
 fn accept(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
@@ -937,28 +937,19 @@ fn accept(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
 
 fn complete(b: *Browser, dir: pathinput.Cycle.Direction, now: i96, out: *Effects) Allocator.Error!void {
     const pp = &b.path_prompt.?;
-    if (pp.cycle) |*c| if (c.continues(pp.text.items)) {
-        const t = try c.step(b.gpa, dir);
-        pp.text.clearRetainingCapacity();
-        try pp.text.appendSlice(b.gpa, t);
-        out.push(.redraw);
-        return;
-    };
-    b.promptEdited(pp);
+    if (try pp.step(b.gpa, dir)) return out.push(.redraw);
+    pp.edited(b.gpa);
     const base = b.baseDir() orelse return b.noBaseDir(out);
-    const cd = try pathinput.completionDir(b.gpa, pp.text.items, base, b.config.home, b.config.os);
-    errdefer b.gpa.free(cd.dir);
-    const snapshot = try b.gpa.dupe(u8, pp.text.items);
-    errdefer b.gpa.free(snapshot);
+    const req = try pp.request(b.gpa, base, b.config.home, b.config.os);
     b.supersedePending(out);
     b.pending = .{
-        .path = cd.dir,
+        .path = req.dir,
         .select = .first,
         .since = now,
-        .completion = .{ .text = snapshot, .prefix_len = cd.prefix.len },
+        .completion = .{ .text = req.text, .prefix_len = req.prefix_len },
     };
-    log.debug("complete in {f}", .{text.escaped(cd.dir)});
-    out.push(.{ .complete = cd.dir });
+    log.debug("complete in {f}", .{text.escaped(req.dir)});
+    out.push(.{ .complete = req.dir });
     out.push(.redraw);
 }
 
@@ -970,19 +961,8 @@ fn completionReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Error
     const pp = if (b.path_prompt) |*x| x else return;
     if (!std.mem.eql(u8, pp.text.items, req.text)) return;
 
-    var c = try pathinput.complete(b.gpa, req.text, req.text[req.text.len - req.prefix_len ..], &l, b.config.os);
     out.push(.redraw);
-    if (c.candidates.len == 0) {
-        c.deinit();
-        return b.setPromptMsg("{s}", .{no_matches_text});
-    }
-    pp.text.clearRetainingCapacity();
-    pp.text.appendSlice(b.gpa, c.text) catch |err| {
-        c.deinit();
-        return err;
-    };
-    if (c.candidates.len == 1) return c.deinit();
-    pp.cycle = .init(c);
+    try pp.complete(b.gpa, req.text, req.prefix_len, &l, b.config.os);
 }
 
 fn baseDir(b: *const Browser) ?[]const u8 {
@@ -997,10 +977,7 @@ fn noBaseDir(b: *Browser, out: *Effects) Allocator.Error!void {
 }
 
 fn setPromptMsg(b: *Browser, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-    const pp = &b.path_prompt.?;
-    const m = try b.gpa.print(fmt, args);
-    if (pp.msg) |old| b.gpa.free(old);
-    pp.msg = m;
+    try b.path_prompt.?.say(b.gpa, fmt, args);
 }
 
 fn applyFilter(b: *Browser, out: *Effects) Allocator.Error!void {
@@ -1091,10 +1068,9 @@ pub fn promptMessage(b: *const Browser) ?[]const u8 {
     return pp.msg;
 }
 
-pub fn candidates(b: *const Browser) ?struct { items: []const pathinput.Candidate, current: ?usize } {
-    const pp = b.path_prompt orelse return null;
-    const c = pp.cycle orelse return null;
-    return .{ .items = c.completion.candidates, .current = c.index };
+pub fn candidates(b: *const Browser) ?PathPrompt.Candidates {
+    const pp = if (b.path_prompt) |*x| x else return null;
+    return pp.candidates();
 }
 
 fn selectedIndex(b: *const Browser) ?usize {
@@ -1197,8 +1173,7 @@ fn dropSearch(b: *Browser) void {
 
 fn dropPathPrompt(b: *Browser) void {
     const pp = if (b.path_prompt) |*x| x else return;
-    b.promptEdited(pp);
-    pp.text.deinit(b.gpa);
+    pp.deinit(b.gpa);
     b.path_prompt = null;
 }
 
@@ -1454,7 +1429,7 @@ test "Enter on the loaded ROM resumes it; on another it asks first" {
     try h.b.setLoaded("/roms/Mario.sfc", "Mario");
 
     const fx = try h.named(.enter);
-    try testing.expect(has(fx, .resume_game));
+    try testing.expect(has(fx, .close));
     try testing.expectEqual(@as(?[]const u8, null), launched(fx));
 
     _ = try h.char('j');
@@ -1574,9 +1549,9 @@ test "reading: the notice after 250 ms, Esc abandons and keeps the listing" {
     try testing.expectEqual(@as(?u32, null), h.b.readingNotice());
     try testing.expectEqualStrings("/roms", h.b.dir.?);
     try h.expectSelected("a.gb");
-    try testing.expectEqual(@as(usize, 0), (try h.key(.named(.escape), 1600)).len);
+    try testing.expect(has(try h.key(.named(.escape), 1600), .close));
     try h.b.setLoaded("/roms/a.gb", "a");
-    try testing.expect(has(try h.key(.named(.escape), 1650), .resume_game));
+    try testing.expect(has(try h.key(.named(.escape), 1650), .close));
     h.b.clearLoaded();
     _ = try h.key(.char('k'), 1700);
     try testing.expect(has(try h.key(.char('l'), 1700), .read_dir));
@@ -1973,7 +1948,7 @@ test "Esc backs out one layer: box, menu, prompt, filter, then the read" {
     try testing.expect(!has(try h.named(.escape), .abandon_read));
     try testing.expectEqualStrings("", h.b.filter.items);
     try testing.expect(has(try h.named(.escape), .abandon_read));
-    try testing.expectEqual(@as(usize, 0), (try h.named(.escape)).len);
+    try testing.expect(has(try h.named(.escape), .close));
 }
 
 test "quit: Space q asks; Enter or q quits, any other key cancels" {
@@ -1992,6 +1967,17 @@ test "quit: Space q asks; Enter or q quits, any other key cancels" {
     _ = try h.char(' ');
     _ = try h.char('q');
     try testing.expect(has(try h.named(.enter), .quit));
+}
+
+test "quit: b in the quit prompt opens the session browser" {
+    var h: Harness = .init();
+    defer h.deinit();
+    try h.start("/roms", &ten);
+    _ = try h.char(' ');
+    _ = try h.char('q');
+    const fx = try h.char('b');
+    try testing.expect(has(fx, .open_sessions) and !has(fx, .quit));
+    try testing.expect(h.b.boxView() == null);
 }
 
 test "quit: q in the quit prompt quits, so Space q q does" {
@@ -2198,10 +2184,10 @@ test "the menu: browser actions, back to game when loaded, and q" {
 
     try testing.expectEqual(@as(usize, 0), (try h.char('i')).len);
     try h.b.setLoaded("/roms/a.gb", "a");
-    try testing.expect(has(try h.char('i'), .resume_game));
+    try testing.expect(has(try h.char('i'), .close));
     _ = try h.char(' ');
     try testing.expectEqual(@as(usize, menu_items_loaded.len), h.b.menu().len);
-    try testing.expect(has(try h.char('i'), .resume_game));
+    try testing.expect(has(try h.char('i'), .close));
 
     try testing.expectEqual(@as(usize, 0), (try h.char('c')).len);
     for ([_][]const MenuItem{ &menu_items, &menu_items_loaded }) |items| {
@@ -2367,4 +2353,27 @@ test "leader: help names the configured leader" {
             try testing.expectEqualStrings(c[1], w.buffered());
         }
     };
+}
+
+test "a ROM that is running already: attach, start another, or cancel, also with Ctrl-C" {
+    var h: Harness = .init();
+    defer h.deinit();
+    for ([_]struct { keys.Event, common.Running }{
+        .{ .char('a'), .attach },
+        .{ .named(.enter), .attach },
+        .{ .char('s'), .another },
+        .{ .named(.escape), .cancel },
+        .{ ctrl('c'), .cancel },
+    }) |c| {
+        try h.b.askRunning("mario", 2, &h.out);
+        const v = h.b.boxView().?;
+        try testing.expectEqual(BoxKind.running, v.kind);
+        try testing.expectEqualStrings("mario is already running in 2 sessions", v.lines[0]);
+        const fx = try h.key(c[0], 0);
+        const answer = for (fx) |e| {
+            if (e == .running) break e.running;
+        } else return error.NoAnswer;
+        try testing.expectEqual(c[1], answer);
+        try testing.expectEqual(null, h.b.box);
+    }
 }

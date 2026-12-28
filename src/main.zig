@@ -12,13 +12,15 @@ const host = @import("libretro/host.zig");
 const session = @import("term/session.zig");
 const detect_cmd = @import("detect_cmd.zig");
 const detect = @import("term/detect.zig");
-const play = @import("play.zig");
-const browse = @import("browse.zig");
+const App = @import("client/App.zig");
+const launch = @import("client/launch.zig");
 const CoreContext = @import("cores/Context.zig");
 const core_commands = @import("cores/commands.zig");
 const core_resolve = @import("cores/resolve.zig");
 const startup = @import("config/startup.zig");
 const config_lua = @import("config/lua.zig");
+const Opening = @import("client/Opening.zig");
+const Reader = @import("browse/Reader.zig");
 const config_load = @import("config/load.zig");
 const config_command = @import("config/command.zig");
 const layout = @import("saves/layout.zig");
@@ -41,7 +43,7 @@ fn panicRestoring(msg: []const u8, first_trace_addr: ?usize) noreturn {
 
 pub fn main(init: std.process.Init) !u8 {
     const code = try runCommand(init);
-    if (config_lua.hasStuckThread()) exitWithoutCleanup(code);
+    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned()) exitWithoutCleanup(code);
     return code;
 }
 
@@ -123,7 +125,7 @@ fn runCommand(init: std.process.Init) !u8 {
     startup.logStartup(&started);
 
     startup.applyTo(&started, &opts);
-    if (opts.command == .play or opts.command == .browse)
+    if (opts.command == .play or opts.command == .attach or opts.command == .browse)
         opts.startup_notice = try startup.startupNotice(init.arena.allocator(), &started);
 
     const config_path = try config_load.resolvePath(init.arena.allocator(), .{ .explicit = opts.config_path, .env = env });
@@ -138,11 +140,11 @@ fn runCommand(init: std.process.Init) !u8 {
                 break :blk 0;
             }
             var diag: host.Diagnostic = .{};
-            browse.run(init.gpa, io, init.environ_map, &opts, cores_dir, &diag) catch |err| {
+            const logging: launch.Log = .{ .level = cfg.log.level, .file = opts.log_file, .dir = log_dir };
+            break :blk App.temui(init.gpa, io, init.environ_map, &opts, cores_dir, logging, stderr, &diag) catch |err| {
                 if (err == error.Interrupted) return 130;
-                return commandFailed(stderr, "browser", &diag, err);
+                return commandFailed(stderr, "temui", &diag, err);
             };
-            break :blk 0;
         },
         .version => blk: {
             try stdout.print("temui {s}\n", .{build_options.version});
@@ -164,22 +166,26 @@ fn runCommand(init: std.process.Init) !u8 {
             break :blk code;
         },
         .play => blk: {
-            opts.play.system = .forRom(opts.play.rom, opts.play.core);
-            opts.play.save_system = .forRom(opts.play.rom, opts.play.core);
             if (opts.play.state) |st| switch (try resolveState(init, env, st, opts.play.rom, opts.play.core, opts.play.tuning.saves.dir, stderr)) {
-                .file => |f| opts.play.state_file = f,
+                .file => |f| if (st == .path) {
+                    opts.play.state = .{ .path = f };
+                },
                 .exit => |code| return code,
             };
-            opts.play.core = try resolveCore(init, cores_dir, opts.play.core, opts.play.rom, stderr) orelse return 1;
+            opts.play.core_path = try resolveCore(init, cores_dir, opts.play.core, opts.play.rom, stderr) orelse return 1;
             var diag: host.Diagnostic = .{};
-            var summary_buf: [256]u8 = undefined;
-            var summary: std.Io.Writer = .fixed(&summary_buf);
-            play.run(init.gpa, io, init.environ_map, &opts, &summary, &diag) catch |err| {
+            const logging: launch.Log = .{ .level = cfg.log.level, .file = opts.log_file, .dir = log_dir };
+            break :blk App.play(init.gpa, io, init.environ_map, &opts, logging, stdout, stderr, &diag) catch |err| {
                 if (err == error.Interrupted) return 130;
                 return commandFailed(stderr, "play", &diag, err);
             };
-            try stdout.writeAll(summary.buffered());
-            break :blk 0;
+        },
+        .attach => blk: {
+            var diag: host.Diagnostic = .{};
+            break :blk App.attach(init.gpa, io, init.environ_map, &opts, log_dir, stderr, &diag) catch |err| {
+                if (err == error.Interrupted) return 130;
+                return commandFailed(stderr, "attach", &diag, err);
+            };
         },
         .config => try config_command.run(io, init.gpa, init.arena.allocator(), &opts, .{
             .env = env,
@@ -197,14 +203,14 @@ fn runCommand(init: std.process.Init) !u8 {
             const arena = init.arena.allocator();
             const r = &opts.run;
             r.save_system = .forRom(r.rom, r.core);
-            r.saves_dir = try layout.saveDir(arena, r.saves_dir, init.environ_map);
-            r.persist_dir = layout.persistDir(arena, r.persist, init.environ_map.get(layout.persist_env), r.saves_dir, dirs.homeDir(builtin.os.tag, env), builtin.os.tag) catch |err| {
+            r.saves.dir = try layout.saveDir(arena, r.saves.dir, init.environ_map);
+            r.persist_dir = layout.persistDir(arena, r.persist, if (r.kind == .run) init.environ_map.get(layout.persist_env) else null, r.saves.dir, dirs.homeDir(builtin.os.tag, env), builtin.os.tag) catch |err| {
                 const why = layout.persistFailedText(err) orelse return err;
                 try stderr.print("temui: {s}: {s}\n", .{ if (r.persist != null) "option '--persist'" else layout.persist_env, why });
                 try stderr.flush();
                 return 2;
             };
-            if (r.state) |st| switch (try resolveState(init, env, st, r.rom, r.core, r.persist_dir orelse r.saves_dir, stderr)) {
+            if (r.state) |st| switch (try resolveState(init, env, st, r.rom, r.core, r.persist_dir orelse r.saves.dir, stderr)) {
                 .file => |f| r.state_file = f,
                 .exit => |code| return code,
             };
@@ -408,10 +414,14 @@ test {
     _ = @import("saves/localtime.zig");
     _ = @import("saves/rom_hash.zig");
     _ = @import("saves/Writer.zig");
+    _ = @import("saves/AutoSave.zig");
+    _ = @import("saves/Guard.zig");
     _ = @import("saves/Sram.zig");
     _ = @import("saves/States.zig");
     _ = @import("saves/Explorer.zig");
     _ = @import("saves/ExplorerView.zig");
+    _ = @import("saves/SramPrompt.zig");
+    _ = @import("saves/SramPromptView.zig");
     _ = saves_import;
     _ = @import("cores/store.zig");
     _ = @import("state.zig");
@@ -421,8 +431,11 @@ test {
     _ = @import("browse/Listing.zig");
     _ = @import("browse/Reader.zig");
     _ = @import("browse/pathinput.zig");
+    _ = @import("browse/PathPrompt.zig");
     _ = @import("browse/Browser.zig");
     _ = @import("browse/View.zig");
+    _ = @import("browse/Sessions.zig");
+    _ = @import("browse/SessionsView.zig");
     _ = @import("browse/Installer.zig");
     _ = @import("cores/Capped.zig");
     _ = @import("cores/extract.zig");
@@ -472,12 +485,27 @@ test {
     _ = @import("play/Modes.zig");
     _ = @import("play/stdio.zig");
     _ = @import("play/Events.zig");
+    _ = @import("client/Farewell.zig");
+    _ = @import("client/Link.zig");
+    _ = @import("client/Remote.zig");
+    _ = @import("client/Picture.zig");
+    _ = @import("client/Sound.zig");
+    _ = @import("client/Client.zig");
+    _ = @import("client/Player.zig");
+    _ = @import("client/Empty.zig");
+    _ = @import("client/Roms.zig");
+    _ = @import("client/Running.zig");
+    _ = App;
+    _ = launch;
     _ = @import("control/sock.zig");
     _ = @import("control/rundir.zig");
     _ = @import("control/registry.zig");
+    _ = @import("control/pick.zig");
     _ = @import("control/LineBuf.zig");
     _ = @import("control/proto.zig");
     _ = @import("control/InputQueue.zig");
+    _ = @import("control/Players.zig");
+    _ = @import("control/SameSaves.zig");
     _ = @import("control/frame_shm.zig");
     _ = @import("control/Server.zig");
     _ = @import("control/Watch.zig");
@@ -485,7 +513,9 @@ test {
     _ = @import("control/Instance.zig");
     _ = @import("control/client.zig");
     _ = @import("control/Sync.zig");
+    _ = @import("control/Lister.zig");
     _ = @import("control/e2e_test.zig");
+    _ = @import("control/process.zig");
     _ = ls;
     _ = ctl;
     _ = detach;
@@ -494,12 +524,10 @@ test {
     _ = @import("play/Engine.zig");
     _ = @import("play/GameSaves.zig");
     _ = @import("play/Viewer.zig");
-    _ = @import("play/Game.zig");
     _ = @import("play/Terminal.zig");
+    _ = @import("client/clients_test.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");
-    _ = play;
-    _ = browse;
 }
 
 test "vendored libretro.h translates" {

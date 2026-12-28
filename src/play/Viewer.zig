@@ -34,7 +34,6 @@ pub const Output = struct {
 };
 
 pub const Config = struct {
-    present_fps: f64,
     detailed_stats: bool = false,
     window: caps.WinSize,
     layout: statusline.Layout = statusline.default_layout,
@@ -45,11 +44,13 @@ pub const Source = struct {
     frame: Renderer.Frame,
     seq: u64,
     aspect: ?f32,
-    on_schedule: bool,
     status: stats_line.State,
     view: Modes.View,
     game: []const u8 = "",
     audio: AudioStatus = .{ .on = .{ .volume = 100, .muted = false } },
+    clients: u32 = 0,
+    panel_elsewhere: bool = false,
+    saving: statusline.Saving = .unsaid,
     slots: *const [9]States.Slot = &no_slots,
 };
 
@@ -57,6 +58,7 @@ const no_slots: [9]States.Slot = @splat(.empty);
 
 pub const AudioStatus = union(enum) {
     none: []const u8,
+    elsewhere,
     on: statusline.Volume,
 };
 
@@ -108,7 +110,7 @@ const Layers = struct {
 
 const menu_line_len = 48;
 comptime {
-    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.state_items ++ Modes.quit_items_browser) |item| {
+    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.save_items ++ Modes.load_items ++ Modes.session_items) |item| {
         std.debug.assert("k  ".len + item.label.len <= menu_line_len);
     }
 }
@@ -123,8 +125,6 @@ rect: Rect,
 status_row: ?u32,
 window_cols: u32,
 cell_px: caps.CellPx,
-period_ns: i96,
-next_present_ns: i96,
 presented_seq: u64 = 0,
 force: bool = true,
 detailed_stats: bool,
@@ -138,13 +138,11 @@ drawn: ?Layers = null,
 menu_text: [Modes.max_menu_items][menu_line_len]u8 = undefined,
 menu_lines: [Modes.max_menu_items + 1][]const u8,
 menu_header: [menu_header_len]u8 = undefined,
-present_cost_ns: i96 = 0,
 dimmed: ?bool = null,
 dim_buf: std.ArrayList(u8) = .empty,
 buf: std.Io.Writer.Allocating,
 
 pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time.Clock, output: Output, cfg: Config) !Viewer {
-    std.debug.assert(cfg.present_fps > 0);
     var v: Viewer = .{
         .gpa = gpa,
         .renderer = try .init(gpa, io, choice, .{}),
@@ -155,8 +153,6 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time
         .status_row = undefined,
         .window_cols = undefined,
         .cell_px = choice.cell_px,
-        .period_ns = @intFromFloat(@max(1, @round(std.time.ns_per_s / cfg.present_fps))),
-        .next_present_ns = clock.now(),
         .detailed_stats = cfg.detailed_stats,
         .status_layout = cfg.layout,
         .icons = cfg.icons,
@@ -215,6 +211,7 @@ fn slotLine(buf: *[menu_line_len]u8, key: u8, slot: States.Slot) []const u8 {
 fn audioHeader(buf: *[menu_header_len]u8, a: AudioStatus) []const u8 {
     return switch (a) {
         .on => |s| std.mem.print(buf, "volume {d} %{s}", .{ s.volume, if (s.muted) " · muted" else "" }) catch unreachable,
+        .elsewhere => "the sound plays in another terminal",
         .none => |why| blk: {
             const prefix = "no audio: ";
             const cut = text.utf8Cut(why, buf.len - prefix.len);
@@ -255,28 +252,10 @@ fn setWindow(v: *Viewer, ws: caps.WinSize) void {
     }
 }
 
-fn shouldPresent(p: struct {
-    now: i96,
-    next_present_ns: i96,
-    period_ns: i96,
-    new_frame: bool,
-    on_schedule: bool,
-    forced: bool,
-}) bool {
-    if (p.forced) return true;
-    if (!p.new_frame or p.now < p.next_present_ns) return false;
-    return p.on_schedule or p.now - p.next_present_ns >= p.period_ns;
-}
-
-pub fn nextPresent(next_ns: i96, now: i96, period_ns: i96) i96 {
-    if (now - next_ns >= period_ns) return now + period_ns;
-    return next_ns + period_ns;
-}
-
 pub fn nextDeadline(v: *const Viewer, src_seq: u64, now: i96) ?i96 {
     if (v.force) return now;
     return time.earliest(
-        if (src_seq != v.presented_seq) v.next_present_ns else null,
+        if (src_seq == v.presented_seq) null else now,
         if (v.status_row != null) v.next_status_ns else null,
     );
 }
@@ -332,16 +311,9 @@ fn place(v: *Viewer, src: Source, image: Rect) Layers {
 
 pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     const new_frame = src.seq != v.presented_seq;
-    const dim_wanted = src.view.mode == .tui;
+    const dim_wanted = src.view.mode == .tui and !src.view.watching;
     const dim_changed = if (v.dimmed) |d| d != dim_wanted else false;
-    var present = shouldPresent(.{
-        .now = now,
-        .next_present_ns = v.next_present_ns,
-        .period_ns = v.period_ns,
-        .new_frame = new_frame,
-        .on_schedule = src.on_schedule,
-        .forced = v.force or dim_changed,
-    });
+    var present = new_frame or v.force or dim_changed;
     const image = v.renderer.fitted(src.frame, v.rect, src.aspect);
     const want = v.place(src, image);
     const layers_changed = if (v.drawn) |d| !d.eql(want) else true;
@@ -375,7 +347,6 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
             stats.presented(now);
         }
         v.presented_seq = src.seq;
-        v.next_present_ns = nextPresent(v.next_present_ns, now, v.period_ns);
         v.force = false;
     }
     if (layers_changed) {
@@ -387,7 +358,6 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     v.drawn = want;
     if (status_due) try v.drawStatus(w, src, want.overflow, now);
     try v.flush(stats);
-    if (present) v.present_cost_ns = @max(v.clock.now() - t0, 0);
 }
 
 pub fn backdrop(v: *Viewer, frame: Renderer.Frame, aspect: ?f32, panel: Rect, ws: ?caps.WinSize, stats: *Stats) !void {
@@ -435,7 +405,7 @@ fn drawStatus(v: *Viewer, w: *std.Io.Writer, src: Source, overflow: []const []co
     v.next_status_ns = now + status_period_ns;
     var tmp: [statusline.max_len]u8 = undefined;
     const row_text = statusline.format(&tmp, .{
-        .mode = .fromMode(src.view.mode),
+        .mode = if (src.view.watching) .watching else .fromMode(src.view.mode),
         .flag = src.view.flag,
         .leader = src.view.leader,
         .message = if (overflow.len > 0) overflow else if (src.view.notice) |*n| @as(*const [1][]const u8, n) else &.{},
@@ -445,8 +415,12 @@ fn drawStatus(v: *Viewer, w: *std.Io.Writer, src: Source, overflow: []const []co
         .held_pause = src.view.held_pause,
         .audio = switch (src.audio) {
             .none => .none,
+            .elsewhere => .elsewhere,
             .on => |a| .{ .on = a },
         },
+        .clients = src.clients,
+        .panel_elsewhere = src.panel_elsewhere,
+        .saving = src.saving,
         .icons = v.icons,
     }, v.status_layout, v.window_cols);
     const line = row_text.text;
@@ -474,42 +448,6 @@ fn flush(v: *Viewer, stats: *Stats) !void {
 
 const testing = std.testing;
 const ms = std.time.ns_per_ms;
-
-test "present rule" {
-    const P = struct {
-        fn at(now: i96, new_frame: bool, on_schedule: bool, forced: bool) bool {
-            return shouldPresent(.{ .now = now, .next_present_ns = 100, .period_ns = 50, .new_frame = new_frame, .on_schedule = on_schedule, .forced = forced });
-        }
-    };
-    try testing.expect(P.at(100, true, true, false));
-    try testing.expect(!P.at(99, true, true, false));
-    try testing.expect(!P.at(500, false, true, false));
-    try testing.expect(!P.at(100, true, false, false));
-    try testing.expect(!P.at(149, true, false, false));
-    try testing.expect(P.at(150, true, false, false));
-    try testing.expect(!P.at(500, false, false, false));
-    try testing.expect(P.at(0, false, false, true));
-}
-
-test "a core that can't keep up is still presented" {
-    const period: i96 = 16 * ms;
-    var next: i96 = period;
-    var n: usize = 0;
-    var now: i96 = 0;
-    while (now < 1000 * ms) : (now += ms) {
-        if (shouldPresent(.{ .now = now, .next_present_ns = next, .period_ns = period, .new_frame = true, .on_schedule = false, .forced = false })) {
-            n += 1;
-            next = nextPresent(next, now, period);
-        }
-    }
-    try testing.expect(n >= 28 and n <= 32);
-}
-
-test "present deadlines don't drift or burst" {
-    const p: i96 = 16 * ms;
-    try testing.expectEqual(32 * ms, nextPresent(16 * ms, 17 * ms, p));
-    try testing.expectEqual(1000 * ms + p, nextPresent(16 * ms, 1000 * ms, p));
-}
 
 const TestScreen = @import("../testing/TestScreen.zig");
 
@@ -545,7 +483,6 @@ const Harness = struct {
             .ascii_color = .truecolor,
             .cell_px = .{ .w = 10, .h = 20 },
         }, .{ .custom = .{ .ctx = h, .nowFn = read } }, .{ .ctx = h, .writeFn = write }, .{
-            .present_fps = 60,
             .detailed_stats = detailed,
             .window = .{ .cols = cols, .rows = rows, .px_w = 0, .px_h = 0 },
         });
@@ -585,7 +522,6 @@ fn viewSource(seq: u64, view: Modes.View) Source {
         .frame = .{ .width = 8, .height = 6, .rgb = if (seq >= 2) &test_rgb2 else &test_rgb },
         .seq = seq,
         .aspect = null,
-        .on_schedule = true,
         .status = .{ .rates = .{ .emulated_fps = 60, .presented_fps = 60 }, .speed = .normal, .paused = false, .rebases = 0 },
         .view = view,
         .game = "Test · core 1",
@@ -606,10 +542,8 @@ test "the first update presents; an unchanged frame is not re-sent" {
     try testing.expectEqual(1, h.stats.totals.presented);
     try v.update(testSource(1), &h.stats, 100 * ms);
     try testing.expectEqual(0, h.take().len);
-    try v.update(testSource(2), &h.stats, 5 * ms);
-    try testing.expectEqual(0, h.take().len);
-    try testing.expectEqual(@as(?i96, v.next_present_ns), v.nextDeadline(2, 5 * ms));
-    try v.update(testSource(2), &h.stats, 17 * ms);
+    try testing.expectEqual(@as(?i96, 100 * ms), v.nextDeadline(2, 100 * ms));
+    try v.update(testSource(2), &h.stats, 100 * ms);
     try testing.expectEqual(2, h.stats.totals.presented);
     try testing.expect(h.stats.totals.bytes > 0);
 }
@@ -672,6 +606,18 @@ test "TUI mode dims the picture, game mode restores it; a switch redraws a pause
     try testing.expectEqual(3, h.stats.totals.presented);
     try testing.expectEqual(@as(?bool, false), v.dimmed);
     try testing.expect(std.meta.eql(bright, h.screen.at(5, 20)));
+}
+
+test "watching: the picture isn't dimmed, and the status line says so" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewer(false);
+    defer v.deinit(&h.stats);
+    try v.update(viewSource(1, .{ .mode = .tui, .watching = true, .menu = null, .box = null }), &h.stats, 0);
+    _ = h.take();
+    try testing.expectEqual(@as(?bool, false), v.dimmed);
+    var buf: [512]u8 = undefined;
+    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 12), " watching  Space: menu"));
 }
 
 test "the bottom row is the status line's" {
@@ -845,7 +791,12 @@ test "the audio menu: its header, redrawn when the volume changes; the reason wi
     try testing.expect(contains(h.row(&buf, v.drawn.?.menu.?.rect.row + 1), "no audio: no audio device"));
     try testing.expect(contains(h.row(&buf, 12), "no audio"));
 
-    try v.update(viewSource(1, menu_view), &h.stats, 4);
+    src.audio = .elsewhere;
+    try v.update(src, &h.stats, 4);
+    try testing.expect(contains(h.row(&buf, v.drawn.?.menu.?.rect.row + 1), "the sound plays in"));
+    try testing.expect(contains(h.row(&buf, 12), "audio elsewhere"));
+
+    try v.update(viewSource(1, menu_view), &h.stats, 5);
     try testing.expectEqual(Modes.menu_items.len, v.drawn.?.menu.?.lines.len);
 }
 
@@ -949,23 +900,19 @@ test "resize clears and repaints into the new window; too small draws nothing" {
     try testing.expectEqual(2, h.stats.totals.presented);
 }
 
-test "a present records its encode time and its whole cost" {
+test "a present records its encode and write time" {
     var h: Harness = .{};
     defer h.deinit();
     var v = try h.viewer(false);
     defer v.deinit(&h.stats);
     h.tick = ms;
-    try testing.expectEqual(@as(i96, 0), v.present_cost_ns);
-
     try v.update(testSource(1), &h.stats, h.t);
     try testing.expectEqual(@as(u64, 1 * ms), h.stats.totals.encode_ns);
     try testing.expectEqual(@as(u64, 1 * ms), h.stats.totals.write_ns);
-    try testing.expectEqual(@as(i96, 4 * ms), v.present_cost_ns);
 
     _ = h.take();
     try v.update(testSource(1), &h.stats, h.t);
     try testing.expectEqualStrings("", h.take());
-    try testing.expectEqual(@as(i96, 4 * ms), v.present_cost_ns);
 }
 
 test "the state menus: a header, each slot's time or empty, empty slots faint in the load menu" {
@@ -977,12 +924,12 @@ test "the state menus: a header, each slot's time or empty, empty slots faint in
     const t: i64 = 1_765_000_000;
     slots[2] = .{ .saved = t };
     slots[4] = .unreadable;
-    var load_view: Modes.View = .{ .mode = .tui, .menu = &Modes.state_items, .state_menu = .load, .box = null };
+    var load_view: Modes.View = .{ .mode = .tui, .menu = &Modes.load_items, .state_menu = .load, .box = null };
     var src = viewSource(1, load_view);
     src.slots = &slots;
     try v.update(src, &h.stats, 0);
     const m = v.drawn.?.menu.?;
-    try testing.expectEqual(Modes.state_items.len + 1, m.lines.len);
+    try testing.expectEqual(Modes.load_items.len + 1, m.lines.len);
     var tb: localtime.Buf = undefined;
     var want: [32]u8 = undefined;
     try testing.expectEqualStrings("load state", m.lines[0]);
@@ -990,6 +937,7 @@ test "the state menus: a header, each slot's time or empty, empty slots faint in
     try testing.expectEqualStrings(try std.mem.print(&want, "3  {s}", .{localtime.format(&tb, t)}), m.lines[3]);
     try testing.expectEqualStrings("5  unreadable", m.lines[5]);
     try testing.expectEqualStrings("e  named states…", m.lines[10]);
+    try testing.expectEqualStrings("s  import SRAM…", m.lines[11]);
     for (slots, 1..) |slot, line| try testing.expectEqual(slot == .empty, m.faint.isSet(line));
     try testing.expectEqual(7, m.faint.count());
     const out = h.take();
@@ -999,10 +947,12 @@ test "the state menus: a header, each slot's time or empty, empty slots faint in
     try testing.expect(contains(h.row(&buf, m.rect.row + 1), "load state"));
 
     load_view.state_menu = .save;
+    load_view.menu = &Modes.save_items;
     src = viewSource(1, load_view);
     src.slots = &slots;
     try v.update(src, &h.stats, 1);
     try testing.expectEqualStrings("save state", v.drawn.?.menu.?.lines[0]);
+    try testing.expectEqualStrings("s  export SRAM…", v.drawn.?.menu.?.lines[11]);
     try testing.expectEqual(0, v.drawn.?.menu.?.faint.count());
     try testing.expect(!contains(h.take(), "\x1b[2m"));
 }

@@ -49,6 +49,7 @@ pub const Run = struct {
     status: u32,
     out: std.ArrayList(u8),
     log_text: []u8,
+    terminal_closed: bool,
 
     pub fn deinit(r: *Run, gpa: std.mem.Allocator) void {
         r.out.deinit(gpa);
@@ -94,6 +95,7 @@ const PreparedChild = struct {
     fn deinit(p: *PreparedChild, gpa: std.mem.Allocator) void {
         gpa.free(p.exe);
         if (p.own_runtime) |*own| {
+            own.instances.killAll();
             gpa.free(own.env_entry);
             own.instances.deinit();
         }
@@ -150,16 +152,17 @@ pub fn runTemui(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
 
     var master = glibc_2_28_pty.posix_openpt(@bitCast(@as(u32, @bitCast(c.O{ .ACCMODE = .RDWR, .NOCTTY = true }))));
     if (master < 0) return error.OpenPtFailed;
+    if (c.fcntl(master, c.F.SETFD, @as(c_int, c.FD_CLOEXEC)) != 0) return error.PtyFailed;
     defer if (master >= 0) {
         _ = c.close(master);
     };
     if (glibc_2_28_pty.grantpt(master) != 0 or glibc_2_28_pty.unlockpt(master) != 0) return error.PtyFailed;
     var slave_buf: [128]u8 = undefined;
     const slave = try std.mem.printSentinel(&slave_buf, "{s}", .{glibc_2_28_pty.ptsname(master) orelse return error.PtyFailed}, 0);
-    var log_mark = log_end: {
-        const earlier_runs = try readLog(gpa, spawn.log_path);
-        defer gpa.free(earlier_runs);
-        break :log_end earlier_runs.len;
+    var log_mark = marks: {
+        const earlier_runs: Logs = try .read(gpa, spawn.log_path);
+        defer earlier_runs.deinit(gpa);
+        break :marks earlier_runs.ends();
     };
     const pid = try forkChild(&child, .{ .master = master, .slave = slave, .controlling = controlling });
 
@@ -188,25 +191,25 @@ pub fn runTemui(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
                     _ = c.kill(pid, .KILL);
                     _ = c.waitpid(pid, &status, 0);
                 }
-                const log_text = try readLog(gpa, spawn.log_path);
-                defer gpa.free(log_text);
-                std.debug.print("the act of script step {d} failed: {t}; log:\n{s}\n", .{ next_step - 1, e, log_text });
+                const l: Logs = try .read(gpa, spawn.log_path);
+                defer l.deinit(gpa);
+                std.debug.print("the act of script step {d} failed: {t}; log:\n{s}\nsession's log:\n{s}\n", .{ next_step - 1, e, l.texts[0], l.texts[1] });
                 return e;
             }
         };
         if (acting == null and now() - since > timeout_ns) {
             _ = c.kill(pid, .KILL);
             _ = c.waitpid(pid, &status, 0);
-            const log_text = try readLog(gpa, spawn.log_path);
-            defer gpa.free(log_text);
+            const l: Logs = try .read(gpa, spawn.log_path);
+            defer l.deinit(gpa);
             if (next_step < script.len) {
                 const st = script[next_step];
                 std.debug.print("timed out before script step {d} ({f}), waiting for log \"{s}\" and output \"{f}\"\n", .{
                     next_step, std.ascii.hexEscape(st.bytes, .lower), st.log orelse "", std.ascii.hexEscape(st.out orelse "", .lower),
                 });
             } else std.debug.print("timed out waiting for the exit\n", .{});
-            std.debug.print("pty output since the last step:\n{f}\nlog since the last step:\n{s}\n", .{
-                std.ascii.hexEscape(out.items[out_mark orelse 0 ..], .lower), log_text[@min(log_mark, log_text.len)..],
+            std.debug.print("pty output since the last step:\n{f}\nlog since the last step:\n{s}\nsession's log since the last step:\n{s}\n", .{
+                std.ascii.hexEscape(out.items[out_mark orelse 0 ..], .lower), l.since(log_mark, 0), l.since(log_mark, 1),
             });
             return error.Timeout;
         }
@@ -214,12 +217,12 @@ pub fn runTemui(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
         if (!exited and acting == null and next_step < script.len) if (out_mark) |om| {
             const st = script[next_step];
             const out_ok = if (st.out) |want| std.mem.find(u8, out.items[om..], want) != null else true;
-            const log_now: ?[]u8 = if (out_ok) try readLog(gpa, spawn.log_path) else null;
-            defer if (log_now) |l| gpa.free(l);
-            const log_ok = if (log_now) |l| if (st.log) |want| std.mem.find(u8, l[@min(log_mark, l.len)..], want) != null else true else false;
+            const log_now: ?Logs = if (out_ok) try .read(gpa, spawn.log_path) else null;
+            defer if (log_now) |l| l.deinit(gpa);
+            const log_ok = if (log_now) |l| if (st.log) |want| l.hasSince(log_mark, want) else true else false;
             if (out_ok and log_ok) {
                 out_mark = out.items.len;
-                log_mark = log_now.?.len;
+                log_mark = log_now.?.ends();
                 if (c.write(master, st.bytes.ptr, st.bytes.len) != @as(isize, @intCast(st.bytes.len))) return error.WriteFailed;
                 if (st.signal) |sig| _ = c.kill(pid, sig);
                 if (st.hangup != .none) {
@@ -268,8 +271,57 @@ pub fn runTemui(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
         return error.ScriptNotFinished;
     }
 
-    return .{ .status = @bitCast(status), .out = out, .log_text = try readLog(gpa, spawn.log_path) };
+    if (child.own_runtime) |*own| own.instances.waitForNone() catch |err| {
+        const l: Logs = try .read(gpa, spawn.log_path);
+        defer l.deinit(gpa);
+        std.debug.print("temui left a session behind; log:\n{s}\nsession's log:\n{s}\n", .{ l.texts[0], l.texts[1] });
+        return err;
+    };
+    const logs: Logs = try .read(gpa, spawn.log_path);
+    defer logs.deinit(gpa);
+    return .{
+        .status = @bitCast(status),
+        .out = out,
+        .log_text = try std.mem.concat(gpa, u8, &logs.texts),
+        .terminal_closed = master < 0 or isHungUp(master),
+    };
 }
+
+fn isHungUp(master: c_int) bool {
+    var pfd = [1]c.pollfd{.{ .fd = master, .events = c.POLL.IN, .revents = 0 }};
+    return c.poll(&pfd, 1, 0) == 1 and pfd[0].revents & c.POLL.HUP != 0;
+}
+
+const Logs = struct {
+    texts: [2][]u8,
+
+    const Marks = [2]usize;
+
+    fn read(gpa: std.mem.Allocator, client_log: []const u8) !Logs {
+        const client = try readLog(gpa, client_log);
+        errdefer gpa.free(client);
+        const path = try gpa.print("{s}.session", .{client_log});
+        defer gpa.free(path);
+        return .{ .texts = .{ client, try readLog(gpa, path) } };
+    }
+
+    fn deinit(l: *const Logs, gpa: std.mem.Allocator) void {
+        for (l.texts) |t| gpa.free(t);
+    }
+
+    fn ends(l: *const Logs) Marks {
+        return .{ l.texts[0].len, l.texts[1].len };
+    }
+
+    fn since(l: *const Logs, marks: Marks, i: usize) []const u8 {
+        return l.texts[i][@min(marks[i], l.texts[i].len)..];
+    }
+
+    fn hasSince(l: *const Logs, marks: Marks, want: []const u8) bool {
+        for (0..l.texts.len) |i| if (std.mem.find(u8, l.since(marks, i), want) != null) return true;
+        return false;
+    }
+};
 
 fn readLog(gpa: std.mem.Allocator, path: []const u8) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(testing.io, path, gpa, .limited(4 << 20)) catch |err| switch (err) {

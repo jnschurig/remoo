@@ -34,6 +34,7 @@ pub const Config = keyname.Reserved;
 
 pub const Effect = union(enum) {
     redraw,
+    check: []const u8,
     save: []const u8,
     load: []const u8,
     delete: []const u8,
@@ -170,7 +171,7 @@ gpa: Allocator,
 config: Config,
 is_open: bool = false,
 mode: common.StateDir = .load,
-exists: Exists = undefined,
+exists: ?Exists = null,
 context: Context = .list,
 overlay: ?Overlay = null,
 entries: []Entry = &.{},
@@ -195,7 +196,7 @@ pub fn deinit(x: *Explorer) void {
     x.endCycle();
 }
 
-pub fn open(x: *Explorer, mode: common.StateDir, listing: []Entry, exists: Exists, out: *Effects) Allocator.Error!void {
+pub fn open(x: *Explorer, mode: common.StateDir, listing: []Entry, exists: ?Exists, out: *Effects) Allocator.Error!void {
     x.dropEntries();
     x.entries = listing;
     x.is_open = true;
@@ -545,7 +546,13 @@ fn saveTyped(x: *Explorer, out: *Effects) void {
     const n = x.name.items;
     out.push(.redraw);
     if (names.validate(n)) |p| return x.msg.set("{s}", .{p.message()});
-    if (x.exists.call(n)) return x.openConfirm(.{ .kind = .overwrite, .entry = null }, out);
+    const exists = x.exists orelse return out.push(.{ .check = n });
+    x.checked(exists.call(n), out);
+}
+
+pub fn checked(x: *Explorer, there: bool, out: *Effects) void {
+    const n = x.name.items;
+    if (there) return x.openConfirm(.{ .kind = .overwrite, .entry = null }, out);
     log.info("explorer: save '{s}'", .{n});
     out.push(.{ .save = n });
     x.close(out);
@@ -707,6 +714,7 @@ fn expectEffects(want: []const Effect, got: []const Effect) !void {
     for (want, got) |w, g| {
         try testing.expectEqual(std.meta.activeTag(w), std.meta.activeTag(g));
         switch (w) {
+            .check => |n| try testing.expectEqualStrings(n, g.check),
             .save => |n| try testing.expectEqualStrings(n, g.save),
             .load => |n| try testing.expectEqualStrings(n, g.load),
             .delete => |n| try testing.expectEqualStrings(n, g.delete),
@@ -830,6 +838,29 @@ test "save mode: an existing name asks first; the filesystem decides which names
     _ = try h.named(.enter);
     try testing.expectEqualStrings("Overwrite 'ALPHA'?", try h.confirmText());
     try expectEffects(&.{ .redraw, .{ .save = "ALPHA" }, .closed }, try h.named(.enter));
+}
+
+test "save mode: a host that has to ask whether the name is there answers later" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    for ([_]bool{ true, false }) |there| {
+        h.out.clear();
+        try h.x.open(.save, try Harness.listing(&.{}), null, &h.out);
+        try h.typeText("boss");
+        const asked = try h.named(.enter);
+        try testing.expectEqualStrings("boss", asked[asked.len - 1].check);
+        try testing.expect(h.x.is_open and h.x.overlay == null);
+        h.out.clear();
+        h.x.checked(there, &h.out);
+        if (there) {
+            try testing.expect(h.x.overlay.? == .confirm);
+            _ = try h.named(.enter);
+        }
+        try testing.expect(!h.x.is_open);
+        try testing.expectEqualStrings("boss", for (h.out.slice()) |e| {
+            if (e == .save) break e.save;
+        } else "");
+    }
 }
 
 test "save mode: names are refused at typing time with the reason, and checked at Enter" {

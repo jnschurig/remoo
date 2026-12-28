@@ -1,0 +1,2 @@
+{"type":"delay","optimize":"fast","through":"play","audio":false,"device_opened":false,"rounds":5,"presses":500,"min_ms":0.357125,"median_ms":9.581167,"p95_ms":16.69875,"max_ms":18.507167,"round_median_min_ms":9.537583,"round_median_max_ms":9.726083}
+{"type":"delay","optimize":"fast","through":"play","audio":true,"device_opened":true,"rounds":5,"presses":500,"min_ms":0.530167,"median_ms":9.743125,"p95_ms":16.788916,"max_ms":18.624375,"round_median_min_ms":8.799666,"round_median_max_ms":9.825583}

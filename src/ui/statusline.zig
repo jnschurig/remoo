@@ -14,6 +14,10 @@ pub const Label = enum {
     tui,
     controls,
     states,
+    sram,
+    sessions,
+    watching,
+    empty,
 
     pub fn fromMode(m: common.Mode) Label {
         return switch (m) {
@@ -26,6 +30,8 @@ pub const Label = enum {
 pub const Component = enum {
     mode,
     flags,
+    clients,
+    saving,
     audio,
     hint,
     game,
@@ -41,9 +47,9 @@ pub const Layout = struct {
 };
 
 pub const default_layout: Layout = .{
-    .left = &.{ .mode, .flags, .hint },
+    .left = &.{ .mode, .flags, .clients, .hint },
     .center = &.{ .game, .detailed_stats },
-    .right = &.{ .audio, .basic_stats },
+    .right = &.{ .saving, .audio, .basic_stats },
 };
 
 pub const browser_layout: Layout = .{
@@ -58,11 +64,25 @@ pub const Icons = enum { ascii, nerdfont };
 
 const volume_icon = "\u{F057E}";
 const mute_icon = "\u{F0581}";
+const saving_icon = "\u{F0193}";
+const not_saving_icon = "\u{F1643}";
 
 pub const Audio = union(enum) {
     hidden,
     none,
+    elsewhere,
     on: Volume,
+};
+
+pub const Saving = enum {
+    unsaid,
+    progress,
+    off,
+
+    pub fn of(sram: ?bool, state: bool) Saving {
+        if (sram == false) return .off;
+        return if (state) .progress else .unsaid;
+    }
 };
 
 pub const Volume = struct { volume: u8, muted: bool };
@@ -77,6 +97,9 @@ pub const State = struct {
     stats: ?stats_line.State = null,
     held_pause: bool = false,
     audio: Audio = .hidden,
+    clients: u32 = 0,
+    panel_elsewhere: bool = false,
+    saving: Saving = .unsaid,
     icons: Icons = .ascii,
     counts: ?Counts = null,
 };
@@ -89,10 +112,13 @@ const component_sep = "  ";
 
 pub const Range = struct { start: usize, end: usize };
 
+pub const Look = enum { alert, strike, warning };
+
+const Spans = std.EnumArray(Look, ?Range);
+
 pub const Row = struct {
     text: []const u8,
-    alert: ?Range = null,
-    strike: ?Range = null,
+    spans: Spans = .initFill(null),
 };
 
 pub fn format(buf: *[max_len]u8, st: State, layout: Layout, cols: u32) Row {
@@ -110,14 +136,12 @@ pub fn format(buf: *[max_len]u8, st: State, layout: Layout, cols: u32) Row {
 
 const Segment = struct {
     text: []const u8,
-    alert: ?Range = null,
-    strike: ?Range = null,
+    spans: Spans,
 };
 
 fn segment(buf: *[seg_cap]u8, st: State, list: []const Component) Segment {
     var w: std.Io.Writer = .fixed(buf);
-    var alert: ?Range = null;
-    var strike: ?Range = null;
+    var spans: Spans = .initFill(null);
     for (list) |c| {
         var tmp: [seg_cap]u8 = undefined;
         var tw: std.Io.Writer = .fixed(&tmp);
@@ -126,12 +150,19 @@ fn segment(buf: *[seg_cap]u8, st: State, list: []const Component) Segment {
         if (w.end > 0) _ = text.writeCleanFit(&w, component_sep, seg_cap);
         const start = w.end;
         _ = text.writeCleanFit(&w, tw.buffered(), seg_cap);
-        if (c == .flags and st.flag == .game_disabled and w.end > start) alert = .{ .start = start, .end = w.end };
-        const lead = mutePrefix(st.icons).len;
-        if (c == .audio and st.audio == .on and st.audio.on.muted and w.end > start + lead)
-            strike = .{ .start = start + lead, .end = w.end };
+        const look, const lead = lookOf(st, c) orelse continue;
+        if (w.end > start + lead) spans.set(look, .{ .start = start + lead, .end = w.end });
     }
-    return .{ .text = w.buffered(), .alert = alert, .strike = strike };
+    return .{ .text = w.buffered(), .spans = spans };
+}
+
+fn lookOf(st: State, c: Component) ?struct { Look, usize } {
+    return switch (c) {
+        .flags => if (st.flag == .game_disabled) .{ .alert, 0 } else null,
+        .saving => if (st.saving == .off) .{ .warning, 0 } else null,
+        .audio => if (st.audio == .on and st.audio.on.muted) .{ .strike, mutePrefix(st.icons).len } else null,
+        else => null,
+    };
 }
 
 fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Error!void {
@@ -144,15 +175,32 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .path => "PATH",
             .controls => "CONTROLS",
             .states => "STATES",
+            .sram => "SRAM",
+            .sessions => "SESSIONS",
+            .watching => "watching",
+            .empty => "TUI",
         }),
         .flags => try w.writeAll(switch (st.flag) {
             .none => "",
             .legacy => "LEGACY",
             .game_disabled => "GAME MODE DISABLED",
         }),
+        .clients => if (st.clients > 1) try w.print("{d} clients", .{st.clients}),
+        .saving => try w.writeAll(switch (st.saving) {
+            .unsaid => "",
+            .progress => switch (st.icons) {
+                .ascii => "autosave",
+                .nerdfont => saving_icon,
+            },
+            .off => switch (st.icons) {
+                .ascii => "no autosave",
+                .nerdfont => not_saving_icon,
+            },
+        }),
         .audio => switch (st.audio) {
             .hidden => {},
             .none => try w.writeAll("no audio"),
+            .elsewhere => try w.writeAll("audio elsewhere"),
             .on => |a| try w.print("{s}{d}%", .{ if (a.muted) mutePrefix(st.icons) else volumePrefix(st.icons), a.volume }),
         },
         .hint => if (st.message.len > 0) {
@@ -163,11 +211,14 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
                 _ = try text.writeEscaped(w, line, std.math.maxInt(usize), .{ .plain = true });
                 first = false;
             }
+        } else if (st.panel_elsewhere) {
+            try w.writeAll("a panel is open elsewhere");
         } else switch (st.mode) {
-            .tui => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
+            .tui, .watching => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
+            .empty => try w.print("e: ROM browser  ?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
-            .controls, .states => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
-            .game, .search, .path => {},
+            .controls, .states, .sessions => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
+            .game, .search, .path, .sram => {},
         },
         .game => if (!st.detailed) {
             _ = try text.writeEscaped(w, st.game, std.math.maxInt(usize), .{ .plain = true });
@@ -200,30 +251,38 @@ pub fn draw(w: *std.Io.Writer, at: u32, row: Row, basic_color: bool) std.Io.Writ
     try sgr.cup(w, at, 1);
     const style = boxes.style(basic_color);
     try w.writeAll(style);
-    const Span = struct { r: Range, on: []const u8, off: []const u8, restyle: bool };
-    var spans: [2]Span = undefined;
-    var n: usize = 0;
-    if (row.alert) |r| {
-        spans[n] = .{ .r = r, .on = sgr.reset ++ sgr.alert_style, .off = sgr.reset, .restyle = true };
-        n += 1;
-    }
-    if (row.strike) |r| {
-        spans[n] = .{ .r = r, .on = sgr.strike, .off = sgr.no_strike, .restyle = false };
-        n += 1;
-    }
-    if (n == 2 and spans[1].r.start < spans[0].r.start) std.mem.swap(Span, &spans[0], &spans[1]);
     var pos: usize = 0;
-    for (spans[0..n]) |s| {
-        std.debug.assert(pos <= s.r.start);
-        try w.writeAll(line[pos..s.r.start]);
-        try w.writeAll(s.on);
-        try w.writeAll(line[s.r.start..s.r.end]);
-        try w.writeAll(s.off);
-        if (s.restyle) try w.writeAll(style);
-        pos = s.r.end;
+    while (nextSpan(&row.spans, pos)) |next| {
+        const look, const r = next;
+        try w.writeAll(line[pos..r.start]);
+        try w.writeAll(switch (look) {
+            .alert => sgr.reset ++ sgr.alert_style,
+            .strike => sgr.strike,
+            .warning => if (basic_color) "" else sgr.warning_fg,
+        });
+        try w.writeAll(line[r.start..r.end]);
+        switch (look) {
+            .alert => {
+                try w.writeAll(sgr.reset);
+                try w.writeAll(style);
+            },
+            .strike => try w.writeAll(sgr.no_strike),
+            .warning => if (!basic_color) try w.writeAll(style),
+        }
+        pos = r.end;
     }
     try w.writeAll(line[pos..]);
     try w.writeAll(sgr.reset);
+}
+
+fn nextSpan(spans: *const Spans, from: usize) ?struct { Look, Range } {
+    var first: ?struct { Look, Range } = null;
+    for (std.enums.values(Look)) |look| {
+        const r = spans.get(look) orelse continue;
+        if (r.start < from) continue;
+        if (first == null or r.start < first.?[1].start) first = .{ look, r };
+    }
+    return first;
 }
 
 fn compose(w: *std.Io.Writer, left: Segment, center: Segment, right: Segment, cols: u32, row: *Row) !void {
@@ -261,8 +320,7 @@ fn compose(w: *std.Io.Writer, left: Segment, center: Segment, right: Segment, co
 fn put(w: *std.Io.Writer, seg: Segment, max_cells: usize, row: *Row) !usize {
     const base = w.end;
     const cells = try text.writeClean(w, seg.text, max_cells);
-    if (shift(seg.alert, base, w.end)) |r| row.alert = r;
-    if (shift(seg.strike, base, w.end)) |r| row.strike = r;
+    for (std.enums.values(Look)) |look| if (shift(seg.spans.get(look), base, w.end)) |r| row.spans.set(look, r);
     return cells;
 }
 
@@ -298,8 +356,8 @@ fn expectRow(want: []const u8, st: State, cols: u32) !void {
     const got = format(&buf, st, default_layout, cols);
     try testing.expectEqualStrings(want, got.text);
     try testing.expectEqual(@min(cols, max_cols), text.width(got.text));
-    if (st.flag != .game_disabled) try testing.expectEqual(@as(?Range, null), got.alert);
-    if (!muted(st.audio)) try testing.expectEqual(@as(?Range, null), got.strike);
+    if (st.flag != .game_disabled) try testing.expectEqual(@as(?Range, null), got.spans.get(.alert));
+    if (!muted(st.audio)) try testing.expectEqual(@as(?Range, null), got.spans.get(.strike));
 }
 
 fn muted(a: Audio) bool {
@@ -311,12 +369,12 @@ fn audioOn(volume: u8, is_muted: bool) Audio {
 }
 
 fn alertText(row: Row) ?[]const u8 {
-    const a = row.alert orelse return null;
+    const a = row.spans.get(.alert) orelse return null;
     return row.text[a.start..a.end];
 }
 
 fn strikeText(row: Row) ?[]const u8 {
-    const r = row.strike orelse return null;
+    const r = row.spans.get(.strike) orelse return null;
     return row.text[r.start..r.end];
 }
 
@@ -352,12 +410,12 @@ test "the audio item: its four states, just before the stats" {
         const tail = try std.mem.print(&tail_buf, "  {s}  60.0 fps · 1× ", .{c.item});
         try testing.expect(std.mem.endsWith(u8, row.text, tail));
         try testing.expect(std.mem.startsWith(u8, row.text, " GAME    "));
-        try testing.expectEqual(@as(?Range, null), row.alert);
+        try testing.expectEqual(@as(?Range, null), row.spans.get(.alert));
         if (c.struck) |want| {
             const at = row.text.len - tail.len + 2 + "mute ".len;
-            try testing.expectEqual(@as(?Range, .{ .start = at, .end = at + want.len }), row.strike);
+            try testing.expectEqual(@as(?Range, .{ .start = at, .end = at + want.len }), row.spans.get(.strike));
             try testing.expectEqualStrings(want, strikeText(row).?);
-        } else try testing.expectEqual(@as(?Range, null), row.strike);
+        } else try testing.expectEqual(@as(?Range, null), row.spans.get(.strike));
     }
     try expectRow(
         " TUI  LEGACY  Space: menu  Super Metroid · Snes9x 1.63    mute 80%  60.0 fps · 1× ",
@@ -370,9 +428,9 @@ test "the audio item beside the GAME MODE DISABLED alert" {
     var buf: [max_len]u8 = undefined;
     const row = format(&buf, .{ .mode = .tui, .flag = .game_disabled, .audio = audioOn(60, true), .game = game, .stats = steady }, default_layout, 100);
     try testing.expectEqualStrings("GAME MODE DISABLED", alertText(row).?);
-    try testing.expectEqual(@as(?Range, .{ .start = 6, .end = 24 }), row.alert);
+    try testing.expectEqual(@as(?Range, .{ .start = 6, .end = 24 }), row.spans.get(.alert));
     try testing.expectEqualStrings("60%", strikeText(row).?);
-    try testing.expect(row.alert.?.end < row.strike.?.start);
+    try testing.expect(row.spans.get(.alert).?.end < row.spans.get(.strike).?.start);
 }
 
 test "the audio item on narrow windows: the stats go first, then the item, cutting its strike" {
@@ -389,10 +447,10 @@ test "the audio item on narrow windows: the stats go first, then the item, cutti
     try testing.expectEqualStrings("6", strikeText(row).?);
     row = format(&buf, st, default_layout, 13);
     try testing.expectEqualStrings(" GAME  mute  ", row.text);
-    try testing.expectEqual(@as(?Range, null), row.strike);
+    try testing.expectEqual(@as(?Range, null), row.spans.get(.strike));
     row = format(&buf, st, default_layout, 8);
     try testing.expectEqualStrings(" GAME   ", row.text);
-    try testing.expectEqual(@as(?Range, null), row.strike);
+    try testing.expectEqual(@as(?Range, null), row.spans.get(.strike));
 }
 
 test "the browser's layout never shows the audio item" {
@@ -400,8 +458,64 @@ test "the browser's layout never shows the audio item" {
     for ([_]Audio{ .hidden, .none, audioOn(60, false), audioOn(60, true) }) |a| {
         const row = format(&buf, .{ .mode = .browse, .audio = a, .counts = .{ .shown = 12, .total = 40 } }, browser_layout, 40);
         try testing.expectEqualStrings(" BROWSE  ?: help  Space: menu     12/40 ", row.text);
-        try testing.expectEqual(@as(?Range, null), row.strike);
+        try testing.expectEqual(@as(?Range, null), row.spans.get(.strike));
     }
+}
+
+test "several clients are counted after the mode, one isn't" {
+    var st: State = .{ .mode = .game, .clients = 1, .stats = steady };
+    try expectRow(" GAME                  60.0 fps · 1× ", st, 37);
+    st.clients = 2;
+    try expectRow(" GAME  2 clients       60.0 fps · 1× ", st, 37);
+    st.mode = .watching;
+    st.clients = 12;
+    try expectRow(" watching  12 clients  Space: menu  60 ", st, 39);
+}
+
+test "a panel open in another terminal, until there is a message" {
+    var st: State = .{ .mode = .tui, .panel_elsewhere = true, .stats = steady };
+    try expectRow(" TUI  a panel is open elsewhere  60.0 fps · 1× ", st, 47);
+    st.message = &.{"Saved slot 3"};
+    try expectRow(" TUI  Saved slot 3               60.0 fps · 1× ", st, 47);
+}
+
+test "sound that plays in another terminal" {
+    try expectRow(" GAME  audio elsewhere  60.0 fps · 1× ", .{ .mode = .game, .audio = .elsewhere, .stats = steady }, 38);
+}
+
+test "automatic saving: off in red, on in the text's color, and nothing when only SRAM is saved" {
+    const cases = [_]struct { ?bool, bool, Saving }{
+        .{ true, true, .progress },
+        .{ null, true, .progress },
+        .{ true, false, .unsaid },
+        .{ null, false, .unsaid },
+        .{ false, false, .off },
+        .{ false, true, .off },
+    };
+    for (cases) |c| try testing.expectEqual(c[2], Saving.of(c[0], c[1]));
+
+    const warned = comptime sgr.warning_fg ++ "{s}" ++ boxes.style(false);
+    for ([_]Icons{ .ascii, .nerdfont }) |icons| for ([_]Saving{ .progress, .off }) |saving| {
+        const item = switch (saving) {
+            .unsaid => unreachable,
+            .progress => if (icons == .ascii) "autosave" else saving_icon,
+            .off => if (icons == .ascii) "no autosave" else not_saving_icon,
+        };
+        var buf: [max_len]u8 = undefined;
+        const row = format(&buf, .{ .mode = .game, .saving = saving, .icons = icons, .audio = audioOn(60, true) }, default_layout, 40);
+        var want: [64]u8 = undefined;
+        try testing.expect(std.mem.endsWith(u8, row.text, try std.mem.print(&want, "  {s}  {s}60% ", .{ item, mutePrefix(icons) })));
+        try testing.expectEqual(40, text.width(row.text));
+        for ([_]bool{ false, true }) |basic_color| {
+            var out: [2 * max_len]u8 = undefined;
+            var w: std.Io.Writer = .fixed(&out);
+            try draw(&w, 12, row, basic_color);
+            const red = saving == .off and !basic_color;
+            try testing.expectEqual(red, std.mem.find(u8, w.buffered(), try std.mem.print(&want, warned, .{item})) != null);
+            try testing.expectEqual(red, std.mem.find(u8, w.buffered(), sgr.warning_fg) != null);
+            try testing.expect(std.mem.find(u8, w.buffered(), sgr.strike ++ "60%" ++ sgr.no_strike) != null);
+        }
+    };
 }
 
 test "draw: the strike keeps the line's style; with the alert, both in order" {
@@ -527,7 +641,7 @@ test "game input disabled: the flag and its alert range" {
     var row = format(&buf, st, default_layout, 80);
     try testing.expect(std.mem.startsWith(u8, row.text, " TUI  GAME MODE DISABLED  Space: menu  Super Metroid"));
     try testing.expectEqualStrings("GAME MODE DISABLED", alertText(row).?);
-    try testing.expectEqual(@as(?Range, .{ .start = 6, .end = 24 }), row.alert);
+    try testing.expectEqual(@as(?Range, .{ .start = 6, .end = 24 }), row.spans.get(.alert));
     row = format(&buf, st, default_layout, 40);
     try testing.expectEqualStrings(" TUI  GAME MODE DISABLED  Space: menu   ", row.text);
     try testing.expectEqualStrings("GAME MODE DISABLED", alertText(row).?);
@@ -535,7 +649,7 @@ test "game input disabled: the flag and its alert range" {
     try testing.expectEqualStrings(" TUI  GAME MODE", row.text);
     try testing.expectEqualStrings("GAME MODE", alertText(row).?);
     row = format(&buf, st, default_layout, 5);
-    try testing.expectEqual(@as(?Range, null), row.alert);
+    try testing.expectEqual(@as(?Range, null), row.spans.get(.alert));
     const layout: Layout = .{ .left = &.{.basic_stats}, .center = &.{}, .right = &.{ .mode, .flags } };
     row = format(&buf, st, layout, 50);
     try testing.expectEqualStrings("GAME MODE DISABLED", alertText(row).?);
@@ -555,7 +669,7 @@ test "Nerd Font icons: the audio item, its strike after the icon, one cell each"
     var row = format(&buf, .{ .mode = .game, .audio = audioOn(60, false), .icons = .nerdfont }, default_layout, 13);
     try testing.expectEqualStrings(" GAME  " ++ volume_icon ++ " 60% ", row.text);
     try testing.expectEqual(13, text.width(row.text));
-    try testing.expectEqual(@as(?Range, null), row.strike);
+    try testing.expectEqual(@as(?Range, null), row.spans.get(.strike));
     row = format(&buf, .{ .mode = .game, .audio = audioOn(60, true), .icons = .nerdfont }, default_layout, 13);
     try testing.expectEqualStrings(" GAME  " ++ mute_icon ++ " 60% ", row.text);
     try testing.expectEqualStrings("60%", strikeText(row).?);

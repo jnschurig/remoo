@@ -26,13 +26,15 @@ const Rig = struct {
     fn initWith(r: *Rig, path: Modes.Path, mapping: ?*const map.Mapping) void {
         r.* = .{ .engine = undefined, .modes = undefined };
         r.engine = .init(r.fc.clock(), .{ .paused = true });
-        r.modes = .init(.{ .path = path, .paused = true });
+        r.modes = .init(.{ .path = path });
         if (mapping) |m| r.modes.config.mapping = m;
     }
 
     fn apply(r: *Rig) void {
         for (r.fx.slice()) |e| switch (e) {
             .engine => |cmd| r.engine.apply(cmd, r.fc.t),
+            .hold => |in| r.engine.client_input[in.port] = in.buttons,
+            .set_mode => r.engine.client_input = @splat(@splat(false)),
             else => {},
         };
         r.fx.clear();
