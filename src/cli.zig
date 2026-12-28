@@ -805,9 +805,10 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\                          or --emulation.speed=2 (keys below)
         \\
         \\Browser (bare 'temui' in a terminal; prints this help elsewhere):
-        \\Browse directories and launch a ROM. It starts in the directory a ROM
-        \\was last launched from, else roms.dir, else the working directory; ~ goes
-        \\to roms.dir. Press ? for its keys.
+        \\It opens on an empty screen: e browses directories to launch a ROM, and
+        \\Space q b lists the running sessions. The ROM browser starts in the directory
+        \\a ROM was last launched from, else roms.dir, else the working directory;
+        \\~ goes to roms.dir. Press ? for its keys.
         \\      --core <name|path>  The core for every launch (default: the system for
         \\                          the ROM's extension; offers to install a missing one)
         \\      --speed, --present-fps, --overlay, --no-audio, --keyboard, --mode-key
@@ -844,8 +845,8 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  Saves: Space s / Space l, then 1-9 (a slot), e (named states) or
         \\         s (export SRAM to a file, import it from one);
         \\         Ctrl-S / Ctrl-L quick save and load (--input.quick_save, quick_load)
-        \\  Quit:  Space q, or Ctrl-C: at once while a resume state is written
-        \\         (saves.resume), else Space q q (or Enter), or Ctrl-C twice.
+        \\  Quit:  Space q, then q (quit temui), x (end the session), d (detach: it
+        \\         keeps running) or b (the session browser); or Ctrl-C twice.
         \\         Stuck: Ctrl-C twice quits (exit 130).
         \\  Space is the leader (--input.leader): it opens the menu in every mode.
         \\Game input needs key releases: the kitty keyboard protocol (Ghostty, kitty,
@@ -1563,7 +1564,7 @@ test "browse: play-only and run-only options are refused, naming the command" {
 }
 
 test "usage documents the browser" {
-    try expectUsageHas(&.{ "Usage: temui [--core <name|path>] [browser options]", "Browser (bare 'temui'", "last launched from, else roms.dir, else the working directory", "Press ? for its keys" });
+    try expectUsageHas(&.{ "Usage: temui [--core <name|path>] [browser options]", "Browser (bare 'temui'", "last launched from, else roms.dir, else the working directory;", "Press ? for its keys" });
 }
 
 fn expectNames(c: *const Core, want: []const []const u8) !void {

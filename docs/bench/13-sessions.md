@@ -63,6 +63,17 @@ Each cell is one `play` of the test core with silent samples. The first 10 s don
 | Test core, silent samples | 36001 | 60.00 | 0 | 0 | 36 to 37 ms | 37.0 ms | 37.0 ms |
 | snes9x, Final Fantasy III, volume 0 | 36060 | 60.10 | 0 | 0 | 36 to 38 ms | 37.0 ms | 36.9 ms |
 
+### By ear
+
+The same script on 2026-12-28 in Rex 1.1.0-preview.3 with the kitty renderer, one run at a time, with James listening. **No crackle or gaps in either.**
+
+| Core | Device | Frames | Time | fps | Underruns | Overruns | Delay after 10 s | First minute | Last minute |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| Test core, 440 Hz tone | Pixel USB-C earbuds, then another | 22496 | 375 s | 60.00 | 0 | 82 | 35 to 66 ms | 37.0 ms | 37.0 ms |
+| snes9x, Final Fantasy III, played | External headphones | 36060 | 600 s | 60.10 | 0 | 0 | 36 to 38 ms | 37.0 ms | 37.0 ms |
+
+The tone was stopped after 375 s. macOS moved its sound to another device twice, 13 s apart, about three minutes in. All 82 overruns and the 66 ms fall in those seconds: sound kept arriving while no device took it. The delay was back at 37 ms 5 s after the second move, by the client's own correction.
+
 ## The control server
 
 `temui-bench control` [before](13-data/control-before.txt) and [after](13-data/control-after.txt), for the check that a session nobody watches costs nothing extra. Time per frame against a run with no server, median of 5 rounds:

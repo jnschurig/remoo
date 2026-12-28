@@ -3,7 +3,8 @@
 A single-binary, dependency-free, terminal-based [libretro](https://www.libretro.com/) frontend, written in Zig.
 
 - Play SNES, NES and Game Boy games in your terminal, using kitty graphics where the terminal supports it and half-block or ASCII rendering everywhere else.
-- Run headless instances that can be attached, detached, sped up, slowed down, and scripted by bots and agents over a local control socket.
+- Detach a game and come back to it, or show and play it in several terminals at once.
+- Run headless instances that bots and agents can speed up, slow down and script over a local control socket.
 
 The name combines **TUI** (terminal user interface) and **emu** (emulator).
 
@@ -19,13 +20,13 @@ Everything else happens in the terminal:
 - **Input:** the keyboard (via the kitty keyboard protocol where available, or the Windows console) and gamepads.
 - **Audio:** audio plays through the system's sound output, with no extra libraries to install.
 - **Modes:** in game mode, every key goes to the game. A mode key switches to TUI mode, which uses vim-style keys and a Space-leader menu. Running `temui` with no arguments opens an empty screen, where `e` opens a searchable ROM browser.
-- **Instances:** each game runs as its own process, either in your terminal or headless in the background, and you can attach to it later. There is no daemon. Scripts and AI agents can drive any instance through a versioned JSON protocol over a local socket.
+- **Sessions:** each game runs in a background process of its own, and your terminal shows it. You can detach it, leave it running and attach to it later (see [Sessions](#sessions)). There is no daemon. Scripts and AI agents can drive any instance through a versioned JSON protocol over a local socket.
 
 It ships as one binary for Linux, macOS and Windows on x86_64 and aarch64, with nothing else to install.
 
 ## Status
 
-Pre-alpha: temui can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Browsing ROMs](#browsing-roms)), and play a game in the terminal with the keyboard and sound (see [Playing a game](#playing-a-game)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The browser offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
+Pre-alpha: temui can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Browsing ROMs](#browsing-roms)), and play a game in the terminal with the keyboard and sound (see [Playing a game](#playing-a-game)). It can detach a game, attach to it again, and show it in several terminals (see [Sessions](#sessions)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The browser offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
 
 - [Architecture decisions](docs/decisions.md): what was chosen and why (D1–D15).
 - [Roadmap](docs/roadmap.md): ordered work items, each with a seed prompt in [`docs/roadmap/`](docs/roadmap/).
@@ -125,7 +126,7 @@ Browsing, launching, switching between snes9x and gambatte in one process, insta
 
 ## Playing a game
 
-`temui play` loads a core and a ROM and draws the game in the current terminal, using the renderer `temui detect` would pick, and plays its sound on the system's default output device. At 1× emulation is paced by the audio buffer (about 64 ms of it, set by `audio.buffer_ms`), so it follows the sound card's clock and never crackles from drift; paused, at other speeds, or with no audio, a wall-clock timer paces it. Drawing is decoupled from emulation, so at high speed temui emulates every frame but draws at most `--present-fps` of them.
+`temui play` loads a core and a ROM and draws the game in the current terminal, using the renderer `temui detect` would pick, and plays its sound on the system's default output device. A wall-clock timer paces the game, and the sound's rate is corrected by a tiny amount so that it neither drifts nor crackles; about 24 ms of it is kept buffered (`audio.buffer_ms`). Each frame is drawn as soon as it has run. Drawing is decoupled from emulation, so at high speed temui emulates every frame but draws at most `--present-fps` of them.
 
 ```sh
 temui play game.sfc                       # the installed core for .sfc (snes)
@@ -140,7 +141,7 @@ temui play testdata/testcore.rom --core zig-out/lib/temui_test_libretro.dylib --
 | `--speed <x>` | Starting speed: a multiple such as `0.25` or `4`, or `max` for unthrottled (default 1) |
 | `--present-fps <f>` | Draw at most `<f>` frames per second (default: the core's fps) |
 | `--overlay` | Start with the detailed stats in the status line: presented fps, bytes/s, encode and write time per second, lag, and the estimated sound delay with its underrun and overrun counts |
-| `--no-audio` | Don't open an audio device: play silently, paced by the wall clock |
+| `--no-audio` | Don't open an audio device: play silently |
 | `--paused` | Start paused, showing the first frame |
 | `--duration <s>` | Quit after `<s>` seconds |
 | `--state <state>` | Start in this save state instead of the resume state: `1`–`9` (a slot), `quick`, `resume`, a named state, or an absolute path to a state file (see [Saves and states](#saves-and-states)) |
@@ -149,7 +150,7 @@ temui play testdata/testcore.rom --core zig-out/lib/temui_test_libretro.dylib --
 | `--mode-key <chord>` | The Ctrl chord that switches between game mode and TUI mode (default `ctrl-]`): `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too) |
 | `--option`, `--system-dir`, `--save-dir` | As for `run` |
 
-The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, or `GAME MODE DISABLED` in white on red), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
+The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, or `GAME MODE DISABLED` in white on red), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; `audio elsewhere` when another terminal plays it; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
 
 ### Keys
 
@@ -185,13 +186,13 @@ TUI mode:
 
 **Framerate.** Space `f` opens the framerate menu, for this game: `+` or `=`, `-` and `0` change its speed, `p` pauses or resumes, and `.` steps one frame while paused. Its `s` opens the sync menu, whose same keys act on **every running temui**, headless runs included: `+` and `-` move each one step from its own speed, `0` sets them all to 1×, `p` pauses them all if any is running and otherwise resumes them all, and `.` steps those that are paused. Both menus stay open after each key, so `p` then `.` `.` `.` walks through frames; Esc or Space goes back one menu. A notice says how many instances changed, were skipped (running, for `.`; covered by another screen, for `.` and resuming) or failed.
 
-**Audio.** Sound plays at 1× only: pausing, stepping, other speeds and the ROM browser are silent, and every change fades in or out over a few milliseconds, so there are no pops. Space `a` opens the audio menu, which shows the volume: `m` mutes or unmutes, `k` (or ↑) raises the volume by 20 points (`audio.step`), `j` (or ↓) lowers it (either one also unmutes, stepping from the volume kept while muted), and Esc or Space closes it. The volume and mute are remembered between runs (100 %, unmuted, the first time); `audio.volume = 60` starts at 60 % instead. With no device, or one that stops, the game goes on silently and the menu and the log say why. Audio plays on the machine temui runs on, so over SSH it plays on the remote host. Pacing and sound were verified in Ghostty and Rex ([results](docs/bench/09-audio.md)).
+**Audio.** Sound plays at 1× only: pausing, stepping, other speeds and the ROM browser are silent, and every change fades in or out over a few milliseconds, so there are no pops. Space `a` opens the audio menu, which shows the volume: `m` mutes or unmutes, `k` (or ↑) raises the volume by 20 points (`audio.step`), `j` (or ↓) lowers it (either one also unmutes, stepping from the volume kept while muted), and Esc or Space closes it. The volume and mute are remembered between runs (100 %, unmuted, the first time); `audio.volume = 60` starts at 60 % instead. With no device, or one that stops, the game goes on silently and the menu and the log say why. Audio plays on the machine temui runs on, so over SSH it plays on the remote host. Ten minutes of sound at the default buffer were verified in Rex ([results](docs/bench/13-sessions.md)).
 
 The game runs only in game mode: TUI mode pauses it, and Space `p` in game mode pauses or resumes it there. While it is paused, `.` steps one frame in either mode, so you can step through a game frame by frame, holding its buttons as you go. If game input is disabled (below), TUI mode doesn't pause, and `p` pauses and resumes the game.
 
 Space `r` presses the console's reset button, after a confirmation (progress since the last in-game save is lost). The game's save is written first. The game keeps its paused or running state.
 
-Space `q` opens the quit menu: `q` quits temui, `x` ends the game, and `d` detaches, leaving it running for `temui attach`. When temui was started with no arguments, `x` and `d` go back to the empty screen, as does a game that ends by itself, with a notice saying what happened. Ctrl-C twice within 3 s also quits, from anywhere (the first shows a prompt; the game keeps running meanwhile). Quitting or closing writes a resume state, and the next launch picks up there (see [Saves and states](#saves-and-states)). If temui stops responding (a core stuck in a loop, or a terminal that stopped reading), two Ctrl-Cs quit at once with exit code 130.
+Space `q` opens the quit menu: `q` quits temui, `x` ends the game, `d` detaches, leaving it running, and `b` opens the session browser (see [Sessions](#sessions)). When temui was started with no arguments, `x` and `d` go back to the empty screen, as does a game that ends by itself, with a notice saying what happened. Ctrl-C twice within 3 s also quits, from anywhere (the first shows a prompt; the game keeps running meanwhile). Quitting or closing writes a resume state, and the next launch picks up there (see [Saves and states](#saves-and-states)). If temui stops responding (a core stuck in a loop, or a terminal that stopped reading), two Ctrl-Cs quit at once with exit code 130.
 
 **Game input needs key releases.** Holding a button means knowing when the key goes up, and only the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) (Ghostty, kitty, WezTerm, Rex, foot) and the Windows console report releases. Elsewhere (tmux, Terminal.app, a terminal reached over a slow link) game input is **disabled**: `play` starts in TUI mode with a red `GAME MODE DISABLED` flag, and `i`, Enter and the mode key ask the terminal for the protocol again: if it is there, game mode starts; if not, a notice says why. Everything else (pause, speed, stats, the menu, quitting) works. If your terminal has the protocol but detection missed it, try `--keyboard kitty`. If the protocol stops working mid-game (keys start arriving without releases), temui asks the terminal whether the protocol is still on. If it is not, temui releases every button, pauses, and says so in a box; `i` checks again later.
 
@@ -204,6 +205,37 @@ Holding and releasing keys was verified in Ghostty and Rex, and game input disab
 On exit temui prints a summary (`N frames in S s: emu X fps, presented Y fps`, then an audio line with the device rate and the underrun and overrun counts). Resizing the terminal refits the picture. Anything a core prints to stdout or stderr goes to the log (as `core: stdio: …`), never to the screen; snes9x, for example, prints `Map_HiROMMap` while loading a HiROM game. Pacing and decoupling were measured in Ghostty and Rex: see [the verification results](docs/bench/05-play-loop.md).
 
 **Windows:** `play` is built and tested in CI only, not run in a real console. Pacing uses a high-resolution waitable timer, resizes come from console window events, and keys are read as console key events with real releases. Output that a core writes to stdout or stderr is **not** contained on Windows yet and can corrupt the display.
+
+## Sessions
+
+Every game you start with `play` or the ROM browser is a **session**: a background process that outlives the terminal showing it. If you only play and quit, you won't notice.
+
+```sh
+temui play game.sfc                       # Space q d detaches: the game goes on without you
+temui ls                                  # what is running
+temui attach ab                           # show it again: an id, the start of one, a name or a pid
+```
+
+Attaching and detaching change nothing about the game: a running one goes on running, a paused one stays paused, and the speed and mode are as they were. `--fps N` limits how often `attach` draws, and `--no-audio` leaves the sound alone. The keys are those of `play`.
+
+**Leaving.** Space `q` `q`, Ctrl-C twice and closing the window end the session, once it has saved, unless another terminal shows it too. Space `q` `d` detaches it. If temui itself crashes or is killed, the session goes on.
+
+**The session browser.** Space `q` `b`, over a game or on the empty screen, lists every running session, headless runs included. Sessions that start or end elsewhere appear and disappear by themselves.
+
+| Key | |
+| --- | --- |
+| `j` `k`, ↓ ↑ | Down, up |
+| `a`, Enter | Attach the selected session; the one shown is detached |
+| `d` | Detach the session shown here |
+| `x` | End the selected session (asks first) |
+| `?` | Help |
+| Esc | Close |
+
+**Several terminals** can show and play one session, each with its own renderer, size and frame rate. The status line then says how many (`2 clients`). A button is down while any of them holds it, and switching between game and TUI mode switches it for all. While one has a browser or the controls open, the game is paused, and the others say so. The terminal that attached last has the sound; when it leaves, the one before gets it back. Space `q` `x` ends the session for everyone, and asks first.
+
+**Saving.** A detached session is saved once, as you detach it, and then only by hand until you attach it again, so that a forgotten one can't overwrite newer progress (see [Saves and states](#saves-and-states)).
+
+A `run --headless` started without `--playable` can only be watched: it takes speed, pause and end from you, but no buttons.
 
 ## Saves and states
 
@@ -372,9 +404,9 @@ return { controls = controls }
 
 **`config init`** writes two files: `config.lua`, with every key at its default commented out and `controls = require "controls"` in effect, and `controls.lua`, with every system's defaults commented out and the reserved keys listed. If either exists, on a terminal it names them and asks once (`y` replaces, anything else changes nothing and exits 1); without a terminal it refuses (exit 1) unless you pass `--force`. Replacing renames each existing file to a backup first (`config.lua.bak`, or the first free `config.lua.1.bak`, `config.lua.2.bak`, …), so no backup is overwritten, and prints each backup's path.
 
-**On the command line,** every key with a simple value is also a flag named by its path, which beats the file for that run: `temui --emulation.speed 2`, `temui play game.sfc --audio.volume=40 --input.leader f1`. Booleans take a value (`--roms.open_last true`). `play` and bare `temui` take every key; `run` and `saves` take only `--log.level`, `--cores.buildbot_url` and `--saves.dir`, and `core` only the first two. The older flags still work: `--speed`, `--present-fps`, `--renderer`, `--mode-key` and `--verbose` (`--log.level debug`). `temui --help` lists the keys. Order of precedence: flags, then the file, then the defaults; the log records each value and where it came from.
+**On the command line,** every key with a simple value is also a flag named by its path, which beats the file for that run: `temui --emulation.speed 2`, `temui play game.sfc --audio.volume=40 --input.leader f1`. Booleans take a value (`--roms.open_last true`). `play` and bare `temui` take every key; `run` and `saves` take only `--log.level`, `--cores.buildbot_url` and `--saves.dir` (`run --playable` all of `saves.*`), and `core` only the first two. The older flags still work: `--speed`, `--present-fps`, `--renderer`, `--mode-key` and `--verbose` (`--log.level debug`). `temui --help` lists the keys. Order of precedence: flags, then the file, then the defaults; the log records each value and where it came from.
 
-**Errors.** A config with a syntax or runtime error (shown as `file:line: message`), or a value of the wrong type (`input.leader: expected a key name …, got 42`), stops temui before it touches the terminal, with every error listed on stderr and exit code 2. A key temui doesn't know is only a warning, with the nearest known key suggested: it goes to the log, `temui config check` and a notice in the status line, so a config written for a newer temui still loads. On the command line an unknown key is an error. `temui run` checks the whole file but uses only `log.level`, `cores.buildbot_url` and `saves.dir` (to find a `--state`) from it, so your config can't change a scripted run.
+**Errors.** A config with a syntax or runtime error (shown as `file:line: message`), or a value of the wrong type (`input.leader: expected a key name …, got 42`), stops temui before it touches the terminal, with every error listed on stderr and exit code 2. A key temui doesn't know is only a warning, with the nearest known key suggested: it goes to the log, `temui config check` and a notice in the status line, so a config written for a newer temui still loads. On the command line an unknown key is an error. `temui run` checks the whole file but uses only `log.level`, `cores.buildbot_url` and `saves.dir` (to find a `--state`) from it, so your config can't change a scripted run; `run --playable` also uses the rest of `saves.*`.
 
 **Lua.** The standard libraries are available (it is your own code, as in Neovim or WezTerm), so a config can compute values and read the environment (`os.getenv`). `require("keys")` loads `keys.lua` or `keys/init.lua` from the config's own directory, and nowhere else; C modules can't be loaded. `require "controls"` returns `{}` while there is no `controls.lua`, so a config can load it before the first remap. A `controls.lua` with errors stops temui as `config.lua` would (exit 2), even when `config.lua` doesn't require it, and is never overwritten. `print` and `io.write` go to the log, never the screen. A config that runs longer than 1 s is stopped with an error naming the line. What that can't stop (a blocking call such as `os.execute` or `io.popen`, a finalizer, a very slow pattern) has 10 s, then temui exits with an error; a command the config started may keep running. One limit: files a config opens itself (`io.open`, `dofile`) go through C's `fopen`, so a path with non-ASCII characters may fail on Windows.
 
@@ -391,14 +423,14 @@ temui run --headless --core snes9x --rom game.sfc --frames 600 \
 
 While it runs it listens on a control socket in a per-user runtime directory (`--name` gives it a name there, `--paused` starts it before the first frame, `--no-server` turns this off). Without a usable runtime directory it warns and runs on; a name that another live instance has is an error.
 
-`temui attach <session>` shows a running instance in the current terminal, with its sound; `temui ls` lists them, and `<session>` is an id, the start of one, a name or a pid. It changes nothing about the game: a paused one stays paused. `--fps N` limits how often it draws. The keys are those of `play` (a session started without `--playable` can only be watched). Space `q` `d` detaches it and the game goes on; Ctrl-C twice or Space `q` `q` ends it, unless another terminal shows it too.
+`--playable` makes it a game for a person: it runs at 1× unless `--speed` says otherwise, and loads and saves as `play` does. `temui attach` shows either kind in a terminal (see [Sessions](#sessions)).
 
 ```sh
 temui run --headless --detach --playable --name mine --rom game.sfc
 temui attach mine
 ```
 
-By default it saves nothing. `--persist <name|dir>` (or `TEMUI_PERSIST`) gives it saves of its own, in a directory or in `runs/<name>` under the save directory: it loads and saves SRAM there, and writes a resume state when it ends. It resumes only with `--state resume`, so that runs start alike. `--state <state>` starts it in a save state, as for `play`; without `--persist` it finds yours by name, and never writes them.
+Without `--playable` it saves nothing by default. `--persist <name|dir>` (or `TEMUI_PERSIST`) gives it saves of its own, in a directory or in `runs/<name>` under the save directory: it loads and saves SRAM there, and writes a resume state when it ends. It resumes only with `--state resume`, so that runs start alike. `--state <state>` starts it in a save state, as for `play`; without `--persist` it finds yours by name, and never writes them.
 
 It prints one summary line (core name and version, frames run, final geometry, pixel format). `temui --help` lists every option. `zig build` also builds a small test core, `zig-out/lib/temui_test_libretro.{dylib,so}` (`zig-out/bin/temui_test_libretro.dll` on Windows), which runs with `--rom testdata/testcore.rom`.
 
@@ -413,11 +445,11 @@ temui detect --json --renderer halfblock
 
 The terminal is in raw mode only while the queries run (at most about a second, usually a millisecond). When stdin or stdout isn't a terminal, nothing is sent and `auto` picks ASCII without colour. Windows consoles aren't queried: temui uses half-block there.
 
-If temui is killed with `SIGKILL` (`kill -9`) while it owns the screen, it can't restore the terminal. Run `reset` to recover. Other signals (`SIGINT`, `SIGTERM`, `SIGHUP`) and crashes restore it automatically. `SIGTERM` and `SIGHUP` (closing the terminal window) first save the game and its resume state, as quitting does, unless that takes over a second or a second signal arrives.
+If temui is killed with `SIGKILL` (`kill -9`) while it owns the screen, it can't restore the terminal. Run `reset` to recover. Other signals (`SIGINT`, `SIGTERM`, `SIGHUP`) and crashes restore it automatically. `SIGTERM` and `SIGHUP` (closing the terminal window) end the game as quitting does: its session saves it and the resume state in the background, with 10 s to do so (1 s if the core is stuck).
 
 ## Logs
 
-temui never logs to stdout (it carries the terminal graphics). Each process writes its own file, `temui-<UTC start>-<pid>.log`, into:
+temui never logs to stdout (it carries the terminal graphics). Each process writes its own file, `temui-<UTC start>-<pid>.log`, so a game's session has one and the terminal showing it another. They go into:
 
 | OS | Directory |
 | --- | --- |
@@ -425,7 +457,7 @@ temui never logs to stdout (it carries the terminal graphics). Each process writ
 | macOS | `~/Library/Logs/temui` |
 | Windows | `%LOCALAPPDATA%\temui\logs` |
 
-Files roll over at 5 MB, and the newest 20 (up to 50 MB in total) are kept. The level is `log.level` in the [config](#configuration) (`info` by default); `--verbose` (`--log.level debug`) logs at debug level; `--log-file <path>` appends to one file instead. `temui --help` shows the directory.
+Files roll over at 5 MB, and the newest 20 (up to 50 MB in total) are kept. The level is `log.level` in the [config](#configuration) (`info` by default); `--verbose` (`--log.level debug`) logs at debug level; `--log-file <path>` appends to one file instead (and the session to `<path>.session`). `temui --help` shows the directory.
 
 ## License
 

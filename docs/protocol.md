@@ -1,6 +1,6 @@
 # The control protocol, version 1
 
-Every running game (`temui play`, `temui run --headless`, and the browser while a game is loaded) is an *instance*: it listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
+Every running game is an *instance*, also called a session: a process of its own, whether `temui play`, the ROM browser or `temui run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
 
 `temui ctl` has subcommands for most of the commands here, such as `watch-ram` for [`watch_ram`](#watch_ram), and `temui ctl <instance> raw` sends lines as they are, for when nothing else can open the socket.
 
@@ -95,7 +95,7 @@ Opens the connection. `client`, optional, is a name for the instance's log.
 |---|---|
 | `protocol` | The version spoken: 1. |
 | `temui` | temui's version. |
-| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` is `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the browser and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when temui can't tell; `started` is Unix time in seconds. |
+| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` says what started it: `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the browser and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when temui can't tell; `started` is Unix time in seconds. |
 | `commands` | The commands this instance takes. Check here for one that a later temui added. |
 
 ### `info`
@@ -112,12 +112,12 @@ What the instance runs, and how it is doing.
 | `playable` | Whether a person can play it: true for `play`, the browser and `run --playable`. |
 | `frame_limit`, `progress` | `--frames N`, and how much of it has run, from 0 to 1. Null without one. |
 | `paused` | |
-| `covered` | A client has a [`panel`](#panel) open over the game (the browser, the controls, the state explorer), so it doesn't run. |
+| `covered` | A client has a [`panel`](#panel) open over the game (a browser, the controls, the named states), so it doesn't run. |
 | `speed` | A multiple of the normal speed, or `"max"`: as fast as it can. |
 | `fps` | Frames run per second, measured. |
 | `uptime` | Seconds since the game started. |
 | `viewers`, `you_attached` | How many connections are [attached](#attach), the asking one included, and whether it is one of them. |
-| `persist` | The directory it saves to. Null for a headless run without `--persist`. |
+| `persist` | The directory it saves to. Null for a run that saves nothing: one with neither `--persist` nor `--playable`. |
 | `spaces` | The [`memory`](#memory) spaces, with only their `space` and `size`. |
 | `transports` | How it can hand out frames: `inline`, and `shm` unless the frame file couldn't be created. |
 | `aspect_ratio` | How wide the picture is meant to be for its height. Null when the core doesn't say: its pixels are square then. It may change while the game runs. |
@@ -126,7 +126,7 @@ What the instance runs, and how it is doing.
 
 ### `pause`
 
-Also ends a [`step`](#step) under way. In `play` and the browser it also makes the game stay paused when the player returns to it.
+Also ends a [`step`](#step) under way. The game stays paused until a `resume`, also when a player switches back to [game mode](#set_mode).
 
 ```json
 {"id":3,"cmd":"pause"}
@@ -187,7 +187,7 @@ Sets which buttons a controller holds from a frame on, until that port's next in
 - The result's `frame` is the first frame the input is in effect for.
 - A frame that has run already is `frame_in_past`. Inputs may be sent in any order; one for the same port and frame replaces the earlier one.
 - Up to 4096 inputs can wait for their frames; one more is `queue_full`.
-- A button is down when anyone holds it: a script with `set_input`, a player's client with [`hold`](#hold), or the player of `play` and the browser.
+- A button is down when anyone holds it: a script with `set_input`, or any player's client with [`hold`](#hold).
 
 ### `save_state`
 
@@ -204,7 +204,7 @@ Saves the game's state, and replies when the file is written. Give one of:
 {"id":10,"ok":true,"result":{"path":"/home/me/.local/share/temui/runs/bot/states/snes/Game/slot1.state","frame":1560}}
 ```
 
-- Slots and names go to the instance's save directory, `persist` in [`info`](#info). A headless run without `--persist` has none: `no_save_dir`. A `path` always works.
+- Slots and names go to the instance's save directory, `persist` in [`info`](#info). A run with neither `--persist` nor `--playable` has none: `no_save_dir`. A `path` always works.
 - A core that can't save states is `unsupported`; a file that can't be written is `io_error`.
 - **To a [client](#join)** the reply comes as soon as the state is taken, so that its buttons don't wait for the disk. The `notice` of a [`status` event](#status) says when the file is written, or that it couldn't be. `export_sram` does the same.
 
@@ -218,7 +218,7 @@ Loads a state: the same fields as `save_state`, and the slot `"resume"`, written
 ```
 
 - `frame` is unchanged, and inputs waiting for later frames keep waiting.
-- A headless run without `--persist` loads slots and names from the player's own save directory.
+- A run that saves nothing loads slots and names from the player's own save directory.
 - In a paused game, `grab_frame` gives the loaded state's picture right away, still under the old frame number.
 - A missing or unusable file is `io_error`.
 
@@ -233,7 +233,7 @@ Lists the saved states, with the Unix time in seconds at which each was saved; n
 
 - `slots` has only those that aren't empty: 1 to 9, `"quick"` and `"resume"`. `named` comes newest first.
 - `supported` is false when the core can't save states.
-- They are the states that [`load_state`](#load_state) loads. A headless run without `--persist` lists the player's own.
+- They are the states that [`load_state`](#load_state) loads. A run that saves nothing lists the player's own.
 
 ### `find_state`
 
@@ -255,7 +255,7 @@ Deletes a state, by `slot` (1 to 9, or `"quick"`) or by `name`. The file is kept
 {"id":13,"ok":true,"result":{"path":"/home/me/.local/share/temui/runs/bot/states/snes/Game/named/before the boss.state"}}
 ```
 
-`io_error` when there is no such state; `no_save_dir` for a headless run without `--persist`, which can't delete the player's.
+`io_error` when there is no such state; `no_save_dir` for a run that saves nothing, which can't delete the player's.
 
 ### `reset`
 
@@ -467,7 +467,7 @@ Ends the events. `viewers` is how many are left.
 
 ### `kill`
 
-Ends the instance as a normal exit does, saving what it saves then. In the browser it closes the game, and the browser stays open.
+Ends the instance as a normal exit does, saving what it saves then. The clients that show it get the [`exit` event](#exit).
 
 ```json
 {"id":31,"cmd":"kill"}
@@ -650,9 +650,9 @@ The last line before the instance closes the connection. It comes once everythin
 | `reason` | |
 |---|---|
 | `frame_limit` | `--frames N` has run. |
-| `kill` | A `kill` command. |
-| `signal` | Ctrl-C, SIGTERM, a closed terminal. |
-| `quit` | The player quit or closed the game. |
+| `kill` | A `kill` command, which is also what a player's client sends to end the game for everyone. |
+| `signal` | A signal to the instance's own process: SIGTERM, or Ctrl-C and a closed terminal for a `run` in the foreground. |
+| `quit` | The last client [left](#leave) with `end`: the player quit or closed the terminal. |
 | `error` | Something failed; the instance's log says what. |
 
 ## Error codes
@@ -675,7 +675,7 @@ The last line before the instance closes the connection. It comes once everythin
 | `too_many_clients` | Sent on connecting, with a null `id`. Closes the connection. |
 | `line_too_long` | Closes the connection. |
 | `in_use` | A `kill` while others watch; `viewers` says how many. |
-| `no_save_dir` | A slot or name in a run without `--persist`. |
+| `no_save_dir` | A slot or name in a run with neither `--persist` nor `--playable`. |
 | `exists` | An `export_sram` to a file that is there already, without `replace`. |
 
 ## Compatibility

@@ -31,7 +31,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 25 | [Persistence](roadmap/25-persistence.md) | MVP | 10 | ☑ 2026-12-12 |
 | 12 | [Control protocol and registry](roadmap/12-control-protocol-and-registry.md) | next | 05 | ☑ 2026-12-22 |
 | 13 | [Attach / detach viewer](roadmap/13-attach-detach-viewer.md) | next | 09, 12 | ☐ |
-| 14 | [Session list and command palette](roadmap/14-sessions-and-command-palette.md) | next | 08, 12, 13 | ☐ |
+| 14 | [Command palette](roadmap/14-sessions-and-command-palette.md) | next | 08, 12, 13 | ☐ |
 | 30 | [Rex plugin](roadmap/30-rex-plugin.md) | next | 12, 13 | ☐ |
 | 15 | [Gamepad](roadmap/15-gamepad.md) | next | 11 | ☐ |
 | 16 | [Release pipeline](roadmap/16-release-pipeline.md) | next | 01 | ☐ |
@@ -147,17 +147,17 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Seed:** [roadmap/12-control-protocol-and-registry.md](roadmap/12-control-protocol-and-registry.md)
 
 ### 13 · Attach / detach viewer
-- **Goal:** watch and control a headless instance, then leave it running.
-- **Scope:** `temui attach`; per-viewer fps; speed control; `--audio` handoff; input forwarding (headless runs are watch-only, unless started as playable); detaching without killing the instance.
-- **Decisions:** D5, D6, D8, D10.
-- **Acceptance sketch:** attach to a `run --detach` instance, watch, detach, and reattach; the game state persists. Two viewers at different fps rates work at the same time.
+- **Goal:** every game is a background session, and the terminal a client that shows it, so any game can be detached and attached again.
+- **Scope:** `temui attach`; `play` and the ROM browser as clients; several clients on one session; sound streamed to the client; automatic saving that never overwrites newer progress; the empty screen; the session browser (moved here from 14); SRAM export and import.
+- **Decisions:** D5, D6, D8, D9, D10, D11, D15.
+- **Acceptance sketch:** detach and reattach: the game state persists. Two clients at different fps rates work at the same time. From key press to picture, at most 2 ms more than the in-process `play` before it.
 - **Seed:** [roadmap/13-attach-detach-viewer.md](roadmap/13-attach-detach-viewer.md)
 
-### 14 · Session list and command palette
-- **Goal:** manage sessions from a menu, switch between them in one pane, and do anything `ctl` can from the TUI, in every terminal.
-- **Scope:** a session list (Space `k`) that lists, starts, attaches, detaches and kills sessions; a command palette that sends the same commands as `ctl`; instances spawned from outside appear live. No splits or grid (D5).
+### 14 · Command palette
+- **Goal:** do anything `ctl` can from the TUI, in every terminal.
+- **Scope:** a command palette with completion that sends the same commands as `ctl`. The session list planned here was built in 13. No splits or grid (D5).
 - **Decisions:** D5, D6, D15.
-- **Acceptance sketch:** two sessions are started, switched between, detached and killed from the list. An instance spawned by `ctl` appears without a refresh. Every palette command has a `ctl` equivalent.
+- **Acceptance sketch:** a session is spawned, attached, paused, stepped, saved and ended from the palette. Every palette command has a `ctl` equivalent.
 - **Seed:** [roadmap/14-sessions-and-command-palette.md](roadmap/14-sessions-and-command-palette.md)
 
 ### 30 · Rex plugin
@@ -230,8 +230,8 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Goal:** read and write memory by the console's CPU bus addresses, through the core's memory maps or a per-system fallback layout (split from 12). **Scope added 2026-12-23:** a read-only `rom` space, `batch_ram` (compare, read and write several places between two frames), and `watch_ram` (chosen addresses sent after every frame). **Decisions:** D6. **Acceptance sketch:** snes9x, fceumm and gambatte read the same bytes by `bus` as by `system_ram`. **Seed:** [roadmap/29-memory-bus-addressing.md](roadmap/29-memory-bus-addressing.md)
 
 ### 31 · Saves on slow disks
-- **Goal:** closing the terminal or SIGTERM doesn't lose a save because the disk is slow (found in 29: the exit has 1 s in all, and SRAM is written last).
-- **Scope:** more time for file writes than for a stuck core; SRAM before the resume state; no fsync under the registry's lock; tests that slow the writes on purpose.
+- **Goal:** a slow disk costs neither a save nor a session that fails to start (found in 29; 13 gave slow saves 10 s, and a stuck core 1 s).
+- **Scope:** recheck on 13's sessions; SRAM before the resume state; no fsync under the registry's lock; tests that slow the writes on purpose.
 - **Decisions:** D5, D11, D14.
 - **Acceptance sketch:** with every fsync slowed to 1 s, SIGTERM and SIGHUP leave both files complete; a hung core still ends about 1 s after the signal.
 - **Seed:** [roadmap/31-saves-on-slow-disks.md](roadmap/31-saves-on-slow-disks.md)
