@@ -192,8 +192,8 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
         .last => v.cursor.moveTo(n, n -| 1),
         .fold => v.switchFold(m),
         .raw => v.switchRaw(m),
-        .copy_line => return .{ .said = if (try v.copy(m, .line)) "Copied the line" else null },
-        .copy_answer => return .{ .said = if (try v.copy(m, .answer)) "Copied the whole answer" else null },
+        .copy_line => return .{ .said = if (try v.copy(m, .line)) "Line copied" else null },
+        .copy_answer => return .{ .said = if (try v.copy(m, .answer)) "Answer copied" else null },
         .command => return .{ .command = true },
         .help => help: {
             v.help = true;
