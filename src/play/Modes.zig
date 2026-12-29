@@ -863,6 +863,11 @@ fn closeModal(m: *Modes, out: *Effects) void {
     out.push(.layers_changed);
 }
 
+pub fn releaseButtons(m: *Modes, out: *Effects) void {
+    m.releaseAll();
+    m.syncButtons(out);
+}
+
 fn releaseAll(m: *Modes) void {
     m.held_len = 0;
     m.hold.releaseAll();

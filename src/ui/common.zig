@@ -5,6 +5,8 @@ pub const Mode = enum { game, tui };
 
 pub const Flag = enum { none, legacy, game_disabled };
 
+pub const Level = enum { info, warning, err };
+
 pub const StateDir = enum { save, load };
 
 pub const confirm_hint = "Enter to confirm, any other key cancels";

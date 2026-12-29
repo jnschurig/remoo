@@ -168,7 +168,7 @@ pub fn attach(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts:
         var store: state.Store = .open(gpa, io, env);
         defer closeStore(&store);
         var a: App = undefined;
-        a.init(gpa, io, env, opts, face, logging, .{ .ok = dir.dir }, &term, &store, null, diag);
+        try a.init(gpa, io, env, opts, face, logging, .{ .ok = dir.dir }, &term, &store, null, diag);
         defer a.deinit();
         try a.show(null, entry.meta, .{});
         break :last try a.runToEnd(arena);
@@ -197,7 +197,7 @@ pub fn play(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *
         var store: state.Store = .open(gpa, io, env);
         defer closeStore(&store);
         var a: App = undefined;
-        a.init(gpa, io, env, opts, face, logging, .{ .ok = dir.dir }, &term, &store, null, diag);
+        try a.init(gpa, io, env, opts, face, logging, .{ .ok = dir.dir }, &term, &store, null, diag);
         defer a.deinit();
         a.to_play = .{
             .arena = arena,
@@ -313,13 +313,13 @@ fn shownWithRoms(
     defer term.leave();
     try term.armWatchdog(diag);
     var a: App = undefined;
-    a.init(gpa, io, env, opts, face, logging, runtime, &term, store, roms, diag);
+    try a.init(gpa, io, env, opts, face, logging, runtime, &term, store, roms, diag);
     defer a.deinit();
     a.player.end();
     if (last_rom) |l| {
         const now = a.clock.now();
         if (l.launch) try roms.launchAtStart(l, now) else {
-            a.player.showNotice(l.notice, now);
+            try a.player.showNotice(.warning, l.notice, now);
             try a.player.openRoms(null, now);
         }
     }
@@ -357,7 +357,7 @@ fn init(
     store: *state.Store,
     roms: ?*Roms,
     diag: *host.Diagnostic,
-) void {
+) Allocator.Error!void {
     const clock = time.awake(io);
     const window = term.window();
     const basic_color = term.choice.backend == .ascii and term.choice.ascii_color == .none;
@@ -391,7 +391,11 @@ fn init(
     });
     if (roms) |r| a.panels.showRoms(r);
     a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null }, &a.panels, .init(gpa, io, dirs_env));
-    if (opts.startup_notice.len > 0) a.player.modes.showNotice(opts.startup_notice, clock.now());
+    errdefer a.deinit();
+    if (opts.startup_notice.len > 0) {
+        try a.panels.messages.notice(.warning, opts.startup_notice);
+        a.player.modes.showNotice(opts.startup_notice, clock.now());
+    }
 }
 
 fn deinit(a: *App) void {
@@ -560,7 +564,7 @@ fn answerRunning(a: *App, answer: common.Running, now: i96) !?Closed {
                 1 => {
                     const ignored = p.game.state != null;
                     try a.attachTo(try .of(a.gpa, &found.sessions[0]));
-                    if (ignored) a.player.showNotice("Already running, so --state wasn't loaded", now);
+                    if (ignored) try a.player.showNotice(.warning, "Already running, so --state wasn't loaded", now);
                 },
                 else => try a.player.chooseSession(found.place, now),
             }
@@ -609,8 +613,8 @@ fn goesOn(a: *App, closed: Closed) !bool {
     if (switching) {
         app_log.info("detached from {s}; it keeps running", .{id});
     } else if (said.text.len > 0) {
-        a.player.showNotice(std.mem.trim(u8, said.text["temui: ".len..], "\n"), now);
-    } else if (a.next == null) a.player.showNotice(try arena.print("Ended {s}", .{name}), now);
+        try a.player.showNotice(if (said.code == 0) .info else .err, std.mem.trim(u8, said.text["temui: ".len..], "\n"), now);
+    } else if (a.next == null) try a.player.showNotice(.info, try arena.print("Ended {s}", .{name}), now);
     const next = a.next orelse return true;
     a.next = null;
     switch (next) {
@@ -681,7 +685,7 @@ fn attachTo(a: *App, t: SessionsPanel.Target) !void {
         target.deinit();
         if (err == error.OutOfMemory or a.roms == null) return err;
         defer a.diag.* = .{};
-        return a.player.showNotice(a.diag.message(), a.clock.now());
+        return a.player.showNotice(.err, a.diag.message(), a.clock.now());
     };
     app_log.info("attached to {s}", .{target.meta.id});
     if (a.roms) |roms| try roms.launched(target.meta.rom);
@@ -783,13 +787,13 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
         switch (e) {
             .status => |st| {
                 s.last_frame = st.stats.frame;
-                if (s.leaving == null) if (st.notice) |n| a.player.showNotice(n, now);
+                if (s.leaving == null) if (st.notice) |n| try a.player.showNotice(null, n, now);
             },
             .exit => |x| {
                 s.last_frame = x.frame;
                 s.over_at = s.over_at orelse now;
             },
-            .reply => |reply| if (a.answered(s, reply, now)) |closed| return closed,
+            .reply => |reply| if (try a.answered(s, reply, now)) |closed| return closed,
             .ended => |end| return over(s, end),
             else => {},
         }
@@ -874,7 +878,8 @@ fn draw(a: *App, now: i96) !void {
     try s.client.update(view, &a.player.slots, now);
     if (!covered) return;
     var under = picture.under();
-    under.live = view.watching;
+    under.live = view.watching or p.messages_view.is_open;
+    under.paused = a.player.paused(a.remote());
     try a.drawPanel(under);
 }
 
@@ -988,7 +993,7 @@ fn keepWaiting(a: *App, s: *Shown, now: i96) !?Closed {
     switch (l.due(now)) {
         .nothing => {},
         .show => {
-            a.player.modes.holdNotice(l.text());
+            try a.player.holdNotice(if (l.stopped) .warning else .info, l.text());
             s.client.picture.viewer.statusChanged();
         },
         .stop => {
@@ -1062,7 +1067,7 @@ fn leaveAtOnce(a: *App, s: *Shown) void {
     if (l.how != .detach) _ = a.stopIfGraceful(s);
 }
 
-fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) ?Closed {
+fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) Allocator.Error!?Closed {
     if (s.leaving) |l| if (l.ticket == reply.ticket) switch (reply.result) {
         .ok => |ok| {
             if (ok != .leave or ok.leave.ended) {
@@ -1098,7 +1103,7 @@ fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) ?Closed {
                 .set_speed => "change the speed",
                 else => |c| @tagName(c),
             }, f.message }) catch {};
-            a.player.showNotice(w.buffered(), now);
+            try a.player.showNotice(.err, w.buffered(), now);
         },
         else => log.debug("{t} refused: {s}", .{ reply.cmd, f.message }),
     }

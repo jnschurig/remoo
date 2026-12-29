@@ -14,6 +14,7 @@ const fs_path = @import("../fs/path.zig");
 const common = @import("../ui/common.zig");
 const Modes = @import("../play/Modes.zig");
 const Link = @import("Link.zig");
+const Messages = @import("Messages.zig");
 const Panels = @import("Panels.zig");
 const Remote = @import("Remote.zig");
 
@@ -88,13 +89,15 @@ pub fn take(p: *Player, r: *Remote, event: Remote.Event, now: i96) Allocator.Err
             const system = systemOf(r);
             p.modes.config.mapping = p.panels.controls.mapping(system);
             p.modes.config.game_name = Io.Dir.path.stem(r.session.rom);
+            p.panels.messages_view.game = p.modes.config.game_name;
+            p.panels.dirty = true;
             log.info("controls: {t}", .{system});
             if (r.watchOnly()) p.modes.watch();
             if (!r.joined) _ = p.follow(r, null);
         },
         .status => {
             p.answered = null;
-            if (p.asked == null) p.tell(p.follow(r, null), now) else p.passed_over = true;
+            if (p.asked == null) try p.tell(p.follow(r, null), now) else p.passed_over = true;
         },
         .reply => |reply| {
             if (reply.cmd == .list_states) p.takeSlots(reply.result);
@@ -114,7 +117,7 @@ pub fn take(p: *Player, r: *Remote, event: Remote.Event, now: i96) Allocator.Err
             };
             if (mode == null and !p.passed_over and reply.result == .ok) return;
             const news = p.follow(r, mode);
-            if (reply.result == .ok) p.tell(news, now);
+            if (reply.result == .ok) try p.tell(news, now);
         },
         else => {},
     }
@@ -135,7 +138,17 @@ fn takeSlots(p: *Player, result: Link.Reply.Result) void {
     };
 }
 
-pub fn showNotice(p: *Player, notice: []const u8, now: i96) void {
+pub fn showNotice(p: *Player, level: ?common.Level, notice: []const u8, now: i96) Allocator.Error!void {
+    try p.panels.messages.notice(level, notice);
+    p.showUnlisted(notice, now);
+}
+
+pub fn holdNotice(p: *Player, level: common.Level, notice: []const u8) Allocator.Error!void {
+    try p.panels.messages.notice(level, notice);
+    p.modes.holdNotice(notice);
+}
+
+pub fn showUnlisted(p: *Player, notice: []const u8, now: i96) void {
     var w: Io.Writer = .fixed(&p.shown);
     if (p.modes.notice) |old| {
         const at = @intFromPtr(old.text.ptr);
@@ -149,9 +162,9 @@ pub fn showNotice(p: *Player, notice: []const u8, now: i96) void {
 
 const News = enum { none, game_mode, tui_mode, panel };
 
-fn tell(p: *Player, news: News, now: i96) void {
+fn tell(p: *Player, news: News, now: i96) Allocator.Error!void {
     if (p.modes.notice) |n| if (n.until == null) return;
-    p.showNotice(switch (news) {
+    try p.showNotice(.info, switch (news) {
         .none => return,
         .game_mode => "Another client switched to game mode",
         .tui_mode => "Another client switched to TUI mode",
@@ -212,7 +225,7 @@ pub fn nextEarly(p: *Player, r: *const Remote) ?keys.Input {
 }
 
 fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
-    if (done.notice) |n| p.showNotice(n, now);
+    if (done.notice) |n| try p.showNotice(n.level, n.text, now);
     if (done.closed or done.leave == .detach) try p.uncover(r);
     if (done.show_reset and p.paused_before) if (r) |x| {
         _ = try x.askKnown(.{ .step = .{ .n = 1 } });
@@ -238,13 +251,13 @@ fn uncover(p: *Player, r: ?*Remote) Allocator.Error!void {
 }
 
 fn openStates(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.Error!void {
-    if (!r.has(.list_states)) return p.showNotice("This session can't list its named states", now);
+    if (!r.has(.list_states)) return p.showNotice(.err, "This session can't list its named states", now);
     try p.cover(r);
     try p.panels.openStates(r, dir, p.modes.config.game_name);
 }
 
 fn openSram(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.Error!void {
-    if (!r.has(if (dir == .save) .export_sram else .import_sram)) return p.showNotice("This session can't move SRAM in or out", now);
+    if (!r.has(if (dir == .save) .export_sram else .import_sram)) return p.showNotice(.err, "This session can't move SRAM in or out", now);
     const gpa = p.panels.gpa;
     const file = if (r.session.saves) |own| try gpa.dupe(u8, own) else file: {
         const in = if (fs_path.parent(r.session.rom, os)) |at| at.dir else "";
@@ -277,6 +290,12 @@ fn showSessions(p: *Player, only: ?SameSaves.Place, now: i96) void {
     p.panels.openSessions(if (p.modes.watching) "" else p.modes.config.game_name, only, now);
 }
 
+pub fn openMessages(p: *Player, r: ?*Remote, at: ?Messages.Id, now: i96) Allocator.Error!Outcome {
+    p.modes.releaseButtons(&p.fx);
+    p.panels.openMessages(at);
+    return p.apply(r, now);
+}
+
 pub fn askRunning(p: *Player, name: []const u8, sessions: usize) void {
     p.modes.askRunning(name, sessions, &p.fx);
 }
@@ -295,7 +314,7 @@ pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     if (p.sync.take()) |result| {
         log.info("{f}", .{result});
         var buf: [160]u8 = undefined;
-        p.showNotice(std.mem.print(&buf, "{f}", .{result}) catch unreachable, now);
+        try p.showNotice(if (result.failed > 0 or result.alone) .warning else .info, std.mem.print(&buf, "{f}", .{result}) catch unreachable, now);
         p.fx.push(.layers_changed);
     }
     const done = try p.panels.tick(now);
@@ -330,7 +349,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
             r.can_play = can;
             if (r.has(.join)) _ = try r.askKnown(.{ .join = .{ .can_play = can } });
             const alone = if (r.status) |s| s.clients <= 1 else false;
-            const stopped = if (p.panels.isOpen()) p.paused_before else p.paused(r);
+            const stopped = if (p.panels.holdsPause()) p.paused_before else p.paused(r);
             if (!can and alone and !r.watchOnly() and !stopped) {
                 p.paused_before = true;
                 try p.askPause(r, .{ .pause = .{} }, true);
@@ -441,7 +460,7 @@ const Rig = struct {
 
     fn took(f: *Rig, e: Remote.Event) !void {
         try f.p.take(&f.r, e, 0);
-        if (e == .status) if (e.status.notice) |n| f.p.showNotice(n, 0);
+        if (e == .status) if (e.status.notice) |n| try f.p.showNotice(null, n, 0);
         while (f.p.nextEarly(&f.r)) |in| _ = try f.p.handle(&f.r, in, 0);
     }
 
@@ -708,12 +727,19 @@ test "a notice is shown after one that isn't the session's, and replaces one tha
     var p: Player = .init(.{ .path = .kitty }, &panels, .init(testing.allocator, testing.io, null));
     defer p.deinit();
     p.modes.showNotice("config.lua: unknown key x", 0);
-    p.showNotice("first", 0);
+    try p.showNotice(.info, "first", 0);
     try testing.expectEqualStrings("config.lua: unknown key x; first", p.modes.view().notice.?);
-    p.showNotice("second", 0);
+    try p.showNotice(.info, "second", 0);
     try testing.expectEqualStrings("second", p.modes.view().notice.?);
+    p.showUnlisted("frame 60", 0);
+    try p.holdNotice(.warning, "Saving…");
+    try testing.expectEqualStrings("Saving…", p.modes.view().notice.?);
+    const listed_ones = panels.messages.entries.items;
+    try testing.expectEqual(3, listed_ones.len);
+    for ([_][]const u8{ "first", "second", "Saving…" }, listed_ones) |want, e| try testing.expectEqualStrings(want, e.head);
+    try testing.expectEqual(.warning, listed_ones[2].level.?);
     p.modes.showNotice(rep("é", 400), 0);
-    p.showNotice(rep("ü", 400), 0);
+    try p.showNotice(.info, rep("ü", 400), 0);
     try testing.expect(std.unicode.utf8ValidateSlice(p.modes.view().notice.?));
 }
 
@@ -997,6 +1023,42 @@ test "a panel says so to the other clients, and its pause ends with its client" 
     }
     try f.until("panel_elsewhere", false);
     try f.until("paused", false);
+}
+
+test "the message view leaves the game running, with its buttons released, and is no panel to the others" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    var other: ControlClient = try .remote(f.entries.entries[0].meta.socket);
+    defer other.close();
+    try other.send("{\"id\":1,\"cmd\":\"join\"}\n");
+    try f.until("clients", 2);
+    _ = try f.typed("l");
+    try testing.expect(f.p.modes.buttons(0)[@import("libretro").RETRO_DEVICE_ID_JOYPAD_A]);
+    try testing.expect((try f.untilReply(.hold)) == .ok);
+
+    _ = try f.p.openMessages(&f.r, null, 0);
+    try testing.expect(f.panels.cover() and f.p.asked == null);
+    const released = f.p.modes.buttons(0);
+    try testing.expectEqual(null, std.mem.findScalar(bool, &released, true));
+    try testing.expect((try f.untilReply(.hold)) == .ok);
+    const before = f.r.status.?.stats.frame;
+    while (f.r.status.?.stats.frame == before) _ = try f.next();
+    try testing.expect(!f.p.paused(&f.r) and f.r.status.?.panel_elsewhere == false);
+
+    try f.in.expectCommand(&.{ "save-state", "3" }, 1, "saving is off");
+    const said = "Can't save: saving is off (see the log)";
+    try f.untilNotice(said);
+    const all = f.panels.messages.entries.items;
+    const e = all[all.len - 1];
+    try testing.expectEqualStrings(said, e.head);
+    try testing.expectEqual(null, e.level);
+
+    _ = try f.key(.named(.escape));
+    try testing.expect(!f.panels.isOpen() and f.panels.uncovered and f.p.asked == null);
+    try testing.expectEqual(proto.Mode.game, f.p.modes.view().mode);
+    try testing.expect(!f.p.paused(&f.r));
 }
 
 test "the sync menu drives this session as one among the others" {

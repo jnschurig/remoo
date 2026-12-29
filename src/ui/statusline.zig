@@ -16,6 +16,7 @@ pub const Label = enum {
     states,
     sram,
     sessions,
+    messages,
     watching,
     empty,
 
@@ -177,6 +178,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .states => "STATES",
             .sram => "SRAM",
             .sessions => "SESSIONS",
+            .messages => "MESSAGES",
             .watching => "watching",
             .empty => "TUI",
         }),
@@ -217,7 +219,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .tui, .watching => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
             .empty => try w.print("e: ROM browser  ?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
-            .controls, .states, .sessions => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
+            .controls, .states, .sessions, .messages => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
             .game, .search, .path, .sram => {},
         },
         .game => if (!st.detailed) {

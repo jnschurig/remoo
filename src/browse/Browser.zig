@@ -227,6 +227,7 @@ const Pending = struct {
 };
 
 const Notice = struct {
+    level: common.Level,
     len: usize,
     until: i96,
 };
@@ -282,6 +283,7 @@ filter: std.ArrayList(u8) = .empty,
 pending: ?Pending = null,
 notice: ?Notice = null,
 notice_buf: [512]u8 = undefined,
+has_news: bool = false,
 loaded: ?Loaded = null,
 launch_path: ?[]u8 = null,
 search: ?Search = null,
@@ -339,7 +341,7 @@ pub fn listingReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Erro
     b.cursor.clamp(b.visible.items.len);
     if (listing.truncated) {
         log.warn("{f}: too many entries, read the first {d}", .{ text.escaped(b.dir.?), listing.entries.len });
-        b.setNotice(truncated_text, p.since);
+        b.setNotice(.warning, truncated_text, p.since);
     }
     out.push(.redraw);
 }
@@ -373,7 +375,7 @@ pub fn dropRead(b: *Browser, out: *Effects) void {
 pub fn readBusy(b: *Browser, now: i96, out: *Effects) void {
     log.info("reader busy: not reading {f}", .{text.escaped(b.pending.?.path)});
     b.dropPending();
-    b.setNotice(busy_text, now);
+    b.setNotice(.warning, busy_text, now);
     out.push(.redraw);
 }
 
@@ -411,14 +413,11 @@ fn pathEnterFailed(b: *Browser, err: anyerror, out: *Effects) Allocator.Error!vo
     }
 }
 
-pub fn setNotice(b: *Browser, msg: []const u8, now: i96) void {
-    b.setNoticeFor(msg, now, notice_ns);
-}
-
-pub fn setNoticeFor(b: *Browser, msg: []const u8, now: i96, duration: i96) void {
+pub fn setNotice(b: *Browser, level: common.Level, msg: []const u8, now: i96) void {
     const cut = text.utf8Cut(msg, b.notice_buf.len);
     @memcpy(b.notice_buf[0..cut.len], cut);
-    b.notice = .{ .len = cut.len, .until = now + duration };
+    b.notice = .{ .len = cut.len, .until = now + notice_ns, .level = level };
+    b.has_news = true;
 }
 
 pub fn askInstall(b: *Browser, core: []const u8, unsigned: bool, out: *Effects) Allocator.Error!void {
@@ -852,7 +851,7 @@ pub fn reread(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
 fn goRomsDir(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
     const dir = b.config.roms_dir orelse {
         log.info("~: no roms.dir set", .{});
-        b.setNotice(no_roms_dir_text, now);
+        b.setNotice(.warning, no_roms_dir_text, now);
         out.push(.redraw);
         return;
     };
@@ -1012,6 +1011,13 @@ pub fn entryCount(b: *const Browser) usize {
 pub fn readingNotice(b: *const Browser) ?u32 {
     const p = b.pending orelse return null;
     return if (p.shown) p.entries else null;
+}
+
+pub const News = struct { level: common.Level, text: []const u8 };
+
+pub fn takeNews(b: *Browser) ?News {
+    defer b.has_news = false;
+    return if (b.has_news) .{ .level = b.notice.?.level, .text = b.noticeText().? } else null;
 }
 
 pub fn noticeText(b: *const Browser) ?[]const u8 {

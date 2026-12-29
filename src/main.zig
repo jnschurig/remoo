@@ -493,6 +493,8 @@ test {
     _ = @import("client/Sound.zig");
     _ = @import("client/Client.zig");
     _ = @import("client/Player.zig");
+    _ = @import("client/Messages.zig");
+    _ = @import("client/MessagesView.zig");
     _ = @import("client/Empty.zig");
     _ = @import("client/Roms.zig");
     _ = @import("client/Running.zig");

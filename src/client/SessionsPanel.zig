@@ -12,6 +12,7 @@ const Lister = @import("../control/Lister.zig");
 const registry = @import("../control/registry.zig");
 const client = @import("../control/client.zig");
 const SameSaves = @import("../control/SameSaves.zig");
+const Messages = @import("Messages.zig");
 const Player = @import("Player.zig");
 
 const SessionsPanel = @This();
@@ -101,10 +102,17 @@ pub fn handle(p: *SessionsPanel, in: keys.Input) Allocator.Error!Did {
     return p.apply();
 }
 
-pub fn tick(p: *SessionsPanel, now: i96) Allocator.Error!void {
+pub fn tick(p: *SessionsPanel, messages: *Messages, now: i96) Allocator.Error!void {
     p.fx.clear();
     if (p.lister.takeEnded()) |ended| {
-        if (p.isOpen()) p.list.ended(ended, &p.fx);
+        if (p.isOpen()) {
+            p.list.ended(ended, &p.fx);
+            if (ended.outcome != .in_use) try messages.notice(switch (ended.outcome) {
+                .ended, .gone => .info,
+                .no_answer => .warning,
+                .refused, .in_use => .err,
+            }, p.list.message().?);
+        }
         p.next_at = now;
     }
     if (p.lister.takeListing()) |got| switch (got) {

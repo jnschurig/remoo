@@ -591,7 +591,7 @@ test "status line: the loaded game, a notice, and the flag" {
     try h.render();
     try testing.expect(std.mem.startsWith(u8, h.line(6), " BROWSE  LEGACY  ?: help"));
     try testing.expect(h.lineHas(6, "Zel\\eda · paused"));
-    h.b.setNotice("saved dir /gone is missing", 0);
+    h.b.setNotice(.warning, "saved dir /gone is missing", 0);
     try h.render();
     try testing.expect(std.mem.startsWith(u8, h.line(6), " BROWSE  LEGACY  saved dir /gone is missing"));
 }
