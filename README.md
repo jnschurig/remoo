@@ -251,7 +251,7 @@ A `run --headless` started without `--playable` can only be watched: it takes sp
 :attach @mine
 ```
 
-A session is always written with `@`, right after the command; without one, the command acts on the session shown. Apart from that, `:pause @bot` is `temui pause bot`, with the same arguments, options and defaults. Only `raw` and `watch-ram` are missing. temui adds a few commands of its own:
+A session is always written with `@`, right after the command; without one, the command acts on the session shown. Apart from that, `:step @bot 60` is `temui step bot 60`, with the same arguments, options and defaults. Only `raw` and `watch-ram` are missing, and `:pause` also resumes a paused game (it ends a `step` under way), where `temui pause` only pauses. `:speed +` and `:speed -` go one step faster or slower, as `+` and `-` do. temui adds a few commands of its own:
 
 | Command | |
 | --- | --- |
@@ -266,7 +266,8 @@ Nothing asks for confirmation: `reset`, `kill`, `delete-state` and `import-sram`
 | Key | |
 | --- | --- |
 | Tab, Shift-Tab | Complete commands, options, sessions, states, files, buttons, memory spaces and speeds; again for the next or previous match |
-| ↑ ↓ | The commands run before, since temui started |
+| ↓ ↑ | Highlight the next or previous match and fill it in; the list scrolls, and the slider beside it shows how far down you are |
+| Ctrl-P, Ctrl-N | The commands run before, since temui started |
 | Ctrl-W, Ctrl-U | Delete the last word, or everything |
 | Enter | Run the text shown |
 | Esc | Close. A command that is still running goes on, and a notice gives its result; only `attach` is cancelled |
@@ -282,6 +283,7 @@ A short answer appears in the status line and a longer one in the message view. 
 | `j` `k`, ↓ ↑, `g` `G`, Home End, PgDn PgUp, Ctrl-D Ctrl-U | Move |
 | Enter | Unfold or fold a long answer |
 | `r` | Switch an answer between text and the session's raw JSON |
+| `y`, `Y` | Copy the selected line, or the whole answer it belongs to, as it is before wrapping and folding. This needs a terminal that lets programs set the clipboard (OSC 52) |
 | `:` | The prompt |
 | `?` | Help |
 | Esc, Space (the leader) | Close |

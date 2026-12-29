@@ -22,16 +22,17 @@ const Palette = @This();
 
 const max_body = 8;
 const max_history = 1000;
+const slider_text = "▐";
 const running_text = "Running… (Esc: don't wait for it)";
 
 pub const Own = enum { spawn, ls, attach, detach, messages };
 
 const own: std.EnumArray(Own, command.About) = .init(.{
-    .spawn = .{ .text = "Start a game in the background, without showing it", .usage = "--rom <path> [--playable] [run options]" },
-    .ls = .{ .text = "List the running sessions" },
-    .attach = .{ .text = "Show another session; the one shown runs on", .usage = "@<session>" },
-    .detach = .{ .text = "Stop showing this session; it runs on" },
-    .messages = .{ .text = "What has happened in this temui" },
+    .spawn = .{ .text = "Load a rom in the background, detached", .usage = "--rom <path> [--playable] [run options]" },
+    .ls = .{ .text = "List running sessions" },
+    .attach = .{ .text = "Attach to a session, rendering it here", .usage = "@<session>" },
+    .detach = .{ .text = "Stop rendering a session without stopping it" },
+    .messages = .{ .text = "Show log information" },
 });
 
 pub const Name = union(enum) {
@@ -85,13 +86,13 @@ const name_strings = blk: {
     break :blk list;
 };
 
-const name_width = blk: {
+pub const name_width = blk: {
     var widest: usize = 0;
     for (name_strings) |s| widest = @max(widest, s.len);
     break :blk widest;
 };
 
-const Action = enum { type, backspace, delete_word, clear, complete, complete_back, older, newer, accept, back, ctrl_c };
+const Action = enum { type, backspace, delete_word, clear, complete, complete_back, up, down, older, newer, accept, back, ctrl_c };
 
 const Keys = keytable.KeyTable(Action);
 
@@ -103,8 +104,10 @@ const prompt_keys = [_]Keys.Binding{
     .{ .keys = &.{.{ .ctrl = 'u' }}, .label = "clear", .action = .clear },
     .{ .keys = &.{.{ .shift_named = .tab }}, .label = "previous completion", .action = .complete_back },
     .{ .keys = &.{.{ .named = .tab }}, .label = "complete / next completion", .action = .complete },
-    .{ .keys = &.{.{ .named = .up }}, .label = "previous command", .action = .older },
-    .{ .keys = &.{.{ .named = .down }}, .label = "next command", .action = .newer },
+    .{ .keys = &.{.{ .named = .up }}, .label = "highlight the previous match", .action = .up },
+    .{ .keys = &.{.{ .named = .down }}, .label = "highlight the next match", .action = .down },
+    .{ .keys = &.{.{ .ctrl = 'p' }}, .label = "previous command run", .action = .older },
+    .{ .keys = &.{.{ .ctrl = 'n' }}, .label = "next command run", .action = .newer },
     .{ .keys = &.{.{ .named = .enter }}, .label = "run", .action = .accept },
     .{ .keys = &.{.{ .named = .escape }}, .label = "close", .action = .back },
 };
@@ -120,6 +123,7 @@ pub const Did = union(enum) {
     closed,
     handoff,
     complete: Direction,
+    highlight: Direction,
     run: Name,
 };
 
@@ -269,7 +273,7 @@ pub fn handle(p: *Palette, in: keys.Input) Allocator.Error!Did {
     }
     const a = Keys.actionFor(&prompt_keys, e) orelse return .nothing;
     if (e.kind == .repeat) switch (a) {
-        .type, .backspace, .delete_word, .complete, .complete_back, .older, .newer => {},
+        .type, .backspace, .delete_word, .complete, .complete_back, .up, .down, .older, .newer => {},
         else => return .nothing,
     };
     switch (a) {
@@ -279,6 +283,8 @@ pub fn handle(p: *Palette, in: keys.Input) Allocator.Error!Did {
         .clear => p.keep(0),
         .complete => return .{ .complete = .forward },
         .complete_back => return .{ .complete = .back },
+        .up => return .{ .highlight = .back },
+        .down => return .{ .highlight = .forward },
         .older => try p.older(),
         .newer => try p.newer(),
         .accept => return p.accept(),
@@ -397,7 +403,6 @@ fn accept(p: *Palette) Allocator.Error!Did {
 const Row = union(enum) {
     command: Name,
     offer: usize,
-    more: usize,
     usage: Name,
     about: Name,
     said: []const u8,
@@ -408,10 +413,22 @@ const Row = union(enum) {
 const Body = struct {
     rows: [max_body]Row = undefined,
     len: usize = 0,
+    from: usize = 0,
+    slider: ?Slider = null,
+
+    const Slider = struct { at: usize, len: usize };
 
     fn add(b: *Body, r: Row) void {
         b.rows[b.len] = r;
         b.len += 1;
+    }
+
+    fn show(b: *Body, all: usize, at: usize, most: usize) void {
+        b.len = @min(all, most);
+        if (all <= most) return;
+        b.from = @min(at -| most / 2, all - most);
+        const len = @max(most * most / all, 1);
+        b.slider = .{ .at = at * (most - len) / (all - 1), .len = len };
     }
 };
 
@@ -441,11 +458,9 @@ fn body(p: *const Palette, cols: usize, room: usize) Body {
         return b;
     }
     if (p.offers) |*o| {
-        const all = o.items.len;
-        const visible = if (all <= most) all else @max(most - 1, 1);
-        const from = @min(if (o.current) |at| at / visible * visible else 0, all - visible);
-        for (from..from + visible) |i| b.add(.{ .offer = i });
-        if (b.len < most and visible < all) b.add(.{ .more = all - visible });
+        const at = o.current orelse 0;
+        b.show(o.items.len, at, most);
+        for (b.rows[0..b.len], b.from..) |*r, i| r.* = .{ .offer = i };
         return b;
     }
     const typed = std.mem.trimStart(u8, p.typed.items, " ");
@@ -460,10 +475,10 @@ fn body(p: *const Palette, cols: usize, room: usize) Body {
     var found: usize = 0;
     for (names) |n| {
         if (!std.mem.startsWith(u8, n.string(), first)) continue;
+        if (found < most) b.rows[found] = .{ .command = n };
         found += 1;
-        if (found <= most) b.add(.{ .command = n });
     }
-    if (found > most) b.rows[most - 1] = .{ .more = found - most + 1 };
+    b.show(found, 0, most);
     return b;
 }
 
@@ -485,7 +500,8 @@ pub fn draw(p: *const Palette, w: *Writer, rect: Rect, basic_color: bool) Writer
         var l: panel.Line = .{ .w = w, .cols = inner };
         if (i < b.len) try p.drawRow(&l, b.rows[i], basic_color) else if (i == rect.rows - 3) try p.drawTyped(&l, inner, basic_color);
         try l.padTo(inner);
-        try w.writeAll(" │");
+        const slides = if (b.slider) |s| i >= s.at and i < s.at + s.len else false;
+        try w.writeAll(if (slides) slider_text ++ "│" else " │");
     }
     try sgr.cup(w, rect.row + rect.rows - 1, rect.col);
     try boxes.drawEdge(w, rect.cols, .bottom);
@@ -519,7 +535,7 @@ fn drawTyped(p: *const Palette, l: *panel.Line, to: usize, basic_color: bool) Wr
 }
 
 fn drawRow(p: *const Palette, l: *panel.Line, r: Row, basic_color: bool) Writer.Error!void {
-    const faint = !basic_color and (r == .about or r == .more or r == .running);
+    const faint = !basic_color and (r == .about or r == .running);
     const warning = !basic_color and (r == .said or r == .cut);
     if (faint) try l.w.writeAll(sgr.dim);
     if (warning) try l.w.writeAll(sgr.warning_fg);
@@ -539,10 +555,6 @@ fn drawRow(p: *const Palette, l: *panel.Line, r: Row, basic_color: bool) Writer.
             try l.escaped(item.name, width, false);
             try l.padTo(2 + width + 2);
             try l.escaped(item.note, l.cols -| l.at, false);
-        },
-        .more => |n| {
-            var buf: [32]u8 = undefined;
-            try l.plain(std.mem.print(&buf, "  … {d} more", .{n}) catch unreachable);
         },
         .usage => |n| {
             var buf: [256]u8 = undefined;
@@ -617,6 +629,13 @@ const Harness = struct {
 
     fn row(h: *Harness, n: u32) []const u8 {
         return std.mem.trim(u8, h.screen.span(&h.line_buf, n, 3, h.screen.cols - 4), " ");
+    }
+
+    fn expectSlider(h: *const Harness, top: u32, want: []const u32) !void {
+        for (0..h.screen.rows - top) |i| {
+            const slides = h.screen.at(top + @as(u32, @intCast(i)), h.screen.cols - 1).cp == '▐';
+            try testing.expectEqual(std.mem.findScalar(u32, want, @intCast(i)) != null, slides);
+        }
     }
 
     fn statusRow(h: *Harness) []const u8 {
@@ -695,28 +714,28 @@ test "Enter names the command typed; a mistake is said and the text stays" {
     try testing.expectEqual(null, h.p.said);
 }
 
-test "history: up and down fill in the text, back to what was being typed" {
+test "history: Ctrl-P and Ctrl-N fill in the text, back to what was being typed" {
     var h: Harness = .init(80, 24);
     defer h.deinit();
-    _ = try h.key(.named(.up));
-    _ = try h.key(.named(.down));
+    _ = try h.key(ctrl('p'));
+    _ = try h.key(ctrl('n'));
     try h.expectTyped("");
     for ([_][]const u8{ "pause", "step 60", "step 60", "nonsense" }) |line| _ = try h.enter(line);
     h.p.close();
     h.p.open();
     try h.typeText("sp");
     for ([_][]const u8{ "nonsense", "step 60", "pause", "pause" }) |want| {
-        try testing.expectEqual(Did.nothing, try h.key(.named(.up)));
+        try testing.expectEqual(Did.nothing, try h.key(ctrl('p')));
         try h.expectTyped(want);
     }
     for ([_][]const u8{ "step 60", "nonsense", "sp", "sp" }) |want| {
-        _ = try h.key(.named(.down));
+        _ = try h.key(ctrl('n'));
         try h.expectTyped(want);
     }
-    _ = try h.key(.named(.up));
-    _ = try h.key(.named(.up));
+    _ = try h.key(ctrl('p'));
+    _ = try h.key(ctrl('p'));
     try testing.expectEqual(Did{ .run = .{ .control = .step } }, try h.key(.named(.enter)));
-    _ = try h.key(.named(.up));
+    _ = try h.key(ctrl('p'));
     try h.expectTyped("step 60");
 }
 
@@ -788,16 +807,17 @@ test "drawn: the matching commands above the line, then the usage of the one typ
         var rect = (try h.draw(basic)).?;
         try testing.expectEqual(Rect{ .col = 1, .row = 13, .cols = 80, .rows = 11 }, rect);
         if (!basic) try h.screen.expectSolid(rect);
-        try testing.expectEqualStrings("info          What it runs and how it is doing", h.row(14));
-        var buf: [32]u8 = undefined;
-        try testing.expectEqualStrings(try std.mem.print(&buf, "… {d} more", .{names.len - max_body + 1}), h.row(21));
+        try testing.expectEqualStrings("info          What is running and how it is performing", h.row(14));
+        try testing.expect(std.mem.startsWith(u8, h.row(21), names[max_body - 1].string()));
+        try h.expectSlider(14, &.{ 0, 1 });
         try testing.expectEqualStrings(":", h.row(22));
 
         try h.typeText("sp");
         rect = (try h.draw(basic)).?;
+        try h.expectSlider(20, &.{});
         try testing.expectEqual(5, rect.rows);
-        try testing.expectEqualStrings("speed         Set the speed: a multiple, max, faster or slower", h.row(20));
-        try testing.expectEqualStrings("spawn         Start a game in the background, without showing it", h.row(21));
+        try testing.expectEqualStrings("speed         Set emulation speed. integer, max, +, -", h.row(20));
+        try testing.expectEqualStrings("spawn         Load a rom in the background, detached", h.row(21));
         try testing.expectEqualStrings(":sp", h.row(22));
 
         try h.typeText("eed 2");
@@ -827,11 +847,13 @@ fn offerNames(p: *Palette, names_offered: []const []const u8, note: []const u8) 
     p.offer(.{ .arena = arena, .head = "kill ", .items = items, .from_tab = true });
 }
 
-test "Tab asks for a completion; what is offered fills in the text until it is edited" {
+test "Tab and the arrows ask for a completion; what is offered fills in the text until it is edited" {
     var h: Harness = .init(80, 24);
     defer h.deinit();
     try testing.expectEqual(Did{ .complete = .forward }, try h.key(.named(.tab)));
     try testing.expectEqual(Did{ .complete = .back }, try h.key(.{ .key = .{ .named = .tab }, .mods = .{ .shift = true } }));
+    try testing.expectEqual(Did{ .highlight = .forward }, try h.key(.named(.down)));
+    try testing.expectEqual(Did{ .highlight = .back }, try h.key(.named(.up)));
     try h.typeText("kill @");
     try offerNames(&h.p, &.{ "@a", "@bot", "@c" }, "");
     try h.p.step(.back);
@@ -850,7 +872,7 @@ test "Tab asks for a completion; what is offered fills in the text until it is e
     try testing.expectEqual(null, h.p.said);
 }
 
-test "drawn: what is offered, the current one marked by a character, a page at a time" {
+test "drawn: what is offered, the current one marked by a character, in a list that scrolls with it and a slider that shows where it is" {
     for ([_]bool{ false, true }) |basic| {
         var h: Harness = .init(60, 24);
         defer h.deinit();
@@ -866,14 +888,20 @@ test "drawn: what is offered, the current one marked by a character, a page at a
 
         try offerNames(&h.p, &.{ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }, "");
         try testing.expectEqual(max_body + boxes.min_rows, (try h.draw(basic)).?.rows);
-        try testing.expectEqualStrings("0", h.row(14));
-        try testing.expectEqualStrings("… 3 more", h.row(21));
-        for (0..8) |_| try h.p.step(.forward);
+        try testing.expectStringStartsWith(h.row(14), "0");
+        try testing.expectStringStartsWith(h.row(21), "7");
+        try h.expectSlider(14, &.{ 0, 1, 2, 3, 4, 5 });
+        for (0..6) |_| try h.p.step(.forward);
         _ = try h.draw(basic);
-        try testing.expectEqualStrings("3", h.row(14));
-        try testing.expectEqualStrings("> 7", h.row(18));
-        try testing.expectEqualStrings("9", h.row(20));
-        try testing.expectEqualStrings("… 3 more", h.row(21));
+        try testing.expectStringStartsWith(h.row(14), "1");
+        try testing.expectStringStartsWith(h.row(18), "> 5");
+        try testing.expectStringStartsWith(h.row(21), "8");
+        try h.expectSlider(14, &.{ 1, 2, 3, 4, 5, 6 });
+        for (0..4) |_| try h.p.step(.forward);
+        _ = try h.draw(basic);
+        try testing.expectStringStartsWith(h.row(14), "2");
+        try testing.expectStringStartsWith(h.row(21), "> 9");
+        try h.expectSlider(14, &.{ 2, 3, 4, 5, 6, 7 });
     }
     var small: Harness = .init(30, 5);
     defer small.deinit();

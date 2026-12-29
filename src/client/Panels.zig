@@ -38,6 +38,7 @@ pub const Done = struct {
     controls: bool = false,
     sessions: bool = false,
     command: bool = false,
+    said: ?[]const u8 = null,
     leave: ?Player.Leave = null,
     show_reset: bool = false,
 };
@@ -224,7 +225,7 @@ pub fn handle(p: *Panels, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
     if (p.messages_view.is_open) {
         const did = try p.messages_view.handle(&p.messages, in);
         if (did.closed) p.uncovered = true;
-        return .{ .handoff = did.handoff, .command = did.command };
+        return .{ .handoff = did.handoff, .command = did.command, .said = did.said };
     }
     if (p.controls.isOpen()) {
         const o = p.controls.handle(in);

@@ -254,13 +254,16 @@ const ToggleJob = struct {
             .ok => |i| i,
             .failed => |f| return refused(f),
         };
-        if (!info.staysPaused()) return switch (try c.call(.pause, arena, .{})) {
-            .ok => .paused,
-            .failed => |f| refused(f),
-        };
-        return switch (try c.call(.@"resume", arena, .{ .under_panel = if (info.covered) true else null })) {
-            .ok => .resumed,
-            .failed => |f| refused(f),
+        return switch (info.toggled()) {
+            .pause => |a| switch (try c.call(.pause, arena, a)) {
+                .ok => .paused,
+                .failed => |f| refused(f),
+            },
+            .@"resume" => |a| switch (try c.call(.@"resume", arena, a)) {
+                .ok => .resumed,
+                .failed => |f| refused(f),
+            },
+            else => unreachable,
         };
     }
 
@@ -347,6 +350,17 @@ test "a session is paused and resumed without attaching, also under a panel, whe
 
     var other: ControlClient = try .remote(meta.socket);
     defer other.close();
+    try testing.expectEqual(Toggle.paused, try toggled(&l, meta));
+    try other.send("{\"id\":0,\"cmd\":\"step\",\"n\":1000000}\n");
+    const stepping: wait.Deadline = .start(testing.io, "the step to begin");
+    while (true) : (try stepping.tick()) {
+        var now = (try listed(&l)).listing;
+        defer now.deinit();
+        if (now.items[0].state.info.stepping.?) break;
+    }
+    try testing.expectEqual(Toggle.paused, try toggled(&l, meta));
+    try testing.expect(std.mem.find(u8, (try other.line()).?, "the game was paused again") != null);
+    try testing.expectEqual(Toggle.resumed, try toggled(&l, meta));
     try other.send("{\"id\":1,\"cmd\":\"join\"}\n");
     _ = try other.line();
     try other.send("{\"id\":2,\"cmd\":\"panel\",\"open\":true}\n");

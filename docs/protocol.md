@@ -114,6 +114,7 @@ What the instance runs, and how it is doing.
 | `paused` | |
 | `covered` | A client has a [`panel`](#panel) open over the game (an explorer, the controls, the named states), so it doesn't run. |
 | `stopped` | Whether it is paused apart from any panel, by `pause` or by TUI mode, and so stays paused when the last one closes. Left out by an older temui. |
+| `stepping` | Whether a [`step`](#step) is under way. Left out by an older temui. |
 | `speed` | A multiple of the normal speed, or `"max"`: as fast as it can. |
 | `fps` | Frames run per second, measured. |
 | `uptime` | Seconds since the game started. |

@@ -7,7 +7,6 @@ const Listing = @import("../browse/Listing.zig");
 const Reader = @import("../browse/Reader.zig");
 const pathinput = @import("../browse/pathinput.zig");
 const command = @import("../control/command.zig");
-const proto = @import("../control/proto.zig");
 const registry = @import("../control/registry.zig");
 const words = @import("../control/words.zig");
 const map = @import("../controls/map.zig");
@@ -140,14 +139,15 @@ fn find(arena: Allocator, line: []const u8, os: Os) Allocator.Error!Spot {
         s.from = fromOption(name, o);
         return s;
     }
-    if (typed.len > 0 and typed[0] == '-') {
+    const kinds = about.args;
+    const slower = std.mem.eql(u8, typed, "-") and positional < kinds.len and kinds[positional] == .speed;
+    if (typed.len > 0 and typed[0] == '-' and !slower) {
         if (std.mem.findScalar(u8, typed, '=')) |eq| {
             s.lead = eq + 1;
             s.from = fromOption(name, typed[0..eq]);
         } else s.from = listed(&.{.option});
         return s;
     }
-    const kinds = about.args;
     if (positional < kinds.len or (about.repeats and kinds.len > 0)) s.from = fromArg(kinds[positional % kinds.len]);
     if (s.wants(.button)) s.lead = if (std.mem.findScalarLast(u8, typed, ',')) |at| at + 1 else 0;
     if (typed.len == 0 and s.from == .listed and s.from.listed.count() == 0) {
@@ -225,8 +225,11 @@ const Asked = struct {
     result: ?Runner.Result = null,
 };
 
+pub const How = enum { complete, highlight };
+
 const Pending = struct {
     typed: []u8,
+    how: How,
     dir: Palette.Direction,
     reads: bool = false,
 };
@@ -297,10 +300,10 @@ fn list(c: *Completer, p: *Palette, shown: ?[]const u8, now: i96) Allocator.Erro
     c.version = p.version;
 }
 
-pub fn complete(c: *Completer, p: *Palette, shown: ?[]const u8, dir: Palette.Direction, now: i96) Allocator.Error!void {
-    if (p.offers) |*o| if (o.from_tab) return p.step(dir);
+pub fn complete(c: *Completer, p: *Palette, shown: ?[]const u8, how: How, dir: Palette.Direction, now: i96) Allocator.Error!void {
+    if (p.offers) |*o| if (o.from_tab or o.current != null or how == .highlight) return p.step(dir);
     c.drop();
-    c.pending = .{ .typed = try c.runner.thread_safe_gpa.dupe(u8, p.typed.items), .dir = dir };
+    c.pending = .{ .typed = try c.runner.thread_safe_gpa.dupe(u8, p.typed.items), .how = how, .dir = dir };
     try c.proceed(p, shown, now);
 }
 
@@ -314,9 +317,16 @@ fn proceed(c: *Completer, p: *Palette, shown: ?[]const u8, now: i96) Allocator.E
         .listed => try c.gather(a, &spot, shown, now),
         .file => |opts| try c.files(a, p, &spot, opts),
     } orelse return;
+    const how = c.pending.?.how;
     const dir = c.pending.?.dir;
     c.drop();
     if (all.len == 0) return p.say(no_matches_text, .{});
+    if (how == .highlight) {
+        const offers = try c.offersOf(&arena, p, &spot, all, true);
+        kept = true;
+        p.offer(offers);
+        return p.step(dir);
+    }
     if (all.len == 1) {
         const word = try c.written(a, &spot, all[0].value, all[0].ends);
         const space = if (all[0].ends == .dir) "" else " ";
@@ -347,7 +357,8 @@ fn offersOf(c: *const Completer, arena: *std.heap.ArenaAllocator, p: *const Pale
     const items = try a.alloc(Palette.Offers.Item, all.len);
     for (items, all) |*i, m| i.* = .{ .word = try c.written(a, spot, m.value, m.ends), .name = m.name, .note = m.note };
     const head = try a.dupe(u8, p.typed.items[0..spot.word.start]);
-    return .{ .arena = arena.*, .head = head, .items = items, .from_tab = from_tab };
+    const width = if (spot.wants(.command)) Palette.name_width else 0;
+    return .{ .arena = arena.*, .head = head, .items = items, .from_tab = from_tab, .width = width };
 }
 
 fn gather(c: *Completer, arena: Allocator, spot: *const Spot, shown: ?[]const u8, now: i96) Allocator.Error!?[]const Match {
@@ -379,7 +390,8 @@ fn gather(c: *Completer, arena: Allocator, spot: *const Spot, shown: ?[]const u8
         },
         .speed => {
             try m.add("max", "");
-            for (@typeInfo(proto.SpeedStep).@"enum".field_names) |s| try m.add(s, "");
+            try m.add("+", "faster");
+            try m.add("-", "slower");
         },
     };
     return m.all.items;
@@ -500,7 +512,11 @@ const Rig = struct {
     }
 
     fn tab(r: *Rig, dir: Palette.Direction) !void {
-        try r.c.complete(&r.p, r.shown, dir, 0);
+        return r.press(.complete, dir);
+    }
+
+    fn press(r: *Rig, how: How, dir: Palette.Direction) !void {
+        try r.c.complete(&r.p, r.shown, how, dir, 0);
         const d: wait.Deadline = .start(testing.io, "the completion");
         while (r.c.pending != null) : (try d.tick()) _ = try r.c.tick(&r.p, r.shown, 0);
         try r.c.follow(&r.p, r.shown, 0);
@@ -610,10 +626,11 @@ test "Tab completes to the common start, then goes through the matches; a single
     try testing.expectEqual(null, r.p.offers);
 
     try r.expectTab("ex", "export-sram ", &.{});
-    try r.expectTab("speed ", "speed ", &.{ "max", "faster", "slower" });
+    try r.expectTab("speed ", "speed ", &.{ "max", "+", "-" });
     try r.tab(.back);
-    try r.expectLine("speed slower");
-    try r.expectTab("speed f", "speed faster ", &.{});
+    try r.expectLine("speed -");
+    try r.expectTab("speed -", "speed - ", &.{});
+    try r.expectTab("speed @bot -", "speed @bot - ", &.{});
     try r.expectTab("input a,sta", "input a,start ", &.{});
     try r.expectTab("input a no", "input a none ", &.{});
     try r.expectTab("input a,no", "input a,no", &.{});
@@ -626,6 +643,35 @@ test "Tab completes to the common start, then goes through the matches; a single
     try r.expectTab("save-state re", "save-state re", &.{});
     try r.expectTab("save-state q", "save-state quick ", &.{});
     try r.expectTab("export-sram ~", "export-sram ~/", &.{});
+}
+
+test "the arrows highlight a match at once, without completing the common start, and Tab goes on from it" {
+    var r: Rig = .init(.{}, .linux);
+    defer r.deinit();
+    try r.typed("re");
+    for ([_][]const u8{ "resume", "reset", "read-ram", "resume" }) |want| {
+        try r.press(.highlight, .forward);
+        try r.expectLine(want);
+    }
+    try r.press(.highlight, .back);
+    try r.expectLine("read-ram");
+    try r.tab(.forward);
+    try r.expectLine("resume");
+
+    try r.typed("save-state ");
+    try r.press(.highlight, .back);
+    try r.expectLine("save-state quick");
+    try r.typed("expo");
+    try r.press(.highlight, .forward);
+    try r.expectLine("export-sram");
+    try r.typed("");
+    try r.press(.highlight, .forward);
+    try r.expectLine("info");
+    try r.press(.highlight, .back);
+    try r.expectLine("messages");
+    try r.typed("nope");
+    try r.press(.highlight, .forward);
+    try testing.expectEqualStrings(no_matches_text, r.p.said.?);
 }
 
 test "every option that spawn is offered is one it takes" {
@@ -701,7 +747,7 @@ test "an answer is dropped once the text it was asked for has changed" {
     defer testing.allocator.free(line);
     for ([_]enum { edited, closed, run }{ .edited, .closed, .run }) |how| {
         try r.typed(line);
-        try r.c.complete(&r.p, null, .forward, 0);
+        try r.c.complete(&r.p, null, .complete, .forward, 0);
         const pending = r.c.pending != null;
         switch (how) {
             .edited => {
@@ -828,14 +874,14 @@ test "a session that doesn't answer is given up on, and what needs no answer is 
         r.shown = &silent.claim.id;
         r.c.patience_ns = 100;
         try r.typed("load-state ");
-        try r.c.complete(&r.p, r.shown, .forward, 0);
+        try r.c.complete(&r.p, r.shown, .complete, .forward, 0);
         try testing.expect(!try r.c.tick(&r.p, r.shown, 99));
         try testing.expect(r.c.pending != null);
         try testing.expect(r.c.nextDeadline(99).? <= 100);
         try testing.expect(try r.c.tick(&r.p, r.shown, 100));
         try testing.expectEqual(11, r.p.offers.?.items.len);
         try r.typed("load-state qu");
-        try r.c.complete(&r.p, r.shown, .forward, 101);
+        try r.c.complete(&r.p, r.shown, .complete, .forward, 101);
         try r.expectLine("load-state quick ");
         try testing.expectEqual(1, r.c.asked.items.len);
     }

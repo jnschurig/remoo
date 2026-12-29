@@ -939,6 +939,7 @@ fn info(i: *Instance, arena: Allocator, from: Server.Ref) Allocator.Error!proto.
         .core_fps = e.pacer.fps,
         .clients = i.players.count(),
         .stopped = if (i.players.covered()) i.players.stopped else e.paused(),
+        .stepping = e.pacer.step_credit > 0,
     };
 }
 
@@ -1174,6 +1175,7 @@ test "info" {
         .paused = true,
         .covered = false,
         .stopped = true,
+        .stepping = false,
         .speed = .{ .value = .normal },
         .fps = got.fps,
         .uptime = got.uptime,

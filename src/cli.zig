@@ -937,7 +937,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  info                    What it runs and how it is doing
         \\  pause, resume           Pause it, let it run
         \\  step <n>                Run n frames while paused, then answer
-        \\  speed <x>               A multiple, max, faster or slower
+        \\  speed <x>               A multiple, max, + (faster) or - (slower)
         \\  input <button>...       Hold these buttons and no others: up down left right a b x y
         \\                          l r start select ..., or none, until the next input
         \\      --port <p>          For this controller port (default 0)

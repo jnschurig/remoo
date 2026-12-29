@@ -928,6 +928,10 @@ fn draw(a: *App, now: i96) !void {
 }
 
 fn drawPanel(a: *App, under: Panels.Under) !void {
+    if (a.panels.messages_view.takeClip()) |clip| {
+        defer a.panels.gpa.free(clip);
+        try session.writeOut(clip);
+    }
     if (try a.panels.draw(under, a.player.view(), a.term.window())) |bytes| try session.writeOut(bytes);
 }
 

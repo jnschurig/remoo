@@ -17,9 +17,11 @@ const log = std.log.scoped(.play);
 const View = @This();
 
 const folded_rows = 5;
+const copy_start = "\x1b]52;c;";
+const copy_end = "\x1b\\";
 const none_text = "No messages yet";
 
-const Action = enum { down, up, page_down, page_up, first, last, fold, raw, command, help, close, back, ctrl_c };
+const Action = enum { down, up, page_down, page_up, first, last, fold, raw, copy_line, copy_answer, command, help, close, back, ctrl_c };
 
 const Keys = keytable.KeyTable(Action);
 
@@ -32,6 +34,8 @@ const list_keys = [_]Keys.Binding{
     .{ .keys = &.{ .{ .named = .page_up }, .{ .ctrl = 'u' } }, .label = "page up", .action = .page_up },
     .{ .keys = &.{.{ .named = .enter }}, .label = "fold or unfold the answer", .action = .fold },
     .{ .keys = &.{.{ .char = 'r' }}, .label = "the answer as text or raw JSON", .action = .raw },
+    .{ .keys = &.{.{ .char = 'y' }}, .label = "copy the line", .action = .copy_line },
+    .{ .keys = &.{.{ .char = 'Y' }}, .label = "copy the whole answer", .action = .copy_answer },
     .{ .keys = &.{.{ .char = ':' }}, .label = "command", .action = .command },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
     .{ .keys = &.{ .leader, .{ .named = .escape } }, .label = "close", .action = .close },
@@ -59,6 +63,7 @@ const help_sections = [_]Keys.HelpSection{
 pub const Did = struct {
     closed: bool = false,
     command: bool = false,
+    said: ?[]const u8 = null,
     handoff: ?keys.Event = null,
 };
 
@@ -110,6 +115,7 @@ dirty: bool = false,
 rows: std.ArrayList(Row) = .empty,
 arranged: ?Arranged = null,
 target: ?Target = null,
+clip: []u8 = &.{},
 cursor: ListCursor = .{},
 help: bool = false,
 help_scroll: usize = 0,
@@ -122,6 +128,7 @@ pub fn init(gpa: Allocator, lead: leader.Key, frame: panel.Frame) View {
 
 pub fn deinit(v: *View) void {
     v.rows.deinit(v.gpa);
+    v.gpa.free(v.clip);
     v.* = undefined;
 }
 
@@ -185,6 +192,8 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
         .last => v.cursor.moveTo(n, n -| 1),
         .fold => v.switchFold(m),
         .raw => v.switchRaw(m),
+        .copy_line => return .{ .said = if (try v.copy(m, .line)) "Copied the line" else null },
+        .copy_answer => return .{ .said = if (try v.copy(m, .answer)) "Copied the whole answer" else null },
         .command => return .{ .command = true },
         .help => help: {
             v.help = true;
@@ -242,6 +251,33 @@ fn switchRaw(v: *View, m: *Messages) bool {
     if (!m.switchRaw(r.id)) return false;
     v.target = .{ .spot = .{ .id = r.id, .in_answer = r.part != .head, .start = 0 } };
     return true;
+}
+
+fn copy(v: *View, m: *const Messages, what: enum { line, answer }) Allocator.Error!bool {
+    const r = v.selected() orelse return false;
+    const e = m.get(r.id).?;
+    const said = if (e.command == null or (what == .line and r.part == .head)) e.head else answer: {
+        const all = e.answer();
+        if (what == .answer) break :answer all;
+        const from = if (std.mem.findScalarLast(u8, all[0..r.start], '\n')) |at| at + 1 else 0;
+        break :answer all[from .. std.mem.findScalarPos(u8, all, r.start, '\n') orelse all.len];
+    };
+    var shown: Writer.Allocating = .init(v.gpa);
+    defer shown.deinit();
+    var lines = std.mem.splitScalar(u8, said, '\n');
+    while (lines.next()) |line| {
+        shown.writer.print("{f}{s}", .{ text.escaped(line), if (lines.peek() == null) "" else "\n" }) catch return error.OutOfMemory;
+    }
+    const clip = try v.gpa.print(copy_start ++ "{b64}" ++ copy_end, .{shown.written()});
+    v.gpa.free(v.clip);
+    v.clip = clip;
+    return true;
+}
+
+pub fn takeClip(v: *View) ?[]u8 {
+    if (v.clip.len == 0) return null;
+    defer v.clip = &.{};
+    return v.clip;
 }
 
 fn selected(v: *const View) ?Row {
@@ -442,6 +478,18 @@ const Harness = struct {
         try h.render();
     }
 
+    fn expectCopied(h: *Harness, c: u8, want: []const u8) !void {
+        try testing.expect((try h.key(.char(c))).said != null);
+        const clip = h.v.takeClip().?;
+        defer testing.allocator.free(clip);
+        const coded = std.mem.cutSuffix(u8, std.mem.cutPrefix(u8, clip, copy_start).?, copy_end).?;
+        const decoder = std.base64.standard.Decoder;
+        const got = try testing.allocator.alloc(u8, try decoder.calcSizeForSlice(coded));
+        defer testing.allocator.free(got);
+        try decoder.decode(got, coded);
+        try testing.expectEqualStrings(want, got);
+    }
+
     fn body(h: *Harness, r: usize) []const u8 {
         const g = h.v.frame.geom();
         const line = h.screen.span(&h.line_buf, g.firstRow() + @as(u32, @intCast(r)), g.col(), g.inner());
@@ -548,6 +596,30 @@ test "r switches an answer between text and raw JSON, which is folded too" {
     try h.open(null);
     _ = try h.key(.char('r'));
     try testing.expect(std.mem.startsWith(u8, h.body(9), "     … "));
+}
+
+test "y copies the line and Y the whole answer, unwrapped and unfolded, with control characters escaped" {
+    var h: Harness = .init(40, 24);
+    defer h.deinit();
+    const long = "a line that is long enough to be wrapped\x1b";
+    _ = try h.answer("ls", .{ .ok = true, .text = "1\n" ++ long ++ "\n3\n4\n5\n6\n7", .session = "bot" });
+    try h.open(null);
+    try testing.expectEqual(null, h.v.takeClip());
+    try h.expectCopied('Y', "1\na line that is long enough to be wrapped\\e\n3\n4\n5\n6\n7");
+    _ = try h.key(.char('g'));
+    try h.expectCopied('y', ":ls  · bot");
+    for (0..3) |_| _ = try h.key(.char('j'));
+    try h.expectCopied('y', "a line that is long enough to be wrapped\\e");
+    try h.m.notice(.info, "Saved slot 3");
+    try h.render();
+    _ = try h.key(.char('G'));
+    for ([_]u8{ 'y', 'Y' }) |c| try h.expectCopied(c, "Saved slot 3");
+
+    var none: Harness = .init(40, 24);
+    defer none.deinit();
+    try none.open(null);
+    try testing.expectEqual(null, (try none.key(.char('y'))).said);
+    try testing.expectEqual(null, none.v.takeClip());
 }
 
 test "long lines wrap, at a space if there is one, and control characters are escaped" {

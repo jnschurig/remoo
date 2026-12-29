@@ -252,9 +252,9 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
         const shown = if (r) |x| x.session.id else null;
         switch (did) {
             .nothing, .closed => return .{},
-            .complete => |dir| {
+            .complete, .highlight => |dir| {
                 try p.completer.follow(&p.palette, shown, now);
-                try p.completer.complete(&p.palette, shown, dir, now);
+                try p.completer.complete(&p.palette, shown, if (did == .highlight) .highlight else .complete, dir, now);
                 return .{};
             },
             .run => |name| {
@@ -382,6 +382,7 @@ pub fn nextEarly(p: *Player, r: ?*const Remote) ?keys.Input {
 
 fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
     if (done.notice) |n| try p.showNotice(n.level, n.text, now);
+    if (done.said) |s| p.showUnlisted(s, now);
     if (done.closed or done.leave == .detach) try p.uncover(r);
     if (done.show_reset and p.paused_before) if (r) |x| {
         _ = try x.askKnown(.{ .step = .{ .n = 1 } });
@@ -1564,7 +1565,7 @@ test "a key typed right after a command acts on what the command did" {
         while (f.p.early_len > 0) : (try d.tick()) try f.pump();
         try testing.expect(f.p.paused(&f.r));
         try testing.expect((try f.untilReply(.step)) == .ok);
-        try f.ran("resume");
+        try f.ran("pause");
         try testing.expect(!f.p.paused(&f.r));
     }
 }

@@ -75,29 +75,29 @@ pub const About = struct {
 };
 
 pub const about: std.EnumArray(Name, About) = .init(.{
-    .info = .{ .text = "What it runs and how it is doing" },
-    .pause = .{ .text = "Pause it" },
-    .@"resume" = .{ .text = "Let it run" },
-    .step = .{ .text = "Run frames while paused", .usage = "<n>", .args = &.{.number} },
-    .speed = .{ .text = "Set the speed: a multiple, max, faster or slower", .usage = "<x>", .args = &.{.speed} },
+    .info = .{ .text = "What is running and how it is performing" },
+    .pause = .{ .text = "Pause/resume session playback" },
+    .@"resume" = .{ .text = "Resume session playback" },
+    .step = .{ .text = "Run <n> frames while paused", .usage = "<n>", .args = &.{.number} },
+    .speed = .{ .text = "Set emulation speed. integer, max, +, -", .usage = "<x>", .args = &.{.speed} },
     .input = .{
-        .text = "Hold these buttons and no others, or none",
+        .text = "Send exactly these button inputs, or \"none\"",
         .usage = "<button>...",
         .args = &.{.button},
         .repeats = true,
         .options = &.{ .{ .name = "--port", .value = .number }, .{ .name = "--frame", .value = .number } },
     },
-    .@"save-state" = .{ .text = "Save to 1-9, quick, a name or a file", .usage = "<state>", .args = &.{.state} },
-    .@"load-state" = .{ .text = "Load a saved state", .usage = "<state>", .args = &.{.state_or_resume} },
+    .@"save-state" = .{ .text = "Save to 1-9, quick, a name or file path", .usage = "<state>", .args = &.{.state} },
+    .@"load-state" = .{ .text = "Load from 1-9, quick, a name or file path", .usage = "<state>", .args = &.{.state_or_resume} },
     .@"list-states" = .{ .text = "The saved states, with their times" },
-    .@"find-state" = .{ .text = "Whether a state is there, and its file", .usage = "<state>", .args = &.{.state_or_resume} },
+    .@"find-state" = .{ .text = "Search for a state file and display its path", .usage = "<state>", .args = &.{.state_or_resume} },
     .@"delete-state" = .{ .text = "Delete a state (kept as .bak)", .usage = "<state>", .args = &.{.state} },
     .reset = .{ .text = "Press the console's reset button" },
     .@"export-sram" = .{ .text = "Write the game's SRAM to a file", .usage = "<file>", .args = &.{.file}, .options = &.{.{ .name = "--force" }} },
-    .@"import-sram" = .{ .text = "Replace the game's SRAM with a file's, and reset", .usage = "<file>", .args = &.{.file} },
-    .memory = .{ .text = "List its memory spaces" },
-    .@"read-ram" = .{ .text = "Show bytes of its memory", .usage = "<space> <address> <length>", .args = &.{ .space, .number, .number } },
-    .@"write-ram" = .{ .text = "Write bytes to its memory", .usage = "<space> <address> <hex>", .args = &.{ .space, .number, .hex } },
+    .@"import-sram" = .{ .text = "Replace the game's SRAM from a file, and reset", .usage = "<file>", .args = &.{.file} },
+    .memory = .{ .text = "List memory spaces" },
+    .@"read-ram" = .{ .text = "Show bytes from memory by address", .usage = "<space> <address> <length>", .args = &.{ .space, .number, .number } },
+    .@"write-ram" = .{ .text = "Write bytes to memory by address", .usage = "<space> <address> <hex>", .args = &.{ .space, .number, .hex } },
     .@"watch-ram" = .{
         .text = "Print the bytes at these places after every frame",
         .usage = "<space> <address> <length>",
@@ -111,7 +111,7 @@ pub const about: std.EnumArray(Name, About) = .init(.{
         .usage = "--out <file>",
         .options = &.{ .{ .name = "--out", .value = .file }, .{ .name = "--inline" } },
     },
-    .kill = .{ .text = "End it, saving as it does on a normal exit", .options = &.{.{ .name = "--force" }} },
+    .kill = .{ .text = "End a session", .options = &.{.{ .name = "--force" }} },
     .raw = .{ .text = "Send stdin's lines and print the answers", .in_palette = false },
 });
 
@@ -123,6 +123,7 @@ pub const Command = struct {
 
 pub const Action = union(enum) {
     ask: proto.Args,
+    toggle_pause,
     write_ram: struct { space: []const u8, addr: u64, hex: []const u8 },
     grab_frame: struct { out: []const u8, transport: proto.Transport },
     watch_ram: Watched,
@@ -346,7 +347,7 @@ const Parser = struct {
     fn action(p: *Parser) Fail!Action {
         switch (p.name) {
             .info => return .{ .ask = .{ .info = .{} } },
-            .pause => return .{ .ask = .{ .pause = .{} } },
+            .pause => return if (p.in_palette) .toggle_pause else .{ .ask = .{ .pause = .{} } },
             .@"resume" => return .{ .ask = .{ .@"resume" = .{} } },
             .@"list-states" => return .{ .ask = .{ .list_states = .{} } },
             .reset => return .{ .ask = .{ .reset = .{} } },
@@ -362,10 +363,11 @@ const Parser = struct {
             .speed => {
                 if (p.given == 0) return p.missing("<speed>");
                 const s = p.pos[0];
-                if (std.meta.stringToEnum(proto.SpeedStep, s)) |step| return .{ .ask = .{ .set_speed = .{ .step = step } } };
+                if (eql(s, "+")) return .{ .ask = .{ .set_speed = .{ .step = .faster } } };
+                if (eql(s, "-")) return .{ .ask = .{ .set_speed = .{ .step = .slower } } };
                 if (eql(s, "max")) return .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .max } } } };
                 const x = schema.positiveText(s) orelse return p.bad("<speed>", s, std.fmt.comptimePrint(
-                    "a number from {d} to {d}, max, faster or slower",
+                    "a number from {d} to {d}, max, + or -",
                     .{ schema.min_number, schema.max_number },
                 ));
                 return .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .{ .x = x } } } } };
@@ -586,6 +588,7 @@ const Run = struct {
         };
         const args: proto.Args = switch (r.command.action) {
             .ask => |a| a,
+            .toggle_pause => try r.pauseOrResume(&c),
             .write_ram => |w| .{
                 .write_ram = .{
                     .space = w.space,
@@ -611,6 +614,12 @@ const Run = struct {
             },
             .hello, .batch_ram, .watch_ram, .unwatch_ram, .grab_frame, .attach, .set_viewer_fps, .detach, .join, .leave, .set_mode, .hold, .panel, .listen => unreachable,
         }
+    }
+
+    fn pauseOrResume(r: *Run, c: *client.Conn) !proto.Args {
+        const v = try r.ask(c, .{ .info = .{} }) orelse return error.Failed;
+        const info = proto.parseResult(.info, r.arena, v) catch |err| return r.lost(err);
+        return info.toggled();
     }
 
     fn absolute(r: *Run, file: []const u8) ![]const u8 {
@@ -978,7 +987,7 @@ test "parse: every command" {
     try expectAction(&.{ "step", "bot", "60" }, .{ .ask = .{ .step = .{ .n = 60 } } });
     try expectAction(&.{ "speed", "bot", "0.5" }, .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .{ .x = 0.5 } } } } });
     try expectAction(&.{ "speed", "bot", "max" }, .{ .ask = .{ .set_speed = .{ .speed = .{ .value = .max } } } });
-    try expectAction(&.{ "speed", "bot", "slower" }, .{ .ask = .{ .set_speed = .{ .step = .slower } } });
+    try expectAction(&.{ "speed", "bot", "-" }, .{ .ask = .{ .set_speed = .{ .step = .slower } } });
     try expectAction(&.{ "input", "bot", "a,up", "start", "--port", "1", "--frame=70" }, .{ .ask = .{ .set_input = .{ .port = 1, .buttons = .of(&.{ .a, .up, .start }), .frame = 70 } } });
     try expectAction(&.{ "input", "bot", "none" }, .{ .ask = .{ .set_input = .{ .port = 0, .buttons = .{} } } });
     try expectAction(&.{ "save-state", "bot", "3" }, .{ .ask = .{ .save_state = .{ .slot = .{ .n = 3 } } } });
@@ -1038,6 +1047,7 @@ test "parse: usage errors" {
         .{ &.{ "step", "bot", "1000001" }, "<n> must be 1 to 1000000; got '1000001'" },
         .{ &.{ "speed", "bot" }, "speed requires '<speed>'" },
         .{ &.{ "speed", "bot", "0" }, "<speed> must be a number from " },
+        .{ &.{ "speed", "bot", "faster" }, "<speed> must be a number from 0.001 to 1000000, max, + or -; got 'faster'" },
         .{ &.{ "input", "bot" }, "input requires '<button>'" },
         .{ &.{ "input", "bot", "a", "q" }, "<button> must be b, y, select, " },
         .{ &.{ "input", "bot", "a", "none" }, "<button> must be alone, as it releases every button; got 'none'" },
@@ -1117,6 +1127,10 @@ test "parsePalette: with @<session> or without a session" {
     const Case = struct { []const u8, []const u8, Action };
     for ([_]Case{
         .{ "kill", "", .{ .ask = .{ .kill = .{} } } },
+        .{ "pause", "", .toggle_pause },
+        .{ "pause @bot", "bot", .toggle_pause },
+        .{ "speed +", "", .{ .ask = .{ .set_speed = .{ .step = .faster } } } },
+        .{ "speed @bot -", "bot", .{ .ask = .{ .set_speed = .{ .step = .slower } } } },
         .{ "kill @bot --force", "bot", .{ .ask = .{ .kill = .{ .force = true } } } },
         .{ "step 60", "", .{ .ask = .{ .step = .{ .n = 60 } } } },
         .{ "step @bot 60", "bot", .{ .ask = .{ .step = .{ .n = 60 } } } },
@@ -1232,7 +1246,7 @@ test "commands and ls: drive a run from the command line" {
 
     try in.expectRun(&.{ "step", "bot", "5" }, 0, "frame 5\n", "");
     try in.expectRun(&.{ "speed", "bot", "2" }, 0, "speed 2x\n", "");
-    try in.expectRun(&.{ "speed", "bot", "slower" }, 0, "speed 1x\n", "");
+    try in.expectRun(&.{ "speed", "bot", "-" }, 0, "speed 1x\n", "");
     try in.expectRun(&.{ "input", "bot", "a", "--frame", "9" }, 0, "in effect from frame 9\n", "");
     try in.expectRun(&.{ "input", "bot", "a", "--frame", "5" }, 1, "", "): frame 5 isn't ahead: the last frame run is 5\n");
     {
