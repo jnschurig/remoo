@@ -1432,7 +1432,7 @@ test "attach: Ctrl-C twice and Space q q end the session with its last client" {
         defer a.deinit();
         try a.r.expectExit(0);
         try in.waitForNone();
-        try in.expectNoFiles();
+        try in.waitForNoFiles();
     }
 }
 
@@ -1474,7 +1474,7 @@ test "attach: each way of leaving ends the attached session only, or none" {
     }
     in.killAll();
     try in.waitForNone();
-    try in.expectNoFiles();
+    try in.waitForNoFiles();
 }
 
 const SlowEnd = struct {
@@ -1524,7 +1524,7 @@ test "attach: a session that is slow to save is waited for; Ctrl-C stops the wai
         if (patient) try a.r.expectExit(0) else try a.expectEnd(0, " is still saving");
         slow.letGo();
         if (patient) try in.expectNone() else try in.waitForNone();
-        try in.expectNoFiles();
+        if (patient) try in.expectNoFiles() else try in.waitForNoFiles();
         try in.tmp.dir.access(testing.io, "saves/saves/other/testcore.srm", .{});
         try in.tmp.dir.access(testing.io, "saves/states/other/testcore/resume.state", .{});
     }
@@ -1575,7 +1575,7 @@ test "attach: a session whose core is stuck is stopped, however its only client 
         }
         if (by == .menu) try in.expectNoFiles();
         try in.waitForNone();
-        try in.expectNoFiles();
+        try in.waitForNoFiles();
     }
 }
 

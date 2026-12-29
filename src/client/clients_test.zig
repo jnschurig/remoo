@@ -247,7 +247,7 @@ test "clients: however one leaves another, the count follows and the session pla
     try other.send("{\"id\":2,\"cmd\":\"leave\",\"end\":true}\n");
     while (try other.line()) |_| {}
     try in.waitForNone();
-    try in.expectNoFiles();
+    try in.waitForNoFiles();
 }
 
 fn waitForCount(c: *ControlClient, n: u32) !void {
@@ -280,7 +280,7 @@ test "clients: two that quit together end the session" {
     try a.r.expectExit(0);
     try (try second.finish()).r.expectExit(0);
     try in.waitForNone();
-    try in.expectNoFiles();
+    try in.waitForNoFiles();
 }
 
 test "clients: ending a session for everyone asks first, and closes the other's view of it" {
@@ -302,7 +302,7 @@ test "clients: ending a session for everyone asks first, and closes the other's 
     try a.r.expectExit(0);
     try (try second.finish()).expectEnd(0, ": it was killed");
     try in.waitForNone();
-    try in.expectNoFiles();
+    try in.waitForNoFiles();
 }
 
 test "clients: one whose terminal reports no key releases stays in TUI mode and leaves the others alone" {

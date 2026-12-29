@@ -119,14 +119,24 @@ pub fn waitForNone(in: *const Instances) !void {
 }
 
 pub fn expectNoFiles(in: *const Instances) !void {
+    if (try in.hasFiles(.named)) return error.TestUnexpectedResult;
+}
+
+pub fn waitForNoFiles(in: *const Instances) !void {
+    const d: wait.Deadline = .start(testing.io, "every instance's files to be gone");
+    while (try in.hasFiles(.silent)) try d.tick();
+}
+
+fn hasFiles(in: *const Instances, how: enum { named, silent }) !bool {
     var dir = try Io.Dir.cwd().openDir(testing.io, in.path, .{ .iterate = true });
     defer dir.close(testing.io);
     var it = dir.iterate();
     while (try it.next(testing.io)) |e| {
         if (std.mem.eql(u8, e.name, "registry.lock")) continue;
-        std.debug.print("left behind: {s}\n", .{e.name});
-        return error.TestUnexpectedResult;
+        if (how == .named) std.debug.print("left behind: {s}\n", .{e.name});
+        return true;
     }
+    return false;
 }
 
 const log_name = "temui.log";
