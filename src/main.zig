@@ -456,6 +456,7 @@ test {
     _ = @import("term/detect.zig");
     _ = detect_cmd;
     _ = @import("render/layout.zig");
+    _ = @import("render/scale.zig");
     _ = @import("render/sgr.zig");
     _ = @import("render/halfblock.zig");
     _ = @import("render/ascii.zig");
