@@ -390,7 +390,7 @@ fn init(
         .icons = term.icons,
     });
     if (roms) |r| a.panels.showRoms(r);
-    a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null }, &a.panels, .init(gpa, io, dirs_env), dirs_env);
+    a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null }, &a.panels, .init(gpa, .init(gpa, io, dirs_env), opts), .init(gpa, io, dirs_env), dirs_env);
     errdefer a.deinit();
     if (opts.startup_notice.len > 0) {
         try a.panels.messages.notice(.warning, opts.startup_notice);

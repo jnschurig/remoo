@@ -243,6 +243,8 @@ pub const Error = struct {
         command_line_only,
         session_without_at,
         misplaced_session,
+        no_session,
+        no_session_taken,
     };
 
     pub fn write(e: Error, w: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -294,6 +296,8 @@ pub const Error = struct {
             .command_line_only => try w.print("'{s}' is only for the command line", .{e.arg}),
             .session_without_at => try w.print("'{s}' doesn't take that; if '{s}' is a session, write '{s} @{s}'", .{ e.value, e.arg, e.value, e.arg }),
             .misplaced_session => try w.print("the session comes right after the command: '{s} {s}'", .{ e.value, e.arg }),
+            .no_session => try w.print("no session is shown; name one, as in '{s} @<session>', or attach to one", .{e.arg}),
+            .no_session_taken => try w.print("'{s}' takes no session", .{e.arg}),
         }
     }
 };

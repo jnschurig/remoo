@@ -8,8 +8,17 @@ pub const Which = struct {
     meta: *const registry.Metadata,
 
     pub fn format(w: Which, out: *Io.Writer) Io.Writer.Error!void {
-        try out.writeAll(w.meta.id);
-        if (w.meta.name) |n| try out.print(" ({f})", .{text.escaped(n)});
+        try (Named{ .id = w.meta.id, .name = w.meta.name }).format(out);
+    }
+};
+
+pub const Named = struct {
+    id: []const u8,
+    name: ?[]const u8,
+
+    pub fn format(s: Named, out: *Io.Writer) Io.Writer.Error!void {
+        try out.writeAll(s.id);
+        if (s.name) |n| try out.print(" ({f})", .{text.escaped(n)});
     }
 };
 

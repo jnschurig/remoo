@@ -486,6 +486,7 @@ fn drawRow(l: *panel.Line, r: Row, basic_color: bool) Writer.Error!void {
 }
 
 const testing = std.testing;
+const cli = @import("../cli.zig");
 const TestScreen = @import("../testing/TestScreen.zig");
 
 const Harness = struct {
@@ -686,6 +687,23 @@ test "every command is listed once, with what it does" {
         var w: Writer = .fixed(&buf);
         try n.writeUsage(&w);
         try testing.expect(std.mem.startsWith(u8, w.buffered(), n.string()));
+    }
+}
+
+test "the palette's commands are the command line's, but for the client's own and those only for a shell" {
+    for (names) |n| {
+        const given = [_][:0]const u8{ try testing.allocator.dupeSentinel(u8, n.string(), 0), "--help" };
+        defer testing.allocator.free(given[0]);
+        const only_here = n == .own and (n.own == .detach or n.own == .messages);
+        const parsed = cli.parse(&given);
+        try testing.expectEqual(only_here, parsed == .err);
+        if (!only_here) try testing.expect(parsed.ok.command == .help);
+    }
+    for (std.enums.values(command.Name)) |c| {
+        const listed = for (names) |n| {
+            if (n == .control and n.control == c) break true;
+        } else false;
+        try testing.expectEqual(c != .raw and c != .@"watch-ram", listed);
     }
 }
 
