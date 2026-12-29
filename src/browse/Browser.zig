@@ -492,7 +492,7 @@ pub fn clearLoaded(b: *Browser) void {
 pub fn handle(b: *Browser, input: keys.Input, now: i96, out: *Effects) Allocator.Error!void {
     b.tick(now, out);
     const e = switch (input) {
-        .focus => return,
+        .focus, .paste => return,
         .key => |e| e,
     };
     if (e.kind == .release) return;

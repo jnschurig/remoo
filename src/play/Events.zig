@@ -446,6 +446,7 @@ test "console records become keys, repeats, focus changes and resizes" {
     for (want, w.keys) |a, b| switch (a) {
         .key => |k| try testing.expect(b == .key and k.eql(b.key)),
         .focus => |f| try testing.expect(b == .focus and b.focus == f),
+        .paste => unreachable,
     };
 }
 

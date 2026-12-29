@@ -205,7 +205,7 @@ const Title = struct {
 pub fn handle(s: *Sessions, input: keys.Input, out: *Effects) void {
     if (!s.is_open) return;
     const e = switch (input) {
-        .focus => return,
+        .focus, .paste => return,
         .key => |e| e,
     };
     if (e.kind == .release or e.isModifierKey()) return;

@@ -304,7 +304,7 @@ pub fn writeEmptyHint(x: *const Explorer, w: *Writer) Writer.Error!void {
 pub fn handle(x: *Explorer, input: keys.Input, out: *Effects) Allocator.Error!void {
     if (!x.is_open) return;
     const e = switch (input) {
-        .focus => return,
+        .focus, .paste => return,
         .key => |e| e,
     };
     if (e.kind == .release) return;

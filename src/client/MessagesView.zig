@@ -151,7 +151,7 @@ pub fn clampHelpScroll(v: *View, max: usize) void {
 
 pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
     const e = switch (in) {
-        .focus => return .{},
+        .focus, .paste => return .{},
         .key => |e| e,
     };
     if (e.kind == .release or e.isModifierKey()) return .{};

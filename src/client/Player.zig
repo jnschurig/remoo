@@ -211,6 +211,7 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
 }
 
 fn keep(p: *Player, in: keys.Input) void {
+    if (in == .paste) return;
     if (p.early_len == p.early.len) return log.warn("too many keys while waiting for the session; one is dropped", .{});
     p.early[p.early_len] = in;
     p.early_len += 1;

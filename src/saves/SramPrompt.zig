@@ -128,7 +128,7 @@ pub fn writeQuestion(x: *const SramPrompt, w: *Writer, name_cells: usize) Writer
 
 pub fn handle(x: *SramPrompt, input: keys.Input, out: *Effects) Allocator.Error!void {
     const e = switch (input) {
-        .focus => return,
+        .focus, .paste => return,
         .key => |e| e,
     };
     if (e.kind == .release or e.isModifierKey()) return;

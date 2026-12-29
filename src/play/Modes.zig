@@ -326,6 +326,7 @@ pub fn handle(m: *Modes, input: keys.Input, now: i96, paused: bool, out: *Effect
             log.debug("key: {f}", .{e});
             m.handleKey(e, now, paused, out);
         },
+        .paste => {},
     }
     m.syncButtons(out);
 }

@@ -156,12 +156,12 @@ test "play: game input disabled, `i` rechecks the protocol: refused, then found 
     if (std.mem.find(u8, r.log_text, "--duration reached") != null) return error.QuitByDuration;
 }
 
-test "play: a bracketed paste is discarded; the keys after it act" {
+test "play: a bracketed paste reaches nothing; the keys after it act" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
     var r = try runPlay(gpa, &.{ "--duration", "15", "--verbose" }, &.{
         .{ .bytes = "\x1b[200~ q\rp\x03\x03\x1b[201~" },
-        .{ .bytes = " ", .log = "debug(input): paste: 6 bytes discarded" },
+        .{ .bytes = " ", .log = "debug(input): paste: 6 bytes" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "q", .log = "info(input): quit menu opened" },
     });
@@ -172,7 +172,7 @@ test "play: a bracketed paste is discarded; the keys after it act" {
     const leave = try r.leaveAt();
     try expectBetween(out, enter, leave, "\x1b[?2004h");
     try expectBetween(out, enter, leave + 8, "\x1b[?2004l");
-    try expectContains(r.log_text, "debug(input): paste: 6 bytes discarded");
+    try expectContains(r.log_text, "debug(input): paste: 6 bytes");
     try testing.expectEqual(1, std.mem.count(u8, r.log_text, "info(input): menu opened"));
     if (std.mem.find(u8, r.log_text, "Ctrl-C") != null) return error.PastedCtrlCActed;
 }
