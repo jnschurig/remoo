@@ -255,7 +255,7 @@ rechecking: bool = false,
 watching: bool = false,
 empty: bool = false,
 prompt_buf: [160]u8 = undefined,
-prompt_lines: [4][]const u8 = undefined,
+prompt_lines: [3][]const u8 = undefined,
 
 pub fn init(config: Config) Modes {
     var m: Modes = .{ .config = config, .path = config.path };

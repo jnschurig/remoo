@@ -24,10 +24,9 @@ pub fn confirmsQuit(e: keys.Event) bool {
 pub const Running = enum { attach, another, cancel };
 
 pub const running_choices = struct {
-    pub const one = [_][]const u8{ "a  attach to it", another, others };
-    pub const several = [_][]const u8{ "a  choose one to attach to", another, others };
+    pub const one = [_][]const u8{ "a  attach to it", another };
+    pub const several = [_][]const u8{ "a  choose one to attach to", another };
     const another = "s  start another, which saves by hand only";
-    const others = "Any other key cancels";
 };
 
 pub fn runningChoice(e: keys.Event) Running {
