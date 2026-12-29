@@ -2,6 +2,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Os = std.Target.Os.Tag;
 const Writer = std.Io.Writer;
+const pathinput = @import("../browse/pathinput.zig");
 const suggest = @import("../config/suggest.zig");
 const command = @import("../control/command.zig");
 const words = @import("../control/words.zig");
@@ -48,7 +49,7 @@ pub const Name = union(enum) {
         };
     }
 
-    fn about(n: Name) *const command.About {
+    pub fn about(n: Name) *const command.About {
         return switch (n) {
             .control => |c| command.about.getPtrConst(c),
             .own => |o| own.getPtrConst(o),
@@ -90,7 +91,7 @@ const name_width = blk: {
     break :blk widest;
 };
 
-const Action = enum { type, backspace, delete_word, clear, older, newer, accept, back, ctrl_c };
+const Action = enum { type, backspace, delete_word, clear, complete, complete_back, older, newer, accept, back, ctrl_c };
 
 const Keys = keytable.KeyTable(Action);
 
@@ -100,6 +101,8 @@ const prompt_keys = [_]Keys.Binding{
     .{ .keys = &.{.{ .named = .backspace }}, .label = "delete a character", .action = .backspace },
     .{ .keys = &.{.{ .ctrl = 'w' }}, .label = "delete a word", .action = .delete_word },
     .{ .keys = &.{.{ .ctrl = 'u' }}, .label = "clear", .action = .clear },
+    .{ .keys = &.{.{ .shift_named = .tab }}, .label = "previous completion", .action = .complete_back },
+    .{ .keys = &.{.{ .named = .tab }}, .label = "complete / next completion", .action = .complete },
     .{ .keys = &.{.{ .named = .up }}, .label = "previous command", .action = .older },
     .{ .keys = &.{.{ .named = .down }}, .label = "next command", .action = .newer },
     .{ .keys = &.{.{ .named = .enter }}, .label = "run", .action = .accept },
@@ -116,7 +119,25 @@ pub const Did = union(enum) {
     nothing,
     closed,
     handoff,
+    complete: Direction,
     run: Name,
+};
+
+pub const Direction = pathinput.Cycle.Direction;
+
+pub const Offers = struct {
+    arena: std.heap.ArenaAllocator,
+    head: []const u8,
+    items: []const Item,
+    from_tab: bool,
+    width: usize = 0,
+    current: ?usize = null,
+
+    pub const Item = struct {
+        word: []const u8,
+        name: []const u8,
+        note: []const u8 = "",
+    };
 };
 
 gpa: Allocator,
@@ -125,6 +146,8 @@ is_open: bool = false,
 running: bool = false,
 typed: std.ArrayList(u8) = .empty,
 said: ?[]u8 = null,
+offers: ?Offers = null,
+prompt: u32 = 0,
 history: std.ArrayList([]u8) = .empty,
 history_at: ?usize = null,
 draft: []u8 = &.{},
@@ -138,6 +161,7 @@ pub fn init(gpa: Allocator, config: Config) Palette {
 pub fn deinit(p: *Palette) void {
     p.typed.deinit(p.gpa);
     if (p.said) |s| p.gpa.free(s);
+    if (p.offers) |*o| o.arena.deinit();
     for (p.history.items) |h| p.gpa.free(h);
     p.history.deinit(p.gpa);
     p.gpa.free(p.draft);
@@ -147,6 +171,7 @@ pub fn deinit(p: *Palette) void {
 pub fn open(p: *Palette) void {
     p.reset();
     p.is_open = true;
+    p.prompt += 1;
     log.info("command prompt opened", .{});
 }
 
@@ -174,7 +199,7 @@ pub fn fail(p: *Palette, why: []const u8) Allocator.Error!void {
     try p.say("{s}", .{why});
 }
 
-fn say(p: *Palette, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+pub fn say(p: *Palette, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
     const said = try p.gpa.print(fmt, args);
     p.changed();
     p.said = said;
@@ -183,6 +208,34 @@ fn say(p: *Palette, comptime fmt: []const u8, args: anytype) Allocator.Error!voi
 fn changed(p: *Palette) void {
     if (p.said) |s| p.gpa.free(s);
     p.said = null;
+    if (p.offers) |*o| o.arena.deinit();
+    p.offers = null;
+    p.version += 1;
+}
+
+pub fn offer(p: *Palette, offers: Offers) void {
+    std.debug.assert(offers.items.len > 0);
+    p.changed();
+    p.offers = offers;
+    for (offers.items) |i| p.offers.?.width = @max(p.offers.?.width, text.escapedWidth(i.name, .{}));
+}
+
+pub fn step(p: *Palette, dir: Direction) Allocator.Error!void {
+    const o = &p.offers.?;
+    const n = o.items.len;
+    const i = if (o.current) |at| switch (dir) {
+        .forward => (at + 1) % n,
+        .back => (at + n - 1) % n,
+    } else switch (dir) {
+        .forward => 0,
+        .back => n - 1,
+    };
+    const word = o.items[i].word;
+    try p.typed.ensureTotalCapacity(p.gpa, o.head.len + word.len);
+    p.typed.clearRetainingCapacity();
+    p.typed.appendSliceAssumeCapacity(o.head);
+    p.typed.appendSliceAssumeCapacity(word);
+    o.current = i;
     p.version += 1;
 }
 
@@ -216,7 +269,7 @@ pub fn handle(p: *Palette, in: keys.Input) Allocator.Error!Did {
     }
     const a = Keys.actionFor(&prompt_keys, e) orelse return .nothing;
     if (e.kind == .repeat) switch (a) {
-        .type, .backspace, .delete_word, .older, .newer => {},
+        .type, .backspace, .delete_word, .complete, .complete_back, .older, .newer => {},
         else => return .nothing,
     };
     switch (a) {
@@ -224,6 +277,8 @@ pub fn handle(p: *Palette, in: keys.Input) Allocator.Error!Did {
         .backspace => p.keep(text.lastCodePointStart(p.typed.items)),
         .delete_word => p.keep(wordStart(p.typed.items, p.config.os)),
         .clear => p.keep(0),
+        .complete => return .{ .complete = .forward },
+        .complete_back => return .{ .complete = .back },
         .older => try p.older(),
         .newer => try p.newer(),
         .accept => return p.accept(),
@@ -273,7 +328,7 @@ fn endsWord(c: u8, os: Os) bool {
     return c == ' ' or fs_path.isSeparator(c, os);
 }
 
-fn show(p: *Palette, line: []const u8) Allocator.Error!void {
+pub fn show(p: *Palette, line: []const u8) Allocator.Error!void {
     try p.typed.ensureTotalCapacity(p.gpa, line.len);
     p.typed.clearRetainingCapacity();
     p.typed.appendSliceAssumeCapacity(line);
@@ -341,6 +396,7 @@ fn accept(p: *Palette) Allocator.Error!Did {
 
 const Row = union(enum) {
     command: Name,
+    offer: usize,
     more: usize,
     usage: Name,
     about: Name,
@@ -384,6 +440,14 @@ fn body(p: *const Palette, cols: usize, room: usize) Body {
         }
         return b;
     }
+    if (p.offers) |*o| {
+        const all = o.items.len;
+        const visible = if (all <= most) all else @max(most - 1, 1);
+        const from = @min(if (o.current) |at| at / visible * visible else 0, all - visible);
+        for (from..from + visible) |i| b.add(.{ .offer = i });
+        if (b.len < most and visible < all) b.add(.{ .more = all - visible });
+        return b;
+    }
     const typed = std.mem.trimStart(u8, p.typed.items, " ");
     const first = typed[0 .. std.mem.findScalar(u8, typed, ' ') orelse typed.len];
     if (Name.find(first)) |n| {
@@ -419,7 +483,7 @@ pub fn draw(p: *const Palette, w: *Writer, rect: Rect, basic_color: bool) Writer
         try sgr.cup(w, rect.row + 1 + @as(u32, @intCast(i)), rect.col);
         try w.writeAll("│ ");
         var l: panel.Line = .{ .w = w, .cols = inner };
-        if (i < b.len) try drawRow(&l, b.rows[i], basic_color) else if (i == rect.rows - 3) try p.drawTyped(&l, inner, basic_color);
+        if (i < b.len) try p.drawRow(&l, b.rows[i], basic_color) else if (i == rect.rows - 3) try p.drawTyped(&l, inner, basic_color);
         try l.padTo(inner);
         try w.writeAll(" │");
     }
@@ -454,7 +518,7 @@ fn drawTyped(p: *const Palette, l: *panel.Line, to: usize, basic_color: bool) Wr
     try l.w.writeAll(if (basic_color) sgr.reverse else sgr.no_reverse);
 }
 
-fn drawRow(l: *panel.Line, r: Row, basic_color: bool) Writer.Error!void {
+fn drawRow(p: *const Palette, l: *panel.Line, r: Row, basic_color: bool) Writer.Error!void {
     const faint = !basic_color and (r == .about or r == .more or r == .running);
     const warning = !basic_color and (r == .said or r == .cut);
     if (faint) try l.w.writeAll(sgr.dim);
@@ -465,6 +529,16 @@ fn drawRow(l: *panel.Line, r: Row, basic_color: bool) Writer.Error!void {
             try l.plain(n.string());
             try l.padTo(2 + name_width + 2);
             try l.plain(n.about().text);
+        },
+        .offer => |i| {
+            const o = &p.offers.?;
+            const item = o.items[i];
+            try l.plain(if (o.current == i) "> " else "  ");
+            if (item.note.len == 0) return l.escaped(item.name, l.cols - l.at, false);
+            const width = @min(o.width, l.cols / 2);
+            try l.escaped(item.name, width, false);
+            try l.padTo(2 + width + 2);
+            try l.escaped(item.note, l.cols -| l.at, false);
         },
         .more => |n| {
             var buf: [32]u8 = undefined;
@@ -743,6 +817,71 @@ test "drawn: the matching commands above the line, then the usage of the one typ
         h.p.wait();
         _ = try h.draw(basic);
         try testing.expectEqualStrings(running_text, h.row(21));
+    }
+}
+
+fn offerNames(p: *Palette, names_offered: []const []const u8, note: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    const items = try arena.allocator().alloc(Offers.Item, names_offered.len);
+    for (items, names_offered) |*i, n| i.* = .{ .word = n, .name = n, .note = note };
+    p.offer(.{ .arena = arena, .head = "kill ", .items = items, .from_tab = true });
+}
+
+test "Tab asks for a completion; what is offered fills in the text until it is edited" {
+    var h: Harness = .init(80, 24);
+    defer h.deinit();
+    try testing.expectEqual(Did{ .complete = .forward }, try h.key(.named(.tab)));
+    try testing.expectEqual(Did{ .complete = .back }, try h.key(.{ .key = .{ .named = .tab }, .mods = .{ .shift = true } }));
+    try h.typeText("kill @");
+    try offerNames(&h.p, &.{ "@a", "@bot", "@c" }, "");
+    try h.p.step(.back);
+    try h.expectTyped("kill @c");
+    try h.p.step(.forward);
+    try h.p.step(.forward);
+    try h.expectTyped("kill @bot");
+    try testing.expectEqual(Did{ .run = .{ .control = .kill } }, try h.key(.named(.enter)));
+    try h.typeText(" ");
+    try testing.expectEqual(null, h.p.offers);
+    try h.expectTyped("kill @bot ");
+    try offerNames(&h.p, &.{"@a"}, "");
+    try h.p.fail("no");
+    try testing.expectEqual(null, h.p.offers);
+    try offerNames(&h.p, &.{"@a"}, "");
+    try testing.expectEqual(null, h.p.said);
+}
+
+test "drawn: what is offered, the current one marked by a character, a page at a time" {
+    for ([_]bool{ false, true }) |basic| {
+        var h: Harness = .init(60, 24);
+        defer h.deinit();
+        try h.typeText("kill @");
+        try offerNames(&h.p, &.{ "@a", "@\x1b[2J" }, "a note");
+        try testing.expectEqual(5, (try h.draw(basic)).?.rows);
+        try testing.expectEqualStrings("@a      a note", h.row(20));
+        try testing.expectEqualStrings("@\\e[2J  a note", h.row(21));
+        try h.p.step(.back);
+        _ = try h.draw(basic);
+        try testing.expectEqualStrings("@a      a note", h.row(20));
+        try testing.expectEqualStrings("> @\\e[2J  a note", h.row(21));
+
+        try offerNames(&h.p, &.{ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }, "");
+        try testing.expectEqual(max_body + boxes.min_rows, (try h.draw(basic)).?.rows);
+        try testing.expectEqualStrings("0", h.row(14));
+        try testing.expectEqualStrings("… 3 more", h.row(21));
+        for (0..8) |_| try h.p.step(.forward);
+        _ = try h.draw(basic);
+        try testing.expectEqualStrings("3", h.row(14));
+        try testing.expectEqualStrings("> 7", h.row(18));
+        try testing.expectEqualStrings("9", h.row(20));
+        try testing.expectEqualStrings("… 3 more", h.row(21));
+    }
+    var small: Harness = .init(30, 5);
+    defer small.deinit();
+    try offerNames(&small.p, &.{ "0", "1", "2" }, "a long note that doesn't fit in there");
+    for ([_][]const u8{ "> 0", "> 1", "> 2" }) |want| {
+        try small.p.step(.forward);
+        try testing.expectEqual(4, (try small.draw(false)).?.rows);
+        try testing.expectStringStartsWith(small.row(2), want);
     }
 }
 

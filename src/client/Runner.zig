@@ -5,8 +5,11 @@ const cli = @import("../cli.zig");
 const time = @import("../time.zig");
 const schema = @import("../config/schema.zig");
 const command = @import("../control/command.zig");
+const client = @import("../control/client.zig");
 const ls = @import("../control/ls.zig");
+const proto = @import("../control/proto.zig");
 const registry = @import("../control/registry.zig");
+const rundir = @import("../control/rundir.zig");
 const dirs = @import("../fs/dirs.zig");
 const reason = @import("../fs/reason.zig");
 const text = @import("../term/text.zig");
@@ -15,9 +18,11 @@ const log = std.log.scoped(.client);
 
 const Runner = @This();
 
-const poll_ns: i96 = 5 * std.time.ns_per_ms;
+pub const poll_ns: i96 = 5 * std.time.ns_per_ms;
 const slow_poll_ns: i96 = 50 * std.time.ns_per_ms;
 const slow_after_ns: i96 = std.time.ns_per_s;
+
+const look_timeout: Io.Duration = .fromSeconds(5);
 
 const max_kib = 256;
 pub const max_text = max_kib * 1024;
@@ -30,11 +35,41 @@ pub const Request = union(enum) {
     ls,
     spawn: []const []const u8,
     attach: []const u8,
+    look: Look,
 
     pub const Control = struct {
         command: command.Command,
         shown: ?registry.Id = null,
     };
+};
+
+pub const Look = union(enum) {
+    sessions,
+    states: []const u8,
+    spaces: []const u8,
+
+    pub fn eql(a: Look, b: Look) bool {
+        if (std.meta.activeTag(a) != b) return false;
+        return switch (a) {
+            .sessions => true,
+            .states => |s| std.mem.eql(u8, s, b.states),
+            .spaces => |s| std.mem.eql(u8, s, b.spaces),
+        };
+    }
+
+    pub fn dupe(l: Look, arena: Allocator) Allocator.Error!Look {
+        return switch (l) {
+            .sessions => .sessions,
+            .states => |s| .{ .states = try arena.dupe(u8, s) },
+            .spaces => |s| .{ .spaces = try arena.dupe(u8, s) },
+        };
+    }
+};
+
+pub const Found = struct {
+    sessions: []const registry.Entry = &.{},
+    states: []const proto.StateList.Named = &.{},
+    spaces: []const proto.SpaceInfo = &.{},
 };
 
 pub const Result = struct {
@@ -45,6 +80,7 @@ pub const Result = struct {
     reply: []const u8,
     session: ?registry.Metadata,
     is_shown: bool,
+    found: Found = .{},
 
     pub fn deinit(r: *Result) void {
         r.arena.deinit();
@@ -119,6 +155,7 @@ pub fn take(r: *Runner) ?Result {
             .reply = o.details.reply,
             .session = if (o.details.session) |m| m.* else null,
             .is_shown = o.details.is_shown,
+            .found = o.found,
         };
     };
     return null;
@@ -148,6 +185,7 @@ const Outcome = struct {
     ok: bool = false,
     text: []const u8 = "",
     details: command.Details = .{},
+    found: Found = .{},
 };
 
 const Job = struct {
@@ -185,11 +223,46 @@ const Job = struct {
             .ls => try ls.run(job.gpa, job.io, job.env, false, &out.writer, &err.writer),
             .attach => |session| try command.reach(arena, job.io, job.env, session, &o.details, &err.writer),
             .spawn => |args| try job.spawn(arena, args, &out.writer, &err.writer),
+            .look => |what| {
+                o.found = try job.look(arena, what);
+                o.ok = true;
+                return;
+            },
         };
         try addPlain(&out.writer, err.written());
         o.text = try cutLines(arena, std.mem.trimEnd(u8, out.written(), "\n"));
         o.details.reply = try cutLine(arena, o.details.reply);
         o.ok = code == 0;
+    }
+
+    fn look(job: *Job, arena: Allocator, what: Look) !Found {
+        var dir = switch (try rundir.open(arena, job.io, job.env)) {
+            .ok => |d| d.dir,
+            .err => return .{},
+        };
+        defer dir.close(job.io);
+        const l = try registry.list(arena, job.io, dir);
+        const session = switch (what) {
+            .sessions => return .{ .sessions = l.entries },
+            .states, .spaces => |s| s,
+        };
+        const e = switch (try registry.resolve(arena, l.entries, session)) {
+            .one => |e| e,
+            .none, .many => return .{},
+        };
+        var c: client.Conn = try .open(arena, &e.meta, look_timeout);
+        defer c.close();
+        switch (what) {
+            .sessions => unreachable,
+            .states => switch (try c.call(.list_states, arena, .{})) {
+                .ok => |all| return .{ .states = all.named },
+                .failed => return .{},
+            },
+            .spaces => switch (try c.call(.memory, arena, .{})) {
+                .ok => |all| return .{ .spaces = all.spaces },
+                .failed => return .{},
+            },
+        }
     }
 
     fn spawn(job: *Job, arena: Allocator, args: []const []const u8, out: *Io.Writer, err: *Io.Writer) !u8 {
@@ -309,7 +382,7 @@ fn waitResult(r: *Runner) !Result {
     }
 }
 
-fn waitNoOrphans() !void {
+pub fn waitNoOrphans() !void {
     const d: wait.Deadline = .start(testing.io, "the orphaned commands to end");
     while (anyOrphaned()) try d.tick();
 }

@@ -48,7 +48,7 @@ pub const Completion = struct {
         c.* = undefined;
     }
 
-    fn candidateText(c: *const Completion, gpa: Allocator, i: usize) Allocator.Error![]u8 {
+    pub fn candidateText(c: *const Completion, gpa: Allocator, i: usize) Allocator.Error![]u8 {
         const cand = c.candidates[i];
         const sep: []const u8 = if (cand.is_dir) &.{path.separator(c.os)} else "";
         return std.mem.concat(gpa, u8, &.{ c.head, cand.name, sep });
@@ -64,12 +64,13 @@ fn sameByte(a: u8, b: u8, os: Os) bool {
     return if (os == .windows) std.ascii.toLower(a) == std.ascii.toLower(b) else a == b;
 }
 
-fn commonPrefixLen(cands: []const Candidate, os: Os) usize {
-    const first = cands[0].name;
+pub fn commonPrefixLen(T: type, comptime field: []const u8, all: []const T, os: Os) usize {
+    const first = @field(all[0], field);
     var n = first.len;
-    for (cands[1..]) |c| {
+    for (all[1..]) |c| {
+        const name = @field(c, field);
         var i: usize = 0;
-        while (i < n and i < c.name.len and sameByte(first[i], c.name[i], os)) i += 1;
+        while (i < n and i < name.len and sameByte(first[i], name[i], os)) i += 1;
         n = i;
     }
     return term_text.utf8Cut(first, n).len;
@@ -94,7 +95,7 @@ pub fn complete(gpa: Allocator, text: []const u8, prefix: []const u8, listing: *
     if (cands.items.len == 1) {
         c.text = try c.candidateText(a, 0);
     } else if (cands.items.len > 1) {
-        const n = commonPrefixLen(cands.items, os);
+        const n = commonPrefixLen(Candidate, "name", cands.items, os);
         if (n > prefix.len) c.text = try std.mem.concat(a, u8, &.{ head, cands.items[0].name[0..n] });
     }
     if (c.text.ptr == text.ptr) c.text = try a.dupe(u8, text);

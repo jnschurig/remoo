@@ -496,6 +496,7 @@ test {
     _ = @import("client/Messages.zig");
     _ = @import("client/MessagesView.zig");
     _ = @import("client/Palette.zig");
+    _ = @import("client/Completer.zig");
     _ = @import("client/Empty.zig");
     _ = @import("client/Roms.zig");
     _ = @import("client/Running.zig");

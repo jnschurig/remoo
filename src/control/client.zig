@@ -259,14 +259,14 @@ fn find(l: *const Listing, id: registry.Id) !*const Listed {
     return error.NotListed;
 }
 
-const Fake = struct {
+pub const Fake = struct {
     dir: Io.Dir,
     claim: registry.Claim,
     path: []u8,
     ready: sock.Ready,
     listener: ?sock.Handle,
 
-    fn init(f: *Fake, in: *const Instances, o: struct { protocol: u32 = proto.version, listens: bool = true }) !void {
+    pub fn init(f: *Fake, in: *const Instances, o: struct { protocol: u32 = proto.version, listens: bool = true }) !void {
         f.dir = try Io.Dir.cwd().openDir(testing.io, in.path, .{ .iterate = true });
         errdefer f.dir.close(testing.io);
         f.claim = try registry.claim(testing.allocator, testing.io, f.dir, null);
@@ -290,7 +290,7 @@ const Fake = struct {
         });
     }
 
-    fn deinit(f: *Fake) void {
+    pub fn deinit(f: *Fake) void {
         if (f.listener) |l| sock.close(l);
         f.claim.release();
         f.ready.deinit();

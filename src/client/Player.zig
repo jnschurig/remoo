@@ -17,6 +17,7 @@ const fs_path = @import("../fs/path.zig");
 const common = @import("../ui/common.zig");
 const Modes = @import("../play/Modes.zig");
 const Commands = @import("Commands.zig");
+const Completer = @import("Completer.zig");
 const Link = @import("Link.zig");
 const Messages = @import("Messages.zig");
 const Palette = @import("Palette.zig");
@@ -52,6 +53,7 @@ fx: Modes.Effects = .{},
 panels: *Panels,
 palette: Palette,
 commands: Commands,
+completer: Completer,
 sync: Sync,
 early: [max_early]keys.Input = undefined,
 early_len: usize = 0,
@@ -65,21 +67,25 @@ slots: [9]States.Slot = @splat(.empty),
 shown: [max_notice]u8 = undefined,
 
 pub fn init(modes: Modes.Config, panels: *Panels, commands: Commands, sync: Sync, env: ?dirs.Env) Player {
+    const palette: Palette.Config = .{
+        .leader = modes.keys.leader,
+        .home = if (env) |e| dirs.homeDir(os, e) else null,
+        .os = os,
+    };
+    const runner = &commands.runner;
     return .{
         .modes = .init(modes),
         .panels = panels,
-        .palette = .init(panels.gpa, .{
-            .leader = modes.keys.leader,
-            .home = if (env) |e| dirs.homeDir(os, e) else null,
-            .os = os,
-        }),
+        .palette = .init(panels.gpa, palette),
         .commands = commands,
+        .completer = .init(.init(runner.thread_safe_gpa, runner.io, runner.env), palette.home, os),
         .sync = sync,
     };
 }
 
 pub fn deinit(p: *Player) void {
     p.commands.deinit();
+    p.completer.deinit();
     p.palette.deinit();
     p.sync.deinit();
 }
@@ -243,9 +249,15 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
         if (waited) p.early_len = 0;
         const did = try p.palette.handle(in);
         if (waited and !p.palette.running) try p.commands.cancelAttach(&p.panels.messages);
+        const shown = if (r) |x| x.session.id else null;
+        if (did == .complete) try p.completer.complete(&p.palette, shown, did.complete, now);
+        try p.completer.follow(&p.palette, shown, now);
         switch (did) {
-            .nothing, .closed => return .{},
-            .run => |name| return p.run(r, name, now),
+            .nothing, .closed, .complete => return .{},
+            .run => |name| {
+                p.completer.drop();
+                return p.run(r, name, now);
+            },
             .handoff => {},
         }
     }
@@ -464,6 +476,7 @@ pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
         p.catching_up = null;
     };
     try p.finish(r, now);
+    if (try p.completer.tick(&p.palette, if (r) |x| x.session.id else null, now)) p.fx.push(.layers_changed);
     p.modes.tick(now, &p.fx);
     return p.apply(r, now);
 }
@@ -472,6 +485,7 @@ pub fn nextDeadline(p: *const Player, now: i96) ?i96 {
     var at = time.earliest(p.modes.nextDeadline(), if (p.sync.working()) now + Sync.poll_ns else null);
     if (p.catching_up) |c| at = time.earliest(at, c.until);
     at = time.earliest(at, p.commands.nextDeadline(now));
+    at = time.earliest(at, p.completer.nextDeadline(now));
     return time.earliest(at, p.panels.nextDeadline(now));
 }
 
@@ -587,6 +601,7 @@ const Rig = struct {
         f.panels.init(testing.allocator, testing.io, f.in.env(), .init(&f.cfg, f.controls_path), .{}, .{ .cols = 80, .rows = 24 });
         f.p = .init(.{ .path = .kitty }, &f.panels, .init(testing.allocator, .init(testing.allocator, testing.io, f.in.env()), &.{ .no_config = true }), .init(testing.allocator, testing.io, f.in.env()), f.in.env());
         f.p.sync.timeout = wait.default_timeout;
+        f.p.completer.patience_ns = std.math.maxInt(i64);
     }
 
     fn deinit(f: *Rig) void {
@@ -1560,6 +1575,45 @@ test "a command for another session names it and leaves the one shown alone" {
     try f.expectRefused("save-state @bot 1", " (bot): ");
     try testing.expectEqual(0, f.r.status.?.stats.frame);
     try testing.expectEqualStrings(try std.mem.print(&buf, ":step @bot 7  \u{b7} {s} (bot)", .{&other}), f.asked(0).head);
+}
+
+test "Tab and '@' complete in the prompt, and Enter runs only what the text says" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--paused", "--name", "bot", "--rom", rom });
+    defer f.deinit();
+    try f.until("paused", true);
+    _ = try f.in.start(&.{ "--rom", rom, "--paused", "--name", "other" });
+    const pal = &f.p.palette;
+    pal.open();
+    _ = try f.typed("st");
+    _ = try f.key(.named(.tab));
+    try testing.expectEqualStrings("step ", pal.typed.items);
+    _ = try f.typed("@");
+    const d: wait.Deadline = .start(testing.io, "the sessions");
+    while (pal.offers == null) : (try d.tick()) try f.pump();
+    try testing.expectEqual(2, pal.offers.?.items.len);
+    try testing.expectEqualStrings("@bot", pal.offers.?.items[0].name);
+    try testing.expectEqualStrings("step @", pal.typed.items);
+    _ = try f.key(.named(.enter));
+    try testing.expect(!pal.running and pal.said != null);
+    try testing.expectEqualStrings("step @", pal.typed.items);
+    _ = try f.typed("o");
+    try testing.expectEqualStrings("@other", pal.offers.?.items[0].name);
+    _ = try f.key(.named(.tab));
+    try testing.expectEqualStrings("step @other ", pal.typed.items);
+    _ = try f.typed("4");
+    _ = try f.key(.named(.enter));
+    while (pal.running) : (try d.tick()) try f.pump();
+    try testing.expectStringEndsWith(f.p.modes.view().notice.?, " (other): frame 4");
+    try testing.expectEqual(0, f.r.status.?.stats.frame);
+
+    pal.open();
+    _ = try f.typed("read-ram sa");
+    _ = try f.key(.named(.tab));
+    try testing.expectEqualStrings("read-ram sa", pal.typed.items);
+    try testing.expect(f.p.nextDeadline(0) != null);
+    while (f.p.completer.pending != null) : (try d.tick()) try f.pump();
+    try testing.expectEqualStrings("read-ram save_ram ", pal.typed.items);
 }
 
 test "on the empty screen a command needs a session, and works with one" {
