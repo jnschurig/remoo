@@ -88,6 +88,9 @@ fn write(e: *const Empty, w: *Io.Writer, v: Modes.View) Io.Writer.Error!void {
         .icons = c.icons,
     }, c.layout, c.window.cols);
     try statusline.draw(w, c.window.rows, row, c.basic_color);
+    if (v.palette) |p| {
+        if (p.place(area)) |r| try p.draw(w, r, c.basic_color) else try p.drawOnRow(w, c.window.rows, c.window.cols, c.basic_color);
+    }
 }
 
 fn help(lead: leader.Key, text: *[max_lines][line_len]u8, lines: *[max_lines][]const u8) []const []const u8 {
@@ -124,6 +127,7 @@ fn line(buf: *[line_len]u8, key: []const u8, keys_len: usize, label: []const u8)
 const testing = std.testing;
 const keys = @import("../term/keys.zig");
 const TestScreen = @import("../testing/TestScreen.zig");
+const Palette = @import("Palette.zig");
 
 const Shown = struct {
     e: Empty,
@@ -178,11 +182,33 @@ test "the menu, and help that names every key" {
     var s: Shown = .init(80, 24);
     defer s.e.deinit();
     try testing.expect(try s.key(' '));
-    try testing.expect(s.has("e  ROM browser") and s.has("q  quit"));
+    try testing.expect(s.has("e  ROM browser") and s.has(":  command") and s.has("q  quit"));
     try testing.expect(try s.key('?'));
     for ([_][]const u8{ "e        ROM browser", "Space c  controls", "Space    menu", "Ctrl-C   quit (twice)" }) |want| try testing.expect(s.has(want));
     try testing.expect(try s.key('x'));
     try testing.expect(!s.has("Space c"));
+}
+
+test "the prompt lies over it, or on the status line of a small window" {
+    var s: Shown = .init(60, 24);
+    defer s.e.deinit();
+    var p: Palette = .init(testing.allocator, .{ .os = .linux });
+    defer p.deinit();
+    p.open();
+    for ("spa") |c| _ = try p.handle(.{ .key = .char(c) });
+    var v = s.m.view();
+    v.palette = &p;
+    try s.screen.feed((try s.e.draw(v)).?);
+    try testing.expect(s.has("spawn  ") and s.has("│ :spa ") and s.has("e: ROM browser"));
+    try testing.expectEqual(null, try s.e.draw(v));
+    s.e.resize(.{ .cols = 60, .rows = 3, .px_w = 0, .px_h = 0 });
+    s.screen = .init(60, 3);
+    try s.screen.feed((try s.e.draw(v)).?);
+    try testing.expect(s.has(" :spa ") and !s.has("ROM browser"));
+    for ([_][2]u16{ .{ 60, 1 }, .{ 1, 1 }, .{ 0, 0 } }) |size| {
+        s.e.resize(.{ .cols = size[0], .rows = size[1], .px_w = 0, .px_h = 0 });
+        _ = try s.e.draw(v);
+    }
 }
 
 test "windows too small for a box, or for anything" {

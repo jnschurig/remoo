@@ -390,7 +390,7 @@ fn init(
         .icons = term.icons,
     });
     if (roms) |r| a.panels.showRoms(r);
-    a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null }, &a.panels, .init(gpa, io, dirs_env));
+    a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null }, &a.panels, .init(gpa, io, dirs_env), dirs_env);
     errdefer a.deinit();
     if (opts.startup_notice.len > 0) {
         try a.panels.messages.notice(.warning, opts.startup_notice);
@@ -756,6 +756,7 @@ fn turn(a: *App) !?Closed {
     if (a.asksAgain()) if (try a.playOrAsk()) |closed| return closed;
     const now = a.clock.now();
     if (a.shown) |*s| if (try a.follow(s, now)) |closed| return closed;
+    while (a.player.nextEarly(a.remote())) |in| if (try a.key(in, now)) |closed| return closed;
     a.draw(now) catch |err| {
         a.diag.set("drawing failed: {t}", .{err});
         return err;
@@ -801,7 +802,6 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
     introduce(s, now);
     if (try a.durationOver(s, now)) |closed| return closed;
     if (try a.keepWaiting(s, now)) |closed| return closed;
-    while (a.player.nextEarly(&s.client.remote)) |in| if (try a.key(in, now)) |closed| return closed;
     return null;
 }
 
@@ -865,7 +865,7 @@ const SummaryText = struct {
 fn draw(a: *App, now: i96) !void {
     const p = &a.panels;
     const covered = p.cover();
-    const view = a.player.modes.view();
+    const view = a.player.view();
     const s = if (a.shown) |*s| s else {
         if (covered) return a.drawPanel(.{ .behind = a.empty.behind() });
         p.uncovered = false;
@@ -884,7 +884,7 @@ fn draw(a: *App, now: i96) !void {
 }
 
 fn drawPanel(a: *App, under: Panels.Under) !void {
-    if (try a.panels.draw(under, a.player.modes.view(), a.term.window())) |bytes| try session.writeOut(bytes);
+    if (try a.panels.draw(under, a.player.view(), a.term.window())) |bytes| try session.writeOut(bytes);
 }
 
 fn wait(a: *App) !?Events.Wake {

@@ -84,17 +84,22 @@ const Layer = struct {
     }
 };
 
+const PaletteLayer = struct { rect: Rect, version: u64 };
+
 const Layers = struct {
     menu: ?Layer = null,
     box: ?Layer = null,
+    palette: ?PaletteLayer = null,
     overflow: []const []const u8 = &.{},
 
     fn eql(a: Layers, b: Layers) bool {
-        return Layer.eql(a.menu, b.menu) and Layer.eql(a.box, b.box) and
+        return Layer.eql(a.menu, b.menu) and Layer.eql(a.box, b.box) and std.meta.eql(a.palette, b.palette) and
             a.overflow.ptr == b.overflow.ptr and a.overflow.len == b.overflow.len;
     }
 
-    fn rects(l: *const Layers, buf: *[2]Rect) []const Rect {
+    const max = 3;
+
+    fn rects(l: *const Layers, buf: *[max]Rect) []const Rect {
         var n: usize = 0;
         if (l.menu) |m| {
             buf[n] = m.rect;
@@ -102,6 +107,10 @@ const Layers = struct {
         }
         if (l.box) |b| {
             buf[n] = b.rect;
+            n += 1;
+        }
+        if (l.palette) |p| {
+            buf[n] = p.rect;
             n += 1;
         }
         return buf[0..n];
@@ -227,7 +236,7 @@ pub fn deinit(v: *Viewer, stats: *Stats) void {
     const w = &v.buf.writer;
     blk: {
         if (v.drawn) |d| {
-            var tmp: [2]Rect = undefined;
+            var tmp: [Layers.max]Rect = undefined;
             for (d.rects(&tmp)) |r| sgr.clearRect(w, r) catch break :blk;
         }
         if (v.status_row) |row| if (!v.status_stale)
@@ -306,6 +315,9 @@ fn place(v: *Viewer, src: Source, image: Rect) Layers {
     if (view.box) |b| {
         if (boxes.layout(b.lines, .center, image)) |r| l.box = .init(r, b.lines, .empty) else l.overflow = b.lines;
     }
+    if (view.palette) |p| if (v.status_row) |row| {
+        if (p.place(.{ .cols = v.window_cols, .rows = row - 1 })) |r| l.palette = .{ .rect = r, .version = p.version };
+    };
     return l;
 }
 
@@ -322,15 +334,16 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
 
     v.buf.clearRetainingCapacity();
     const w = &v.buf.writer;
-    var want_buf: [2]Rect = undefined;
+    var want_buf: [Layers.max]Rect = undefined;
     const want_rects = want.rects(&want_buf);
     if (layers_changed) if (v.drawn) |d| {
-        var old_buf: [2]Rect = undefined;
+        var old_buf: [Layers.max]Rect = undefined;
         const old_rects = d.rects(&old_buf);
         if (!rectsEql(old_rects, want_rects)) {
             if (v.renderer.backend() == .kitty) {
                 for (old_rects) |r| try sgr.clearRect(w, r);
             } else {
+                if (d.palette) |p| try sgr.clearRect(w, p.rect);
                 present = true;
             }
         }
@@ -352,11 +365,18 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     if (layers_changed) {
         if (want.menu) |m| try boxes.drawDimmed(w, m.rect, m.lines, v.basic_color, m.faint);
         if (want.box) |b| try boxes.draw(w, b.rect, b.lines, v.basic_color);
+        if (want.palette) |p| try src.view.palette.?.draw(w, p.rect, v.basic_color);
         if (want.menu != null or want.box != null)
             log.debug("layers: menu {any}, box {any}", .{ want.menu != null, want.box != null });
     }
     v.drawn = want;
-    if (status_due) try v.drawStatus(w, src, want.overflow, now);
+    if (status_due) {
+        if (src.view.palette != null and want.palette == null) {
+            try src.view.palette.?.drawOnRow(w, v.status_row.?, v.window_cols, v.basic_color);
+            v.status_stale = true;
+            v.next_status_ns = now + status_period_ns;
+        } else try v.drawStatus(w, src, want.overflow, now);
+    }
     try v.flush(stats);
 }
 
@@ -450,6 +470,7 @@ const testing = std.testing;
 const ms = std.time.ns_per_ms;
 
 const TestScreen = @import("../testing/TestScreen.zig");
+const Palette = @import("../client/Palette.zig");
 
 const Harness = struct {
     out: std.ArrayList(u8) = .empty,
@@ -477,9 +498,18 @@ const Harness = struct {
     }
 
     fn viewerSized(h: *Harness, detailed: bool, cols: u16, rows: u16) !Viewer {
+        return h.viewerWith(.ascii, detailed, cols, rows);
+    }
+
+    fn viewerOn(h: *Harness, backend: caps.Backend, cols: u16, rows: u16) !Viewer {
+        return h.viewerWith(backend, false, cols, rows);
+    }
+
+    fn viewerWith(h: *Harness, backend: caps.Backend, detailed: bool, cols: u16, rows: u16) !Viewer {
         h.cols = cols;
         return .init(testing.allocator, testing.io, .{
-            .backend = .ascii,
+            .backend = backend,
+            .transports = .init(&.{.zlib}),
             .ascii_color = .truecolor,
             .cell_px = .{ .w = 10, .h = 20 },
         }, .{ .custom = .{ .ctx = h, .nowFn = read } }, .{ .ctx = h, .writeFn = write }, .{
@@ -723,8 +753,9 @@ test "the menu is drawn, then closed with its cells repainted" {
     try testing.expect(contains(h.row(&buf, m.row + 6), "c  controls"));
     try testing.expect(contains(h.row(&buf, m.row + 7), "s  save state"));
     try testing.expect(contains(h.row(&buf, m.row + 8), "l  load state"));
-    try testing.expect(contains(h.row(&buf, m.row + 10), "r  reset"));
-    try testing.expect(contains(h.row(&buf, m.row + 11), "q  quit"));
+    try testing.expect(contains(h.row(&buf, m.row + 9), ":  command"));
+    try testing.expect(contains(h.row(&buf, m.row + 11), "r  reset"));
+    try testing.expect(contains(h.row(&buf, m.row + 12), "q  quit"));
 
     try v.update(viewSource(1, tui_view), &h.stats, 2);
     try testing.expectEqual(null, v.drawn.?.menu);
@@ -745,8 +776,8 @@ test "the menu draws the items the view gives: no way back to the game when disa
     var r = m.rect.row + 1;
     while (r < m.rect.row + m.rect.rows - 1) : (r += 1)
         try testing.expect(!contains(h.row(&buf, r), "back to game"));
-    try testing.expect(contains(h.row(&buf, m.rect.row + 9), "r  reset"));
-    try testing.expect(contains(h.row(&buf, m.rect.row + 10), "q  quit"));
+    try testing.expect(contains(h.row(&buf, m.rect.row + 10), "r  reset"));
+    try testing.expect(contains(h.row(&buf, m.rect.row + 11), "q  quit"));
 }
 
 test "the framerate and sync menus have their title as header" {
@@ -955,4 +986,64 @@ test "the state menus: a header, each slot's time or empty, empty slots faint in
     try testing.expectEqualStrings("s  export SRAM…", v.drawn.?.menu.?.lines[11]);
     try testing.expectEqual(0, v.drawn.?.menu.?.faint.count());
     try testing.expect(!contains(h.take(), "\x1b[2m"));
+}
+
+test "the prompt lies across the window, on every backend, and its cells are repainted when it shrinks or closes" {
+    for ([_]caps.Backend{ .ascii, .halfblock, .kitty }) |backend| {
+        errdefer std.debug.print("{t}\n", .{backend});
+        var ref: Harness = .{};
+        defer ref.deinit();
+        var rv = try ref.viewerOn(backend, 60, menu_rows);
+        defer rv.deinit(&ref.stats);
+        try rv.update(viewSource(1, tui_view), &ref.stats, 0);
+
+        var h: Harness = .{};
+        defer h.deinit();
+        var v = try h.viewerOn(backend, 60, menu_rows);
+        defer v.deinit(&h.stats);
+        try v.update(viewSource(1, menu_view), &h.stats, 0);
+        var p: Palette = .init(testing.allocator, .{ .os = .linux });
+        defer p.deinit();
+        p.open();
+        var view = tui_view;
+        view.palette = &p;
+        try v.update(viewSource(1, view), &h.stats, 1);
+        const all = v.drawn.?.palette.?.rect;
+        try testing.expectEqual(Rect{ .col = 1, .row = 5, .cols = 60, .rows = 11 }, all);
+        try h.screen.expectSolid(all);
+
+        _ = h.take();
+        try v.update(viewSource(1, view), &h.stats, 2);
+        try testing.expectEqual(0, h.take().len);
+        for ("spe") |c| _ = try p.handle(.{ .key = .char(c) });
+        try v.update(viewSource(1, view), &h.stats, 3);
+        var buf: [512]u8 = undefined;
+        try testing.expect(contains(h.row(&buf, 14), ":spe"));
+        try testing.expectEqual(4, v.drawn.?.palette.?.rect.rows);
+        try v.update(viewSource(2, view), &h.stats, 17 * ms);
+        try testing.expect(contains(h.row(&buf, 14), ":spe"));
+
+        try v.update(viewSource(1, tui_view), &h.stats, 34 * ms);
+        try TestScreen.expectSame(&ref.screen, &h.screen, 60, menu_rows);
+    }
+}
+
+test "a window too small for the prompt's box has it on the status line, and gets that back" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerSized(false, 60, 3);
+    defer v.deinit(&h.stats);
+    var p: Palette = .init(testing.allocator, .{ .os = .linux });
+    defer p.deinit();
+    p.open();
+    var view = tui_view;
+    view.palette = &p;
+    try v.update(viewSource(1, view), &h.stats, 0);
+    try testing.expectEqual(null, v.drawn.?.palette);
+    for ("pau") |c| _ = try p.handle(.{ .key = .char(c) });
+    try v.update(viewSource(1, view), &h.stats, 1);
+    var buf: [512]u8 = undefined;
+    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 3), " :pau "));
+    try v.update(viewSource(1, tui_view), &h.stats, 2);
+    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 3), " TUI "));
 }

@@ -10,11 +10,13 @@ const SameSaves = @import("../control/SameSaves.zig");
 const States = @import("../saves/States.zig");
 const text = @import("../term/text.zig");
 const time = @import("../time.zig");
+const dirs = @import("../fs/dirs.zig");
 const fs_path = @import("../fs/path.zig");
 const common = @import("../ui/common.zig");
 const Modes = @import("../play/Modes.zig");
 const Link = @import("Link.zig");
 const Messages = @import("Messages.zig");
+const Palette = @import("Palette.zig");
 const Panels = @import("Panels.zig");
 const Remote = @import("Remote.zig");
 
@@ -36,13 +38,14 @@ pub const Outcome = struct {
 };
 
 const max_notice = 512;
-const max_early = 128;
+const max_early = 512;
 
 const Asked = struct { ticket: Link.Ticket, paused: bool };
 
 modes: Modes,
 fx: Modes.Effects = .{},
 panels: *Panels,
+palette: Palette,
 sync: Sync,
 early: [max_early]keys.Input = undefined,
 early_len: usize = 0,
@@ -54,11 +57,21 @@ panel_elsewhere: ?bool = null,
 slots: [9]States.Slot = @splat(.empty),
 shown: [max_notice]u8 = undefined,
 
-pub fn init(modes: Modes.Config, panels: *Panels, sync: Sync) Player {
-    return .{ .modes = .init(modes), .panels = panels, .sync = sync };
+pub fn init(modes: Modes.Config, panels: *Panels, sync: Sync, env: ?dirs.Env) Player {
+    return .{
+        .modes = .init(modes),
+        .panels = panels,
+        .palette = .init(panels.gpa, .{
+            .leader = modes.keys.leader,
+            .home = if (env) |e| dirs.homeDir(os, e) else null,
+            .os = os,
+        }),
+        .sync = sync,
+    };
 }
 
 pub fn deinit(p: *Player) void {
+    p.palette.deinit();
     p.sync.deinit();
 }
 
@@ -190,12 +203,34 @@ pub fn paused(p: *const Player, r: ?*const Remote) bool {
     return if (r) |x| if (x.status) |s| s.paused else false else false;
 }
 
+pub fn view(p: *const Player) Modes.View {
+    var v = p.modes.view();
+    if (!p.palette.is_open) return v;
+    v.palette = &p.palette;
+    v.menu = null;
+    v.box = null;
+    v.help = false;
+    return v;
+}
+
 pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error!Outcome {
     const ctrl_c = in == .key and in.key.isCtrlC();
     if (r) |x| if (x.status == null and !ctrl_c) {
         p.keep(in);
         return .{};
     };
+    if (p.palette.is_open) {
+        if (p.palette.holds(in)) {
+            p.keep(in);
+            return .{};
+        }
+        if (p.palette.running) p.early_len = 0;
+        switch (try p.palette.handle(in)) {
+            .nothing, .closed => return .{},
+            .run => |name| return p.run(r, name, now),
+            .handoff => {},
+        }
+    }
     if (p.panels.waiting != null) {
         if (!ctrl_c or in.key.kind != .press) {
             p.keep(in);
@@ -210,15 +245,30 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
     return p.apply(r, now);
 }
 
+fn run(p: *Player, r: ?*Remote, name: Palette.Name, now: i96) Allocator.Error!Outcome {
+    if (name == .own and name.own == .messages) {
+        p.palette.close();
+        return p.openMessages(r, null, now);
+    }
+    try p.refuse("not available yet");
+    return .{};
+}
+
+fn refuse(p: *Player, why: []const u8) Allocator.Error!void {
+    p.early_len = 0;
+    try p.palette.fail(why);
+}
+
 fn keep(p: *Player, in: keys.Input) void {
-    if (in == .paste) return;
-    if (p.early_len == p.early.len) return log.warn("too many keys while waiting for the session; one is dropped", .{});
+    if (in == .paste and !p.palette.running) return;
+    if (p.early_len == p.early.len) return log.warn("too many keys while waiting; one is dropped", .{});
     p.early[p.early_len] = in;
     p.early_len += 1;
 }
 
-pub fn nextEarly(p: *Player, r: *const Remote) ?keys.Input {
-    if (p.early_len == 0 or r.status == null or p.panels.waiting != null) return null;
+pub fn nextEarly(p: *Player, r: ?*const Remote) ?keys.Input {
+    if (p.early_len == 0 or p.palette.running or p.panels.waiting != null) return null;
+    if (r) |x| if (x.status == null) return null;
     const in = p.early[0];
     p.early_len -= 1;
     @memmove(p.early[0..p.early_len], p.early[1..][0..p.early_len]);
@@ -234,6 +284,7 @@ fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Er
     if (done.leave) |how| return .{ .leave = how };
     if (done.controls) p.showControls(r, .browser);
     if (done.sessions) p.showSessions(null, now);
+    if (done.command) p.palette.open();
     const e = done.handoff orelse return .{};
     p.modes.handle(.{ .key = e }, now, p.paused(r), &p.fx);
     return p.apply(r, now);
@@ -377,6 +428,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
         .running => |answer| out.running = answer,
         .sync => |op| p.sync.push(op),
         .open_controls => try p.openControls(r),
+        .open_palette => p.palette.open(),
         .open_browser => try p.openRoms(r, now),
         .open_sessions => try p.openSessions(r, now),
     };
@@ -390,6 +442,7 @@ fn applyEmpty(p: *Player, now: i96) Allocator.Error!Outcome {
         .running => |answer| out.running = answer,
         .open_browser => try p.openRoms(null, now),
         .open_controls => try p.openControls(null),
+        .open_palette => p.palette.open(),
         .open_sessions => try p.openSessions(null, now),
         else => {},
     };
@@ -437,7 +490,7 @@ const Rig = struct {
         errdefer f.cfg.deinit();
         f.controls_path = try Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(f.in.path).?, "controls.lua" });
         f.panels.init(testing.allocator, testing.io, f.in.env(), .init(&f.cfg, f.controls_path), .{}, .{ .cols = 80, .rows = 24 });
-        f.p = .init(.{ .path = .kitty }, &f.panels, .init(testing.allocator, testing.io, f.in.env()));
+        f.p = .init(.{ .path = .kitty }, &f.panels, .init(testing.allocator, testing.io, f.in.env()), f.in.env());
         f.p.sync.timeout = wait.default_timeout;
     }
 
@@ -725,7 +778,7 @@ test "a notice is shown after one that isn't the session's, and replaces one tha
     var panels: Panels = undefined;
     panels.init(testing.allocator, testing.io, null, .init(&cfg, null), .{}, .{ .cols = 80, .rows = 24 });
     defer panels.deinit();
-    var p: Player = .init(.{ .path = .kitty }, &panels, .init(testing.allocator, testing.io, null));
+    var p: Player = .init(.{ .path = .kitty }, &panels, .init(testing.allocator, testing.io, null), null);
     defer p.deinit();
     p.modes.showNotice("config.lua: unknown key x", 0);
     try p.showNotice(.info, "first", 0);
@@ -1164,5 +1217,99 @@ test "the session browser over a run that is only watched doesn't pause it, and 
     const before = f.r.status.?.stats.frame;
     while (f.r.status.?.stats.frame == before) _ = try f.next();
     _ = try f.typed(" ");
+    try testing.expect(!f.panels.isOpen());
+}
+
+test "the prompt changes neither the mode nor the pause, is no panel, and has the keys to itself" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    _ = try f.typed("l ");
+    _ = try f.typed(":");
+    const pal = &f.p.palette;
+    try testing.expect(pal.is_open and f.p.view().palette == pal and f.p.asked == null);
+    const released = f.p.modes.buttons(0);
+    try testing.expectEqual(null, std.mem.findScalar(bool, &released, true));
+    try testing.expect(f.p.view().mode == .game and f.p.view().menu == null and !f.panels.isOpen());
+    const before = f.r.status.?.stats.frame;
+    while (f.r.status.?.stats.frame == before) _ = try f.next();
+    _ = try f.typed("l :i");
+    try testing.expectEqualStrings("l :i", pal.typed.items);
+    try testing.expectEqual(released, f.p.modes.buttons(0));
+    _ = try f.key(.named(.escape));
+    try testing.expect(!pal.is_open and f.p.view().palette == null and f.p.view().mode == .game);
+    try testing.expect(!f.p.paused(&f.r) and f.r.status.?.panel_elsewhere == false);
+
+    _ = try f.key(.named(.escape));
+    try f.until("mode", .tui);
+    _ = try f.typed(":");
+    const ctrl_c: keys.Event = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    try testing.expectEqual(null, (try f.key(ctrl_c)).leave);
+    try testing.expect(!pal.is_open and f.p.view().box != null and f.p.view().mode == .tui);
+    try testing.expectEqual(Leave.quit, (try f.key(ctrl_c)).leave.?);
+}
+
+test "keys typed while a command runs act once it has succeeded, and are dropped when it fails or Esc closes the prompt" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--paused", "--rom", rom });
+    defer f.deinit();
+    try f.until("paused", true);
+    _ = try f.key(.named(.escape));
+    try f.until("mode", .tui);
+    const pal = &f.p.palette;
+    const Ends = enum { succeeds, fails, escaped };
+    for ([_]Ends{ .succeeds, .fails, .escaped }) |ends| {
+        _ = try f.typed(":pause");
+        pal.wait();
+        _ = try f.typed(" :s");
+        try testing.expectEqual(null, f.p.nextEarly(&f.r));
+        switch (ends) {
+            .succeeds => pal.close(),
+            .fails => try f.p.refuse("no"),
+            .escaped => _ = try f.key(.named(.escape)),
+        }
+        while (f.p.nextEarly(&f.r)) |in| _ = try f.p.handle(&f.r, in, 0);
+        try testing.expectEqualStrings(switch (ends) {
+            .succeeds => "s",
+            .fails => "pause",
+            .escaped => "",
+        }, pal.typed.items);
+        try testing.expectEqual(ends != .escaped, pal.is_open);
+        if (pal.is_open) _ = try f.key(.named(.escape));
+    }
+}
+
+test "the prompt over the message view: ':' opens it there, and Esc goes back to the view" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--rom", rom, "--speed", "1" });
+    defer f.deinit();
+    while (f.r.status == null) _ = try f.next();
+    try testing.expect(f.p.modes.watching);
+    _ = try f.typed(":messages");
+    _ = try f.key(.named(.enter));
+    try testing.expect(f.panels.messages_view.is_open and !f.p.palette.is_open);
+    _ = try f.typed(":pa");
+    try testing.expect(f.p.palette.is_open and f.panels.messages_view.is_open);
+
+    var screen: @import("../testing/TestScreen.zig") = .init(80, 24);
+    const Nothing = struct {
+        fn draw(_: *anyopaque, _: ?@import("../render/layout.zig").Rect, _: ?@import("../term/caps.zig").WinSize) anyerror!void {}
+    };
+    const under: Panels.Under = .{ .behind = .{ .ctx = &screen, .drawFn = Nothing.draw }, .live = true };
+    try screen.feed((try f.panels.draw(under, f.p.view(), null)).?);
+    var buf: [512]u8 = undefined;
+    const g = f.panels.messages_view.frame.geom();
+    try testing.expect(std.mem.find(u8, screen.line(&buf, g.firstRow() + g.bodyRows() - 2), "│ :pa ") != null);
+    try testing.expectEqual(null, try f.panels.draw(under, f.p.view(), null));
+    _ = try f.typed("u");
+    try testing.expect((try f.panels.draw(under, f.p.view(), null)) != null);
+
+    _ = try f.key(.named(.escape));
+    try testing.expect(!f.p.palette.is_open and f.panels.messages_view.is_open);
+    screen = .init(80, 24);
+    try screen.feed((try f.panels.draw(under, f.p.view(), null)).?);
+    try testing.expect(std.mem.find(u8, screen.line(&buf, g.firstRow() + g.bodyRows() - 2), ":pau") == null);
+    _ = try f.key(.named(.escape));
     try testing.expect(!f.panels.isOpen());
 }

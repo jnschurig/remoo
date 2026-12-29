@@ -37,6 +37,7 @@ pub const Done = struct {
     notice: ?struct { level: common.Level, text: []const u8 } = null,
     controls: bool = false,
     sessions: bool = false,
+    command: bool = false,
     leave: ?Player.Leave = null,
     show_reset: bool = false,
 };
@@ -67,6 +68,7 @@ shown: ?Shown = null,
 stale: bool = false,
 dirty: bool = false,
 uncovered: bool = false,
+palette: ?u64 = null,
 was_running: bool = false,
 out: Io.Writer.Allocating,
 
@@ -215,7 +217,7 @@ pub fn handle(p: *Panels, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
     if (p.messages_view.is_open) {
         const did = try p.messages_view.handle(&p.messages, in);
         if (did.closed) p.uncovered = true;
-        return .{ .handoff = did.handoff };
+        return .{ .handoff = did.handoff, .command = did.command };
     }
     if (p.controls.isOpen()) {
         const o = p.controls.handle(in);
@@ -402,6 +404,9 @@ pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]cons
         p.controls.backdrop_stale = true;
         p.dirty = true;
     }
+    const palette = if (v.palette) |x| x.version else null;
+    if (p.palette != palette) p.dirty = true;
+    p.palette = palette;
     if (!p.dirty) return null;
     p.dirty = false;
     if (p.controls.isOpen() and !p.messages_view.is_open) return try p.controls.draw(under.behind, ws);
@@ -417,5 +422,8 @@ pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]cons
     } else if (p.sessions.isOpen()) {
         try p.sessions.view.draw(w, &p.sessions.list);
     } else try p.roms.?.view.draw(w, &p.roms.?.browser);
+    if (v.palette) |x| if (frame.rows > 0) {
+        if (x.place(frame.boxArea())) |r| try x.draw(w, r, frame.basic_color) else try x.drawOnRow(w, frame.rows, frame.cols, frame.basic_color);
+    };
     return p.out.written();
 }

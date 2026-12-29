@@ -19,7 +19,7 @@ const View = @This();
 const folded_rows = 5;
 const none_text = "No messages yet";
 
-const Action = enum { down, up, page_down, page_up, first, last, fold, raw, help, close, back, ctrl_c };
+const Action = enum { down, up, page_down, page_up, first, last, fold, raw, command, help, close, back, ctrl_c };
 
 const Keys = keytable.KeyTable(Action);
 
@@ -32,6 +32,7 @@ const list_keys = [_]Keys.Binding{
     .{ .keys = &.{ .{ .named = .page_up }, .{ .ctrl = 'u' } }, .label = "page up", .action = .page_up },
     .{ .keys = &.{.{ .named = .enter }}, .label = "fold or unfold the answer", .action = .fold },
     .{ .keys = &.{.{ .char = 'r' }}, .label = "the answer as text or raw JSON", .action = .raw },
+    .{ .keys = &.{.{ .char = ':' }}, .label = "command", .action = .command },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
     .{ .keys = &.{ .leader, .{ .named = .escape } }, .label = "close", .action = .close },
 };
@@ -57,6 +58,7 @@ const help_sections = [_]Keys.HelpSection{
 
 pub const Did = struct {
     closed: bool = false,
+    command: bool = false,
     handoff: ?keys.Event = null,
 };
 
@@ -183,6 +185,7 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
         .last => v.cursor.moveTo(n, n -| 1),
         .fold => v.switchFold(m),
         .raw => v.switchRaw(m),
+        .command => return .{ .command = true },
         .help => help: {
             v.help = true;
             v.help_scroll = 0;
@@ -311,18 +314,11 @@ fn wrap(v: *View, id: Messages.Id, part: Part, line: []const u8, start: usize, c
     const room = @max(cols -| part.column(), 1);
     var at: usize = 0;
     while (true) {
-        const n = fitting(line[at..], room);
+        const n = text.wrapFit(line[at..], room);
         try v.rows.append(v.gpa, .{ .id = id, .part = part, .start = start + at, .end = start + at + n });
         at += n;
         if (at == line.len) return;
     }
-}
-
-fn fitting(s: []const u8, cells: usize) usize {
-    const n = text.escapedFit(s, cells, .{});
-    if (n == s.len) return n;
-    const space = std.mem.findScalarLast(u8, s[0..n], ' ') orelse return n;
-    return if (space >= n / 2) space + 1 else n;
 }
 
 pub fn draw(v: *View, w: *Writer, m: *const Messages) (Allocator.Error || Writer.Error)!void {

@@ -5,10 +5,10 @@ const text = @import("../term/text.zig");
 
 pub const Anchor = enum { center, bottom };
 
-const min_cols = 20;
-const min_rows = 3;
+pub const min_cols = 20;
+pub const min_rows = 3;
 
-const frame_cols = 4;
+pub const frame_cols = 4;
 const frame_rows = 2;
 
 pub fn layout(lines: []const []const u8, anchor: Anchor, within: Rect) ?Rect {
@@ -32,6 +32,12 @@ pub fn style(basic_color: bool) []const u8 {
     return if (basic_color) "\x1b[0;7m" else "\x1b[0;38;5;252;48;5;236m";
 }
 
+pub fn drawEdge(w: *std.Io.Writer, cols: u32, edge: enum { top, bottom }) std.Io.Writer.Error!void {
+    try w.writeAll(if (edge == .top) "┌" else "└");
+    for (0..cols - 2) |_| try w.writeAll("─");
+    try w.writeAll(if (edge == .top) "┐" else "┘");
+}
+
 pub const LineSet = std.bit_set.Static(64);
 
 pub fn draw(w: *std.Io.Writer, rect: Rect, lines: []const []const u8, basic_color: bool) !void {
@@ -45,9 +51,7 @@ pub fn drawDimmed(w: *std.Io.Writer, rect: Rect, lines: []const []const u8, basi
     for (0..rect.rows) |r| {
         try sgr.cup(w, rect.row + @as(u32, @intCast(r)), rect.col);
         if (r == 0 or r == rect.rows - 1) {
-            try w.writeAll(if (r == 0) "┌" else "└");
-            for (0..rect.cols - 2) |_| try w.writeAll("─");
-            try w.writeAll(if (r == 0) "┐" else "┘");
+            try drawEdge(w, rect.cols, if (r == 0) .top else .bottom);
             continue;
         }
         try w.writeAll("│ ");

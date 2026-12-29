@@ -198,6 +198,13 @@ pub fn escapedFit(s: []const u8, max_cells: usize, opts: EscapeOptions) usize {
     return i;
 }
 
+pub fn wrapFit(s: []const u8, max_cells: usize) usize {
+    const n = escapedFit(s, max_cells, .{});
+    if (n == s.len) return n;
+    const space = std.mem.findScalarLast(u8, s[0..n], ' ') orelse return n;
+    return if (space >= n / 2) space + 1 else n;
+}
+
 fn writeEscapedRange(w: *std.Io.Writer, s: []const u8, start: usize, end: usize, opts: EscapeOptions) std.Io.Writer.Error!void {
     var i = start;
     var dim = false;
