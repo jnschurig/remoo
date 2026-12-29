@@ -283,7 +283,7 @@ A short answer appears in the status line and a longer one in the message view. 
 | `j` `k`, ↓ ↑, `g` `G`, Home End, PgDn PgUp, Ctrl-D Ctrl-U | Move |
 | Enter | Unfold or fold a long answer |
 | `r` | Switch an answer between text and the session's raw JSON |
-| `y`, `Y` | Copy the selected line, or the whole answer it belongs to, as it is before wrapping and folding. This needs a terminal that lets programs set the clipboard (OSC 52) |
+| `y`, `Y` | Copy the selected line, or its block, as it is before wrapping and folding. A block is a command with its answer, or a notice; a bracket on the left joins its lines, brighter for the selected one. This needs a terminal that lets programs set the clipboard (OSC 52) |
 | `:` | The prompt |
 | `?` | Help |
 | Esc, Space (the leader) | Close |

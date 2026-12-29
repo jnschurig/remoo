@@ -21,7 +21,7 @@ const copy_start = "\x1b]52;c;";
 const copy_end = "\x1b\\";
 const none_text = "No messages yet";
 
-const Action = enum { down, up, page_down, page_up, first, last, fold, raw, copy_line, copy_answer, command, help, close, back, ctrl_c };
+const Action = enum { down, up, page_down, page_up, first, last, fold, raw, copy_line, copy_block, command, help, close, back, ctrl_c };
 
 const Keys = keytable.KeyTable(Action);
 
@@ -35,7 +35,7 @@ const list_keys = [_]Keys.Binding{
     .{ .keys = &.{.{ .named = .enter }}, .label = "fold or unfold the answer", .action = .fold },
     .{ .keys = &.{.{ .char = 'r' }}, .label = "the answer as text or raw JSON", .action = .raw },
     .{ .keys = &.{.{ .char = 'y' }}, .label = "copy the line", .action = .copy_line },
-    .{ .keys = &.{.{ .char = 'Y' }}, .label = "copy the whole answer", .action = .copy_answer },
+    .{ .keys = &.{.{ .char = 'Y' }}, .label = "copy the block", .action = .copy_block },
     .{ .keys = &.{.{ .char = ':' }}, .label = "command", .action = .command },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
     .{ .keys = &.{ .leader, .{ .named = .escape } }, .label = "close", .action = .close },
@@ -67,13 +67,15 @@ pub const Did = struct {
     handoff: ?keys.Event = null,
 };
 
+const bracket_cols = 2;
+
 const Part = enum {
     head,
     answer,
     more,
 
     fn column(p: Part) usize {
-        return if (p == .head) 3 else 5;
+        return bracket_cols + @as(usize, if (p == .head) 3 else 5);
     }
 };
 
@@ -193,7 +195,7 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
         .fold => v.switchFold(m),
         .raw => v.switchRaw(m),
         .copy_line => return .{ .said = if (try v.copy(m, .line)) "Line copied" else null },
-        .copy_answer => return .{ .said = if (try v.copy(m, .answer)) "Answer copied" else null },
+        .copy_block => return .{ .said = if (try v.copy(m, .block)) "Block copied" else null },
         .command => return .{ .command = true },
         .help => help: {
             v.help = true;
@@ -253,20 +255,24 @@ fn switchRaw(v: *View, m: *Messages) bool {
     return true;
 }
 
-fn copy(v: *View, m: *const Messages, what: enum { line, answer }) Allocator.Error!bool {
+fn copy(v: *View, m: *const Messages, what: enum { line, block }) Allocator.Error!bool {
     const r = v.selected() orelse return false;
     const e = m.get(r.id).?;
-    const said = if (e.command == null or (what == .line and r.part == .head)) e.head else answer: {
-        const all = e.answer();
-        if (what == .answer) break :answer all;
+    const answer = e.answer();
+    const said = if (r.part == .head or what == .block) e.head else line: {
+        const all = answer;
         const from = if (std.mem.findScalarLast(u8, all[0..r.start], '\n')) |at| at + 1 else 0;
-        break :answer all[from .. std.mem.findScalarPos(u8, all, r.start, '\n') orelse all.len];
+        break :line all[from .. std.mem.findScalarPos(u8, all, r.start, '\n') orelse all.len];
     };
     var shown: Writer.Allocating = .init(v.gpa);
     defer shown.deinit();
     var lines = std.mem.splitScalar(u8, said, '\n');
     while (lines.next()) |line| {
         shown.writer.print("{f}{s}", .{ text.escaped(line), if (lines.peek() == null) "" else "\n" }) catch return error.OutOfMemory;
+    }
+    if (what == .block and answer.len > 0) {
+        lines = std.mem.splitScalar(u8, answer, '\n');
+        while (lines.next()) |line| shown.writer.print("\n{f}", .{text.escaped(line)}) catch return error.OutOfMemory;
     }
     const clip = try v.gpa.print(copy_start ++ "{b64}" ++ copy_end, .{shown.written()});
     v.gpa.free(v.clip);
@@ -370,8 +376,12 @@ pub fn draw(v: *View, w: *Writer, m: *const Messages) (Allocator.Error || Writer
         const i = v.cursor.scroll + r;
         if (i < v.rows.items.len) {
             if (i == v.cursor.sel) try w.writeAll(sgr.reverse);
+            try v.drawBracket(&l, i);
             try v.drawRow(&l, m.get(v.rows.items[i].id).?, v.rows.items[i]);
-        } else if (i == 0) try l.plain(" " ++ none_text);
+        } else if (i == 0) {
+            try l.padTo(bracket_cols + 1);
+            try l.plain(none_text);
+        }
         try l.end();
     }
     try v.frame.drawBottom(w);
@@ -382,6 +392,19 @@ pub fn draw(v: *View, w: *Writer, m: *const Messages) (Allocator.Error || Writer
         if (overflow.len > 0) said = overflow;
     }
     try v.frame.drawStatus(w, .{ .mode = .messages, .leader = v.lead, .message = said }, v.game);
+}
+
+fn drawBracket(v: *const View, l: *panel.Line, i: usize) Writer.Error!void {
+    const all = v.rows.items;
+    const id = all[i].id;
+    const starts = i == 0 or all[i - 1].id != id;
+    const ends = i + 1 == all.len or all[i + 1].id != id;
+    if (starts and ends) return;
+    const faint = v.selected().?.id != id;
+    try l.padTo(bracket_cols - 1);
+    if (faint) try l.w.writeAll(sgr.dim);
+    try l.plain(if (starts) "┌" else if (ends) "└" else "│");
+    if (faint) try l.w.writeAll(sgr.no_dim);
 }
 
 fn drawRow(v: *const View, l: *panel.Line, e: *const Messages.Entry, r: Row) Writer.Error!void {
@@ -492,8 +515,20 @@ const Harness = struct {
 
     fn body(h: *Harness, r: usize) []const u8 {
         const g = h.v.frame.geom();
-        const line = h.screen.span(&h.line_buf, g.firstRow() + @as(u32, @intCast(r)), g.col(), g.inner());
+        const line = h.screen.span(&h.line_buf, g.firstRow() + @as(u32, @intCast(r)), g.col() + bracket_cols, g.inner() - bracket_cols);
         return std.mem.trimEnd(u8, line, " ");
+    }
+
+    fn expectBrackets(h: *const Harness, want: []const u8, bright: []const usize) !void {
+        const g = h.v.frame.geom();
+        var it = (try std.unicode.Utf8View.init(want)).iterator();
+        var r: u32 = 0;
+        while (it.nextCodepoint()) |cp| : (r += 1) {
+            errdefer std.debug.print("row {d}\n", .{r});
+            const cell = h.screen.at(g.firstRow() + r, g.col() + bracket_cols - 1);
+            try testing.expectEqual(cp, cell.cp);
+            if (cp != ' ') try testing.expectEqual(std.mem.findScalar(usize, bright, r) == null, cell.dim);
+        }
     }
 
     fn expectBody(h: *Harness, want: []const []const u8) !void {
@@ -598,14 +633,35 @@ test "r switches an answer between text and raw JSON, which is folded too" {
     try testing.expect(std.mem.startsWith(u8, h.body(9), "     … "));
 }
 
-test "y copies the line and Y the whole answer, unwrapped and unfolded, with control characters escaped" {
+test "a bracket joins the lines of a block, also one that scrolls, and the selected block's is brighter" {
+    var h: Harness = .init(60, 24);
+    defer h.deinit();
+    _ = try h.answer("info", .{ .ok = true, .text = "1\n2" });
+    try h.m.notice(.info, "Saved slot 3");
+    _ = try h.answer("pause", .{ .ok = true, .text = "paused" });
+    try h.m.notice(null, "a notice that is much too long to fit into one line of the box");
+    try h.open(null);
+    try h.expectBrackets("┌│└ ┌└┌└ ", &.{ 6, 7 });
+    for (0..2) |_| _ = try h.key(.char('k'));
+    try h.expectBrackets("┌│└ ┌└┌└ ", &.{ 4, 5 });
+    _ = try h.key(.char('g'));
+    try h.expectBrackets("┌│└ ┌└┌└ ", &.{ 0, 1, 2 });
+
+    const long = try h.answer("ls", .{ .ok = true, .text = eight ++ "\n" ++ eight ++ "\n" ++ eight });
+    try h.open(long);
+    _ = try h.key(.char('G'));
+    try testing.expect(h.v.cursor.scroll > 9);
+    try h.expectBrackets("││", &.{ 0, 1 });
+}
+
+test "y copies the line and Y the block, unwrapped and unfolded, with control characters escaped" {
     var h: Harness = .init(40, 24);
     defer h.deinit();
     const long = "a line that is long enough to be wrapped\x1b";
     _ = try h.answer("ls", .{ .ok = true, .text = "1\n" ++ long ++ "\n3\n4\n5\n6\n7", .session = "bot" });
     try h.open(null);
     try testing.expectEqual(null, h.v.takeClip());
-    try h.expectCopied('Y', "1\na line that is long enough to be wrapped\\e\n3\n4\n5\n6\n7");
+    try h.expectCopied('Y', ":ls  · bot\n1\na line that is long enough to be wrapped\\e\n3\n4\n5\n6\n7");
     _ = try h.key(.char('g'));
     try h.expectCopied('y', ":ls  · bot");
     for (0..3) |_| _ = try h.key(.char('j'));
@@ -623,7 +679,7 @@ test "y copies the line and Y the whole answer, unwrapped and unfolded, with con
 }
 
 test "long lines wrap, at a space if there is one, and control characters are escaped" {
-    var h: Harness = .init(40, 24);
+    var h: Harness = .init(42, 24);
     defer h.deinit();
     try h.m.notice(.err, "Can't reach the session because it crashed");
     try h.m.notice(null, "a\x1b[2Jb\nc\x07");
