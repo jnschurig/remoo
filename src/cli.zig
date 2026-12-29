@@ -874,6 +874,8 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\         mode while paused)   o  Detailed stats
         \\         + or =  Faster          -  Slower            0  Normal speed
         \\         i, Enter  Back to game  Space  Menu (q: quit)   Esc  Back out
+        \\         :  Command palette (Space : in game mode): the session commands
+        \\         below, on this session or on another: pause, pause @<session>
         \\  Saves: Space s / Space l, then 1-9 (a slot), e (named states) or
         \\         s (export SRAM to a file, import it from one);
         \\         Ctrl-S / Ctrl-L quick save and load (--input.quick_save, quick_load)
@@ -886,7 +888,8 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\disabled and play starts in TUI mode; try --keyboard kitty if detection
         \\missed the protocol. --keyboard legacy is for automation: each key press
         \\holds its button for 100 ms; resend to keep holding. A paste is ignored,
-        \\except on Windows, where it arrives as key presses.
+        \\except in the command palette, and on Windows, where it arrives as key
+        \\presses.
         \\
         \\Attach options (show a session that is already running in this terminal; <session>
         \\is its id, the start of its id, its name or its pid, as 'ls' lists them):

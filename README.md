@@ -20,13 +20,13 @@ Everything else happens in the terminal:
 - **Input:** the keyboard (via the kitty keyboard protocol where available, or the Windows console) and gamepads.
 - **Audio:** audio plays through the system's sound output, with no extra libraries to install.
 - **Modes:** in game mode, every key goes to the game. A mode key switches to TUI mode, which uses vim-style keys and a Space-leader menu. Running `temui` with no arguments opens an empty screen, where `e` opens a searchable ROM browser.
-- **Sessions:** each game runs in a background process of its own, and your terminal shows it. You can detach it, leave it running and attach to it later (see [Sessions](#sessions)). There is no daemon. Scripts and AI agents can drive any instance through a versioned JSON protocol over a local socket.
+- **Sessions:** each game runs in a background process of its own, and your terminal shows it. You can detach it, leave it running and attach to it later (see [Sessions](#sessions)). There is no daemon. A `:` [command palette](#command-palette) drives any of them from the TUI. Scripts and AI agents can drive any instance through a versioned JSON protocol over a local socket.
 
 It ships as one binary for Linux, macOS and Windows on x86_64 and aarch64, with nothing else to install.
 
 ## Status
 
-Pre-alpha: temui can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Browsing ROMs](#browsing-roms)), and play a game in the terminal with the keyboard and sound (see [Playing a game](#playing-a-game)). It can detach a game, attach to it again, and show it in several terminals (see [Sessions](#sessions)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The browser offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
+Pre-alpha: temui can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Browsing ROMs](#browsing-roms)), and play a game in the terminal with the keyboard and sound (see [Playing a game](#playing-a-game)). It can detach a game, attach to it again, and show it in several terminals (see [Sessions](#sessions)). A command palette runs the session commands from inside the TUI (see [Command palette](#command-palette)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The browser offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
 
 - [Architecture decisions](docs/decisions.md): what was chosen and why (D1–D15).
 - [Roadmap](docs/roadmap.md): ordered work items, each with a seed prompt in [`docs/roadmap/`](docs/roadmap/).
@@ -182,7 +182,8 @@ TUI mode:
 | `o` | Show / hide the detailed stats |
 | `i`, Enter, the mode key | Back to the game |
 | `e` | Back to the ROM browser, pausing the game (only when started from the browser) |
-| Space | The leader menu: `p`, `.`, `o`, `i` and `e` as here, `f` framerate, `a` audio, `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / close; Space or Esc closes it |
+| `:` | The [command palette](#command-palette); Space `:` in game mode |
+| Space | The leader menu: `p`, `.`, `o`, `i`, `e` and `:` as here, `f` framerate, `a` audio, `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / close; Space or Esc closes it |
 
 **Framerate.** Space `f` opens the framerate menu, for this game: `+` or `=`, `-` and `0` change its speed, `p` pauses or resumes, and `.` steps one frame while paused. Its `s` opens the sync menu, whose same keys act on **every running temui**, headless runs included: `+` and `-` move each one step from its own speed, `0` sets them all to 1×, `p` pauses them all if any is running and otherwise resumes them all, and `.` steps those that are paused. Both menus stay open after each key, so `p` then `.` `.` `.` walks through frames; Esc or Space goes back one menu. A notice says how many instances changed, were skipped (running, for `.`; covered by another screen, for `.` and resuming) or failed.
 
@@ -198,7 +199,7 @@ Space `q` opens the quit menu: `q` quits temui, `x` ends the game, `d` detaches,
 
 **`--keyboard legacy`** is for automation, such as scripted key presses into a pty: game input works without releases, each key press holding its button for a fixed 100 ms. To keep holding, resend the key within 100 ms (a held key's auto-repeat does this, but only for the last key pressed, and only after the repeat delay). A `LEGACY` flag shows in the status line. Esc isn't the mode key on this path; use Ctrl-].
 
-**Pasting** does nothing on macOS and Linux: temui turns on bracketed paste and discards whatever is pasted, so pasted text never reads as key presses. On Windows a paste arrives as ordinary key events and does act on the game.
+**Pasting** does nothing on macOS and Linux: temui turns on bracketed paste and discards whatever is pasted, so pasted text never reads as key presses. The exception is the [command palette](#command-palette)'s prompt, which takes the text up to its first line break and never runs it by itself. On Windows a paste arrives as ordinary key events: it does act on the game, and in the prompt a line break in it runs what precedes the break.
 
 Holding and releasing keys was verified in Ghostty and Rex, and game input disabled in Terminal.app and under GNU screen ([results](docs/bench/06-keyboard.md)). kitty and WezTerm are covered by the protocol tests only.
 
@@ -236,6 +237,53 @@ Attaching and detaching change nothing about the game: a running one goes on run
 **Saving.** A detached session is saved once, as you detach it, and then only by hand until you attach it again, so that a forgotten one can't overwrite newer progress (see [Saves and states](#saves-and-states)).
 
 A `run --headless` started without `--playable` can only be watched: it takes speed, pause and end from you, but no buttons.
+
+## Command palette
+
+`:` opens a prompt that runs the session commands of the command line (`temui --help` lists them), on the game shown or on any other running session. It works in TUI mode, on the empty screen and in a watch-only session; in game mode, use Space `:`. In the ROM browser `:` is the path prompt.
+
+```
+:step 60                                  the session shown
+:save-state "before the boss"
+:pause @bot                               another one: an id, the start of one, a name or a pid
+:spawn --rom ~/roms/game.sfc --playable --name mine
+:attach @mine
+```
+
+A session is always written with `@`, right after the command; without one, the command acts on the session shown. Apart from that, `:pause @bot` is `temui pause bot`, with the same arguments, options and defaults. Only `raw` and `watch-ram` are missing. temui adds a few commands of its own:
+
+| Command | |
+| --- | --- |
+| `spawn` | Start a game in the background, as `temui spawn` does: watch-only and saving nothing, unless you add `--playable`. It takes over the config and the `--saves.*` flags this temui was started with |
+| `ls` | List the running sessions |
+| `attach @<session>` | Show another session; the one shown runs on |
+| `detach` | Stop showing this session, as Space `q` `d` does |
+| `messages` | Show what has happened in this temui |
+
+Nothing asks for confirmation: `reset`, `kill`, `delete-state` and `import-sram` act at once. `input` holds its buttons until the next `input`; `input none` lets go.
+
+| Key | |
+| --- | --- |
+| Tab, Shift-Tab | Complete commands, options, sessions, states, files, buttons, memory spaces and speeds; again for the next or previous match |
+| ↑ ↓ | The commands run before, since temui started |
+| Ctrl-W, Ctrl-U | Delete the last word, or everything |
+| Enter | Run the text shown |
+| Esc | Close. A command that is still running goes on, and a notice gives its result; only `attach` is cancelled |
+
+A short answer appears in the status line and a longer one in the message view. An error stays in the prompt, so you can correct the text.
+
+**Quoting.** Words are split as in a shell: put a name with spaces in single or double quotes. A leading `~` is your home directory, and relative paths count from the directory temui was started in. There are no variables, globs or pipes. On macOS and Linux a backslash makes the next character literal (`before\ the\ boss`); on Windows it is an ordinary character, so `C:\roms\game.sfc` needs no quotes.
+
+**The message view** (`:messages`) lists the commands you ran, their answers and temui's notices, newest last. The game runs on behind it. It is kept in memory only, up to 10,000 lines.
+
+| Key | |
+| --- | --- |
+| `j` `k`, ↓ ↑, `g` `G`, Home End, PgDn PgUp, Ctrl-D Ctrl-U | Move |
+| Enter | Unfold or fold a long answer |
+| `r` | Switch an answer between text and the session's raw JSON |
+| `:` | The prompt |
+| `?` | Help |
+| Esc, Space (the leader) | Close |
 
 ## Saves and states
 
