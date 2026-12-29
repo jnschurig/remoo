@@ -301,7 +301,10 @@ fn list(c: *Completer, p: *Palette, shown: ?[]const u8, now: i96) Allocator.Erro
 }
 
 pub fn complete(c: *Completer, p: *Palette, shown: ?[]const u8, how: How, dir: Palette.Direction, now: i96) Allocator.Error!void {
-    if (p.offers) |*o| if (o.from_tab or o.current != null or how == .highlight) return p.step(dir);
+    if (p.offers) |*o| {
+        const chosen = how == .complete and o.items.len == 1 and o.current != null;
+        if (chosen) p.dropOffers() else if (o.from_tab or o.current != null or how == .highlight) return p.step(dir);
+    }
     c.drop();
     c.pending = .{ .typed = try c.runner.thread_safe_gpa.dupe(u8, p.typed.items), .how = how, .dir = dir };
     try c.proceed(p, shown, now);
@@ -664,6 +667,8 @@ test "the arrows highlight a match at once, without completing the common start,
     try r.typed("expo");
     try r.press(.highlight, .forward);
     try r.expectLine("export-sram");
+    try r.tab(.forward);
+    try r.expectLine("export-sram ");
     try r.typed("");
     try r.press(.highlight, .forward);
     try r.expectLine("info");
@@ -723,6 +728,19 @@ test "files: directories stay open, hidden ones are asked for, and names are wri
     try testing.expectEqual(null, line.fault);
     try testing.expectEqual(2, line.words.len);
     try testing.expectEqualStrings("before the boss.srm", std.Io.Dir.path.basename(line.words[1].value));
+
+    const only = try testing.allocator.print("import-sram {s}{s}ro", .{ t.path, sep });
+    defer testing.allocator.free(only);
+    const inside = try testing.allocator.print("{s}ms{s}", .{ only, sep });
+    defer testing.allocator.free(inside);
+    for ([_]Palette.Direction{ .forward, .back }) |dir| {
+        try r.typed(only);
+        try r.press(.highlight, .forward);
+        try r.expectLine(inside);
+        try r.expectOffered(&.{"roms" ++ sep});
+        try r.tab(dir);
+        try r.expectOffered(&.{ "a.gb", "a.txt" });
+    }
 
     const game = try testing.allocator.print("spawn --rom {s}{s}roms{s}", .{ t.path, sep, sep });
     defer testing.allocator.free(game);

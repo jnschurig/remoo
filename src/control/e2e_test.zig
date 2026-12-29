@@ -413,8 +413,10 @@ test "e2e: two clients have the sound at once, and one keeps it when the other i
         try killHard(@intCast(other.id.?));
         _ = try other.wait(io);
     }
+    const d: wait.Deadline = .start(io, "the killed client to be gone");
+    while ((try s.ok(.join, .{})).clients != 1) try d.tick();
     try testing.expect(try waitForSamples(&s) > together);
-    _ = try s.ok(.leave, .{ .end = true });
+    try testing.expect((try s.ok(.leave, .{ .end = true })).ended);
     while (try s.conn.line()) |_| {}
     try in.expectNoFiles();
 }

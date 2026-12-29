@@ -1615,7 +1615,7 @@ test "Tab and '@' complete in the prompt, and Enter runs only what the text says
     try f.init(&.{ "--playable", "--paused", "--name", "bot", "--rom", rom });
     defer f.deinit();
     try f.until("paused", true);
-    _ = try f.in.start(&.{ "--rom", rom, "--paused", "--name", "other" });
+    _ = try f.in.start(&.{ "--rom", rom, "--paused", "--name", "9th" });
     const pal = &f.p.palette;
     pal.open();
     _ = try f.typed("st");
@@ -1630,16 +1630,16 @@ test "Tab and '@' complete in the prompt, and Enter runs only what the text says
     _ = try f.key(.named(.enter));
     try testing.expect(!pal.running and pal.said != null);
     try testing.expectEqualStrings("step @", pal.typed.items);
-    _ = try f.typed("o");
+    _ = try f.typed("9");
     try testing.expectEqual(0, f.p.nextDeadline(0));
     try f.pump();
-    try testing.expectEqualStrings("@other", pal.offers.?.items[0].name);
+    try testing.expectEqualStrings("@9th", pal.offers.?.items[0].name);
     _ = try f.key(.named(.tab));
-    try testing.expectEqualStrings("step @other ", pal.typed.items);
+    try testing.expectEqualStrings("step @9th ", pal.typed.items);
     _ = try f.typed("4");
     _ = try f.key(.named(.enter));
     while (pal.running) : (try d.tick()) try f.pump();
-    try testing.expectStringEndsWith(f.p.modes.view().notice.?, " (other): frame 4");
+    try testing.expectStringEndsWith(f.p.modes.view().notice.?, " (9th): frame 4");
     try testing.expectEqual(0, f.r.status.?.stats.frame);
 
     pal.open();
@@ -1654,12 +1654,12 @@ test "Tab and '@' complete in the prompt, and Enter runs only what the text says
     try f.pump();
     const looked_at = f.p.completer.version;
     _ = try f.p.handle(&f.r, .{ .paste = .start }, 0);
-    for ("step @o") |c| {
+    for ("step @9") |c| {
         _ = try f.p.handle(&f.r, .{ .paste = .{ .char = c } }, 0);
         try testing.expectEqual(looked_at, f.p.completer.version);
     }
     while (pal.offers == null) : (try d.tick()) try f.pump();
-    try testing.expectEqualStrings("@other", pal.offers.?.items[0].name);
+    try testing.expectEqualStrings("@9th", pal.offers.?.items[0].name);
 }
 
 test "on the empty screen a command needs a session, and works with one" {

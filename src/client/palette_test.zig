@@ -125,6 +125,23 @@ test "palette: attach, detach and kill in bare temui, also from the message view
     try b.in.expectNone();
 }
 
+test "messages: a line copied right before the view closes still reaches the terminal" {
+    if (is_windows) return error.SkipZigTest;
+    var b: Bare = .{ .in = try .init() };
+    defer b.in.deinit();
+    defer b.in.killAll();
+    var r = try b.run(&.{
+        .{ .bytes = line("ls"), .out = "e: explore ROMs" },
+        .{ .bytes = line("messages"), .log = succeeded },
+        .{ .bytes = comptime Keys.typed('y') ++ Keys.esc, .log = "messages opened" },
+        .{ .bytes = ctrl_c, .log = "messages closed" },
+        .{ .bytes = ctrl_c, .out = quit_asked },
+    });
+    defer r.deinit(testing.allocator);
+    try r.expectExit(0);
+    try pty.expectCount(r.out.items, "\x1b]52;c;", 1);
+}
+
 test "palette: kill, then Esc and an attach elsewhere before it answers: the first ends, and the second is shown" {
     if (is_windows) return error.SkipZigTest;
     for ([_][]const u8{ overGame("kill"), overGame("kill @first") }) |kill| {

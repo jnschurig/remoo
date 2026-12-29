@@ -224,6 +224,10 @@ pub fn offer(p: *Palette, offers: Offers) void {
     for (offers.items) |i| p.offers.?.width = @max(p.offers.?.width, text.escapedWidth(i.name, .{}));
 }
 
+pub fn dropOffers(p: *Palette) void {
+    p.changed();
+}
+
 pub fn step(p: *Palette, dir: Direction) Allocator.Error!void {
     const o = &p.offers.?;
     const n = o.items.len;
