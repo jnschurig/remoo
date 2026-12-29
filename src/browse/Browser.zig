@@ -31,7 +31,7 @@ const truncated_text = std.fmt.comptimePrint(
     .{(Listing.Options{}).max_entries},
 );
 pub const no_matches_text = PathPrompt.no_matches_text;
-pub const install_hint = "Enter installs, any other key cancels";
+pub const install_hint = "Enter to install";
 const installing_hint = "Esc cancels";
 pub const unsigned_note = "macOS builds are unsigned: trusted on first download.";
 
@@ -67,7 +67,7 @@ pub const Effect = union(enum) {
 
 pub const Effects = effects.Effects(Effect, 16);
 
-pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"b: session browser"};
+pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"e: explore sessions"};
 
 pub const Action = enum {
     down,
@@ -166,7 +166,7 @@ const help_keys = [_]Binding{
 };
 
 pub const help_sections = [_]HelpSection{
-    .{ .title = "Browse", .bindings = &(browse_keys ++ common_keys) },
+    .{ .title = "ROMs", .bindings = &(browse_keys ++ common_keys) },
     .{ .title = "Search (/)", .bindings = &search_keys },
     .{ .title = "Path (:)", .bindings = &path_keys },
     .{ .title = "Help (?)", .bindings = &help_keys },
@@ -186,7 +186,7 @@ const all_menu_items = [_]MenuItem{
     .{ .key = '?', .label = "help", .action = .help },
     .{ .key = 'c', .label = "controls", .action = .controls },
     .{ .key = 'i', .label = "back to game", .action = .back_to_game },
-    .{ .key = 'q', .label = "quit", .action = .quit },
+    .{ .key = 'q', .label = "quit / sessions", .action = .quit },
 };
 
 fn menuFor(comptime loaded: bool) []const MenuItem {
@@ -227,6 +227,7 @@ const Pending = struct {
 };
 
 const Notice = struct {
+    level: common.Level,
     len: usize,
     until: i96,
 };
@@ -282,6 +283,7 @@ filter: std.ArrayList(u8) = .empty,
 pending: ?Pending = null,
 notice: ?Notice = null,
 notice_buf: [512]u8 = undefined,
+has_news: bool = false,
 loaded: ?Loaded = null,
 launch_path: ?[]u8 = null,
 search: ?Search = null,
@@ -317,7 +319,7 @@ pub fn open(b: *Browser, dir: []const u8, select: Select, now: i96, out: *Effect
     try b.requestRead(try b.gpa.dupe(u8, dir), select, now, out);
 }
 
-pub fn listingReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Error!void {
+pub fn listingReady(b: *Browser, listing: Listing, now: i96, out: *Effects) Allocator.Error!void {
     const p = b.pending.?;
     if (p.completion != null) return b.completionReady(listing, out);
     if (p.path_enter) {
@@ -339,7 +341,7 @@ pub fn listingReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Erro
     b.cursor.clamp(b.visible.items.len);
     if (listing.truncated) {
         log.warn("{f}: too many entries, read the first {d}", .{ text.escaped(b.dir.?), listing.entries.len });
-        b.setNotice(truncated_text, p.since);
+        b.setNotice(.warning, truncated_text, now);
     }
     out.push(.redraw);
 }
@@ -373,7 +375,7 @@ pub fn dropRead(b: *Browser, out: *Effects) void {
 pub fn readBusy(b: *Browser, now: i96, out: *Effects) void {
     log.info("reader busy: not reading {f}", .{text.escaped(b.pending.?.path)});
     b.dropPending();
-    b.setNotice(busy_text, now);
+    b.setNotice(.warning, busy_text, now);
     out.push(.redraw);
 }
 
@@ -411,14 +413,11 @@ fn pathEnterFailed(b: *Browser, err: anyerror, out: *Effects) Allocator.Error!vo
     }
 }
 
-pub fn setNotice(b: *Browser, msg: []const u8, now: i96) void {
-    b.setNoticeFor(msg, now, notice_ns);
-}
-
-pub fn setNoticeFor(b: *Browser, msg: []const u8, now: i96, duration: i96) void {
+pub fn setNotice(b: *Browser, level: common.Level, msg: []const u8, now: i96) void {
     const cut = text.utf8Cut(msg, b.notice_buf.len);
     @memcpy(b.notice_buf[0..cut.len], cut);
-    b.notice = .{ .len = cut.len, .until = now + duration };
+    b.notice = .{ .len = cut.len, .until = now + notice_ns, .level = level };
+    b.has_news = true;
 }
 
 pub fn askInstall(b: *Browser, core: []const u8, unsigned: bool, out: *Effects) Allocator.Error!void {
@@ -493,7 +492,7 @@ pub fn clearLoaded(b: *Browser) void {
 pub fn handle(b: *Browser, input: keys.Input, now: i96, out: *Effects) Allocator.Error!void {
     b.tick(now, out);
     const e = switch (input) {
-        .focus => return,
+        .focus, .paste => return,
         .key => |e| e,
     };
     if (e.kind == .release) return;
@@ -708,7 +707,7 @@ fn boxKey(b: *Browser, e: keys.Event, out: *Effects) Allocator.Error!void {
         .quit => if (common.confirmsQuit(e)) {
             log.info("quit confirmed", .{});
             out.push(.quit);
-        } else if (!e.mods.chord() and e.produced() == 'b') {
+        } else if (!e.mods.chord() and e.produced() == 'e') {
             b.closeBox(out);
             out.push(.open_sessions);
         } else {
@@ -852,7 +851,7 @@ pub fn reread(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
 fn goRomsDir(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
     const dir = b.config.roms_dir orelse {
         log.info("~: no roms.dir set", .{});
-        b.setNotice(no_roms_dir_text, now);
+        b.setNotice(.warning, no_roms_dir_text, now);
         out.push(.redraw);
         return;
     };
@@ -1012,6 +1011,13 @@ pub fn entryCount(b: *const Browser) usize {
 pub fn readingNotice(b: *const Browser) ?u32 {
     const p = b.pending orelse return null;
     return if (p.shown) p.entries else null;
+}
+
+pub const News = struct { level: common.Level, text: []const u8 };
+
+pub fn takeNews(b: *Browser) ?News {
+    defer b.has_news = false;
+    return if (b.has_news) .{ .level = b.notice.?.level, .text = b.noticeText().? } else null;
 }
 
 pub fn noticeText(b: *const Browser) ?[]const u8 {
@@ -1261,7 +1267,7 @@ const Harness = struct {
 
     fn ready(h: *Harness, names: []const []const u8) !void {
         h.out.clear();
-        try h.b.listingReady(try Listing.fakeForTest(names), &h.out);
+        try h.b.listingReady(try Listing.fakeForTest(names), 0, &h.out);
     }
 
     fn expectAsked(h: *const Harness, want: []const u8) !void {
@@ -1597,8 +1603,12 @@ test "a truncated listing shows a notice" {
     l.truncated = true;
     const lv = logs.quiet();
     defer logs.restore(lv);
-    try h.b.listingReady(l, &h.out);
+    const slow = 10 * std.time.ns_per_s;
+    try h.b.listingReady(l, slow, &h.out);
+    h.b.tick(slow, &h.out);
     try testing.expectEqualStrings(truncated_text, h.b.noticeText().?);
+    try testing.expectEqualStrings(truncated_text, h.b.takeNews().?.text);
+    try testing.expectEqual(null, h.b.takeNews());
 }
 
 fn typeStr(h: *Harness, s: []const u8) !void {
@@ -1951,7 +1961,7 @@ test "Esc backs out one layer: box, menu, prompt, filter, then the read" {
     try testing.expect(has(try h.named(.escape), .close));
 }
 
-test "quit: Space q asks; Enter or q quits, any other key cancels" {
+test "quit: Space q asks; only Enter or q quits" {
     var h: Harness = .init();
     defer h.deinit();
     try h.start("/roms", &ten);
@@ -1969,13 +1979,13 @@ test "quit: Space q asks; Enter or q quits, any other key cancels" {
     try testing.expect(has(try h.named(.enter), .quit));
 }
 
-test "quit: b in the quit prompt opens the session browser" {
+test "quit: e in the quit prompt opens the session explorer" {
     var h: Harness = .init();
     defer h.deinit();
     try h.start("/roms", &ten);
     _ = try h.char(' ');
     _ = try h.char('q');
-    const fx = try h.char('b');
+    const fx = try h.char('e');
     try testing.expect(has(fx, .open_sessions) and !has(fx, .quit));
     try testing.expect(h.b.boxView() == null);
 }

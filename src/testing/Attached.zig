@@ -10,7 +10,7 @@ const TestScreen = @import("TestScreen.zig");
 const Attached = @This();
 
 pub const first_picture = "info(client): first picture: frame ";
-pub const menu_shown = "quit / close";
+pub const menu_shown = "quit / sessions";
 pub const session_menu_shown = "detach: it keeps running";
 pub const quiet_kitty: []const [:0]const u8 = &.{ "--no-audio", "--keyboard", "kitty" };
 
@@ -84,7 +84,7 @@ pub fn sessionMenuThen(comptime last: []const u8) [3]pty.Step {
 const Info = struct { frame: u64, paused: bool, speed: f64 };
 
 pub fn info(in: *const Instances, id: *const registry.Id) !Info {
-    const r = try in.run(&.{ "ctl", id, "info", "--json" });
+    const r = try in.run(&.{ "info", id, "--json" });
     defer r.deinit();
     const got = try std.json.parseFromSlice(struct { result: Info }, testing.allocator, r.stdout, .{ .ignore_unknown_fields = true });
     defer got.deinit();

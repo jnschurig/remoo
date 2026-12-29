@@ -1,8 +1,8 @@
 # The control protocol, version 1
 
-Every running game is an *instance*, also called a session: a process of its own, whether `temui play`, the ROM browser or `temui run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
+Every running game is an *instance*, also called a session: a process of its own, whether `temui play`, the ROM explorer or `temui run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
 
-`temui ctl` has subcommands for most of the commands here, such as `watch-ram` for [`watch_ram`](#watch_ram), and `temui ctl <instance> raw` sends lines as they are, for when nothing else can open the socket.
+`temui` has a command for most of the commands here, given as `temui <command> <session>`, such as `temui watch-ram <session>` for [`watch_ram`](#watch_ram), and `temui raw <session>` sends lines as they are, for when nothing else can open the socket.
 
 - [Finding an instance](#finding-an-instance)
 - [Framing](#framing)
@@ -37,7 +37,7 @@ An instance has up to four files there, named by its id:
 | `<id>.frame` | The [shared-memory frame file](#the-shared-memory-frame-file). |
 | `<id>.lock` | Locked for as long as the instance lives. |
 
-An instance that crashed leaves its files behind until the next `temui ls`, `temui ctl` or instance start removes them. So a `<id>.json` may name a socket that nobody listens on; run `temui ls` first, or treat a refused connection as a dead instance.
+An instance that crashed leaves its files behind until the next `temui ls`, session command (`temui <command> <session>`) or instance start removes them. So a `<id>.json` may name a socket that nobody listens on; run `temui ls` first, or treat a refused connection as a dead instance.
 
 ## Framing
 
@@ -95,7 +95,7 @@ Opens the connection. `client`, optional, is a name for the instance's log.
 |---|---|
 | `protocol` | The version spoken: 1. |
 | `temui` | temui's version. |
-| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` says what started it: `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the browser and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when temui can't tell; `started` is Unix time in seconds. |
+| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` says what started it: `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the ROM explorer and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when temui can't tell; `started` is Unix time in seconds. |
 | `commands` | The commands this instance takes. Check here for one that a later temui added. |
 
 ### `info`
@@ -109,10 +109,12 @@ What the instance runs, and how it is doing.
 
 | Result field | |
 |---|---|
-| `playable` | Whether a person can play it: true for `play`, the browser and `run --playable`. |
+| `playable` | Whether a person can play it: true for `play`, the ROM explorer and `run --playable`. |
 | `frame_limit`, `progress` | `--frames N`, and how much of it has run, from 0 to 1. Null without one. |
 | `paused` | |
-| `covered` | A client has a [`panel`](#panel) open over the game (a browser, the controls, the named states), so it doesn't run. |
+| `covered` | A client has a [`panel`](#panel) open over the game (an explorer, the controls, the named states), so it doesn't run. |
+| `stopped` | Whether it is paused apart from any panel, by `pause` or by TUI mode, and so stays paused when the last one closes. Left out by an older temui. |
+| `stepping` | Whether a [`step`](#step) is under way. Left out by an older temui. |
 | `speed` | A multiple of the normal speed, or `"max"`: as fast as it can. |
 | `fps` | Frames run per second, measured. |
 | `uptime` | Seconds since the game started. |
@@ -135,7 +137,7 @@ Also ends a [`step`](#step) under way. The game stays paused until a `resume`, a
 
 ### `resume`
 
-`invalid_state` while the game is covered.
+`invalid_state` while the game is covered, unless `under_panel` is true: that ends the pause underneath, and the game runs once the last [`panel`](#panel) closes. `under_panel` is optional, default false.
 
 ```json
 {"id":4,"cmd":"resume"}
@@ -551,7 +553,7 @@ Sets which buttons this client holds, from the next frame on, until its next `ho
 
 ### `panel`
 
-Says that this client has opened a screen over the game (a browser, the controls), or closed it. While any client has one open the game is paused and `covered`: it refuses `resume` and `step`. When the last one closes, the game goes on unless something else paused it.
+Says that this client has opened a screen over the game (an explorer, the controls), or closed it. While any client has one open the game is paused and `covered`: it refuses `step`, and `resume` without `under_panel`. When the last one closes, the game goes on unless something else paused it.
 
 ```json
 {"id":37,"cmd":"panel","open":true}
@@ -562,7 +564,7 @@ Says that this client has opened a screen over the game (a browser, the controls
 
 ### `listen`
 
-Says whether this client plays the sound. The instance has no sound device of its own: it sends the core's samples, as [`audio` events](#audio), to one client at a time.
+Says whether this client plays the sound. The instance has no sound device of its own: it sends the core's samples, as [`audio` events](#audio), to every client that listens.
 
 ```json
 {"id":38,"cmd":"listen","on":true}
@@ -571,13 +573,13 @@ Says whether this client plays the sound. The instance has no sound device of it
 
 `sample_rate` is the core's, in Hz and not always whole. It is null if the core has none that can be used.
 
-- Of the clients that listen, the one that joined last gets the sound. When it leaves, stops listening or is gone, the one before it does. `sound` in [`status`](#status) says who has it.
+- Each client that listens gets all of the sound, whatever the others do. `sound` in [`status`](#status) says whether this one does.
 - `invalid_state` for a connection that hasn't joined; `unsupported` for `"on": true` without a usable sample rate.
 - **A client that doesn't keep up loses sound; it never slows the game down.** While more than about 250 ms of sound waits for it, further events are dropped, and it isn't disconnected for them.
 
 ## Events
 
-Lines with an `event` and no `id`, sent between replies: `frame` to [attached](#attach) connections, `audio` to the client that [has the sound](#listen), `ram` to those with a [watch](#watch_ram), `status` to clients that have [joined](#join), and `exit` to all of these.
+Lines with an `event` and no `id`, sent between replies: `frame` to [attached](#attach) connections, `audio` to clients that [listen](#listen), `ram` to those with a [watch](#watch_ram), `status` to clients that have [joined](#join), and `exit` to all of these.
 
 ### `frame`
 
@@ -634,7 +636,7 @@ How the session is doing, for a [client](#join) to show. It always has every fie
 | `paused`, `paused_by` | Null unless paused: `"panel"` while a client has a [`panel`](#panel) open, `"mode"` when TUI mode paused it and game mode will resume it, and `"pause"` when it stays paused until someone resumes it. |
 | `speed` | As in [`info`](#info). |
 | `panel_elsewhere` | Another client has a panel open. |
-| `sound` | Which client gets the sound: `"here"` for this one, `"elsewhere"`, or null for none. |
+| `sound` | `"here"` if this client gets the sound, else null. An older temui sends the sound to one client only, and says `"elsewhere"` to the others. |
 | `saving` | What is saved without being asked: `sram`, the game's own save (null for a game that has none), and `state`, the progress when the game ends. Null for an instance that saves nothing. `off` says why a [playable](#join) instance saves neither at the moment, or is null: `"detached"`, nobody has joined; `"other_session"`, another instance saves to the same files; `"files_changed"`, the files aren't the ones this instance last read or wrote. The last two stay until someone saves by hand, with `save_state` or `export_sram`, while no other such instance is left. |
 | `notice` | A message for people about something that has just happened, sent once. Usually null. |
 | `stats` | `frame`, the last frame run; `fps`, as in `info`; and `rebases`, how often the game fell so far behind its speed that it gave up catching up. |
@@ -759,12 +761,12 @@ $ echo '{"id":1,"cmd":"read_ram","space":"save_ram","addr":0,"len":4}' | ask | j
          60
 ```
 
-A frame as an image, the same one `temui ctl` writes:
+A frame as an image, the same one `temui grab-frame` writes:
 
 ```console
 $ echo '{"id":1,"cmd":"grab_frame","transport":"inline"}' | ask > grab.json
 $ { jq -r '.result | "P6\n\(.width) \(.height)\n255"' grab.json; jq -r .result.data grab.json | base64 -d; } > frame.ppm
-$ temui ctl "$id" grab-frame --out same.ppm
+$ temui grab-frame "$id" --out same.ppm
 frame 60, 256x224: same.ppm
 $ cmp frame.ppm same.ppm && echo same
 same

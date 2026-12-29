@@ -29,6 +29,7 @@ pub const Effect = union(enum) {
     back_to_game,
     end: End,
     end_here: struct { force: bool },
+    toggle_pause: *const Metadata,
     detach,
     closed,
     handoff: keys.Event,
@@ -38,7 +39,7 @@ pub const End = struct { meta: *const Metadata, force: bool };
 
 pub const Effects = effects.Effects(Effect, 8);
 
-const Action = enum { down, up, page_down, page_up, first, last, attach, end, detach, help, close, back, ctrl_c };
+const Action = enum { down, up, page_down, page_up, first, last, attach, toggle_pause, end, detach, help, close, back, ctrl_c };
 
 const Keys = keytable.KeyTable(Action);
 pub const HelpSection = Keys.HelpSection;
@@ -51,6 +52,7 @@ const list_keys = [_]Keys.Binding{
     .{ .keys = &.{ .{ .named = .page_down }, .{ .ctrl = 'd' } }, .label = "page down", .action = .page_down },
     .{ .keys = &.{ .{ .named = .page_up }, .{ .ctrl = 'u' } }, .label = "page up", .action = .page_up },
     .{ .keys = &.{ .{ .char = 'a' }, .{ .named = .enter } }, .label = "attach: show it here", .action = .attach },
+    .{ .keys = &.{.{ .char = 'p' }}, .label = "pause / resume", .action = .toggle_pause },
     .{ .keys = &.{.{ .char = 'x' }}, .label = "end the session", .action = .end },
     .{ .keys = &.{.{ .char = 'd' }}, .label = "detach the one shown here", .action = .detach },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
@@ -100,13 +102,13 @@ pub fn open(s: *Sessions, out: *Effects) void {
     s.cursor.reset();
     s.overlay = null;
     s.msg.clear();
-    log.info("session browser opened", .{});
+    log.info("session explorer opened", .{});
     out.push(.redraw);
 }
 
 fn close(s: *Sessions, out: *Effects) void {
     s.hide();
-    log.info("session browser closed", .{});
+    log.info("session explorer closed", .{});
     out.push(.closed);
 }
 
@@ -146,6 +148,20 @@ pub fn ended(s: *Sessions, e: Lister.Ended, out: *Effects) void {
         .refused => |why| s.msg.set("Can't end {s}: {s}", .{ e.id, why.message() }),
         .no_answer => s.msg.set("{s} doesn't answer, so it may still be running", .{e.id}),
     }
+}
+
+pub fn toggled(s: *Sessions, t: Lister.Toggled, out: *Effects) void {
+    out.push(.redraw);
+    switch (t.outcome) {
+        .paused, .resumed => {},
+        .gone => s.msg.set("That session has ended", .{}),
+        .refused => |why| s.msg.set("Can't pause or resume {s}: {s}", .{ t.id, why.message() }),
+        .no_answer => s.msg.set("{s} doesn't answer", .{t.id}),
+    }
+}
+
+pub fn stillToggling(s: *Sessions) void {
+    s.msg.set("Still waiting for the last pause or resume; try again in a moment", .{});
 }
 
 pub fn stillEnding(s: *Sessions) void {
@@ -205,7 +221,7 @@ const Title = struct {
 pub fn handle(s: *Sessions, input: keys.Input, out: *Effects) void {
     if (!s.is_open) return;
     const e = switch (input) {
-        .focus => return,
+        .focus, .paste => return,
         .key => |e| e,
     };
     if (e.kind == .release or e.isModifierKey()) return;
@@ -238,6 +254,7 @@ pub fn handle(s: *Sessions, input: keys.Input, out: *Effects) void {
         .first => if (s.cursor.moveTo(n, 0)) out.push(.redraw),
         .last => if (s.cursor.moveTo(n, n -| 1)) out.push(.redraw),
         .attach => s.attach(out),
+        .toggle_pause => if (s.answering(out)) |item| out.push(.{ .toggle_pause = item.meta }),
         .end => s.end(out),
         .detach => if (s.here != null) out.push(.detach) else s.say("No session is shown here", out),
         .help => {
@@ -268,16 +285,21 @@ fn attach(s: *Sessions, out: *Effects) void {
         s.hide();
         return out.push(.back_to_game);
     }
-    if (item.meta.ending) return s.say("That session is ending", out);
-    switch (item.state) {
-        .info => {},
-        .unresponsive => return s.say("That session doesn't answer", out),
-        .busy => return s.say("That session has as many clients as it takes", out),
-        .other_protocol => return s.say("That session is of another temui version", out),
-    }
+    if (s.answering(out) == null) return;
     log.info("attach {s}", .{item.meta.id});
     s.hide();
     out.push(.{ .attach = item.meta });
+}
+
+fn answering(s: *Sessions, out: *Effects) ?*const client.Listed {
+    const item = s.selected() orelse return null;
+    s.say(if (item.meta.ending) "That session is ending" else switch (item.state) {
+        .info => return item,
+        .unresponsive => "That session doesn't answer",
+        .busy => "That session has as many clients as it takes",
+        .other_protocol => "That session is of another temui version",
+    }, out);
+    return null;
 }
 
 fn end(s: *Sessions, out: *Effects) void {
@@ -349,7 +371,7 @@ pub const Fake = struct {
     rom: []const u8 = "/roms/mario.nes",
     ending: bool = false,
     state: union(enum) {
-        info: struct { paused: bool = false, speed: f64 = 1, fps: f64 = 60.1, uptime: f64 = 65, frame: u64 = 0, frame_limit: ?u64 = null, clients: ?u32 = 0, viewers: u32 = 0 },
+        info: struct { paused: bool = false, covered: bool = false, stopped: ?bool = null, speed: f64 = 1, fps: f64 = 60.1, uptime: f64 = 65, frame: u64 = 0, frame_limit: ?u64 = null, clients: ?u32 = 0, viewers: u32 = 0 },
         unresponsive,
         busy,
         other_protocol,
@@ -379,7 +401,8 @@ pub fn fakeForTest(fakes: []const Fake) !client.Listing {
                 .frame_limit = i.frame_limit,
                 .progress = if (i.frame_limit) |n| @as(f64, @floatFromInt(i.frame)) / @as(f64, @floatFromInt(n)) else null,
                 .paused = i.paused,
-                .covered = false,
+                .covered = i.covered,
+                .stopped = i.stopped,
                 .speed = .{ .value = .{ .x = i.speed } },
                 .fps = i.fps,
                 .uptime = i.uptime,
@@ -453,7 +476,7 @@ test "it opens on the session shown here; the selection follows its id as others
     try h.expectSelected("dddddd");
     try h.list(&.{});
     try testing.expectEqual(null, h.s.selected());
-    for ([_]keys.Event{ .char('j'), .char('G'), .char('a'), .char('x'), enter }) |e| try testing.expectEqual(0, h.key(e).len);
+    for ([_]keys.Event{ .char('j'), .char('G'), .char('a'), .char('p'), .char('x'), enter }) |e| try testing.expectEqual(0, h.key(e).len);
 }
 
 test "attach: another session, the one shown here, and those that can't be" {
@@ -480,6 +503,30 @@ test "attach: another session, the one shown here, and those that can't be" {
     const fx = h.key(enter);
     try testing.expectEqualStrings("bbbbbb", fx[fx.len - 1].attach.id);
     try testing.expect(!h.s.is_open);
+}
+
+test "p pauses or resumes the selected session, shown here or not, and says why when it can't" {
+    var h: Harness = try .opened("aaaaaa", &.{
+        .{ .id = "aaaaaa", .state = .{ .info = .{ .paused = true, .covered = true, .stopped = false } } },
+        .{ .id = "bbbbbb" },
+        .{ .id = "cccccc", .state = .unresponsive },
+        .{ .id = "dddddd", .ending = true },
+    });
+    defer h.s.deinit();
+    for ([_][]const u8{ "aaaaaa", "bbbbbb" }, 0..) |id, i| {
+        h.s.cursor.sel = i;
+        const fx = h.key(.char('p'));
+        try testing.expectEqualStrings(id, fx[fx.len - 1].toggle_pause.id);
+        try testing.expect(h.s.is_open and h.s.overlay == null);
+    }
+    for ([_][]const u8{ "That session doesn't answer", "That session is ending" }, 2..) |want, i| {
+        h.s.cursor.sel = i;
+        try testing.expect(!Effects.hasTag(h.key(.char('p')), .toggle_pause));
+        try h.expectMessage(want);
+    }
+    h.out.clear();
+    h.s.toggled(.{ .id = "bbbbbb".*, .outcome = .no_answer }, &h.out);
+    try h.expectMessage("bbbbbb doesn't answer");
 }
 
 test "x asks first, and names those who show it; only Enter ends it" {

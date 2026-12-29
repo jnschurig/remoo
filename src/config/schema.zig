@@ -92,7 +92,7 @@ const Ctx = struct {
 pub const keys = [_]Key{
     .{
         .path = "roms.dir",
-        .doc = "The browser's home directory (~ jumps there); nil: none",
+        .doc = "The ROM explorer's home directory (~ jumps there); nil: none",
         .expected = "a path",
         .apply = applyRomsDir,
     },
@@ -166,7 +166,7 @@ pub const keys = [_]Key{
     },
     enumKey("status_line.icons", Config.Icons, "\"nerdfont\": Nerd Font symbols; \"auto\": where the terminal ships them", false),
     layoutKey("status_line.game", "The status line while playing"),
-    layoutKey("status_line.browser", "The status line in the browser"),
+    layoutKey("status_line.browser", "The status line in the ROM explorer"),
     enumKey("log.level", std.log.Level, "The log file's level", true),
     .{
         .path = "cores.buildbot_url",

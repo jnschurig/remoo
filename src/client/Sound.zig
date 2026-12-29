@@ -59,7 +59,7 @@ opening_since: i96 = 0,
 off: Off,
 off_buf: [160]u8 = undefined,
 asking: ?Link.Ticket = null,
-elsewhere: bool = false,
+unavailable: bool = false,
 playing: bool = false,
 held: std.ArrayList(i16) = .empty,
 next_position: ?u64 = null,
@@ -91,8 +91,8 @@ pub fn take(s: *Sound, r: *Remote, event: Remote.Event, now: i96) Allocator.Erro
             if (reply.result == .ok and reply.result.ok == .leave) s.stop();
         },
         .status => |st| {
-            s.elsewhere = st.sound == .elsewhere;
-            if (s.elsewhere or st.paused or !st.speed.value.eql(.normal)) s.stop();
+            s.unavailable = st.sound == .elsewhere;
+            if (s.unavailable or st.paused or !st.speed.value.eql(.normal)) s.stop();
         },
         .audio => |a| try s.receive(a, if (r.status) |st| st.core_fps else 60, now),
         .exit, .ended => s.stop(),
@@ -254,7 +254,7 @@ const Follower = struct {
 
 pub fn adjust(s: *Sound, cmd: Modes.AudioCmd) ?state.Audio {
     const o = s.output orelse return null;
-    if (s.elsewhere) return null;
+    if (s.unavailable) return null;
     switch (cmd) {
         .toggle_mute => log.info("sound: {s}", .{if (o.toggleMute()) "muted" else "unmuted"}),
         .volume_up, .volume_down => {
@@ -267,7 +267,7 @@ pub fn adjust(s: *Sound, cmd: Modes.AudioCmd) ?state.Audio {
 
 pub fn status(s: *Sound) Viewer.AudioStatus {
     if (s.output) |o| {
-        if (s.elsewhere) return .elsewhere;
+        if (s.unavailable) return .unavailable;
         return .{ .on = .{ .volume = o.volumePercent(), .muted = o.isMuted() } };
     }
     var w: Io.Writer = .fixed(&s.off_buf);
@@ -695,7 +695,7 @@ test "when another client takes the sound this one falls silent, and starts over
         try p.say(&r.link, try told("elsewhere", &buf));
         try takeAll(&r, &s);
         try testing.expect(!s.playing);
-        try testing.expect(s.status() == .elsewhere);
+        try testing.expect(s.status() == .unavailable);
         try testing.expectEqual(null, s.adjust(.volume_down));
         try p.say(&r.link, try told("here", &buf));
         try takeAll(&r, &s);

@@ -8,10 +8,10 @@ A user who starts temui without a config is offered, once, to create one, so the
 ## Context
 - D11: `config.lua` is the user's and temui never writes it on its own; `temui config init` writes a commented template (10) and, since 11, a `controls.lua` template beside it. A missing config means built-in defaults.
 - D11: `state.json` is what temui remembers by itself. It is disposable, so a lost "already offered" flag only means asking once more.
-- D15: bare `temui` opens the ROM browser; `play` and `run` are for direct and scripted use.
+- D15: bare `temui` opens the ROM explorer; `play` and `run` are for direct and scripted use.
 
 ## In scope
-- In bare `temui` only, when no config file exists at the default path (and neither `--config` nor `--no-config` is given), a box in the browser offers to run `config init`: Enter creates the files and names their paths, any other key declines.
+- In bare `temui` only, when no config file exists at the default path (and neither `--config` nor `--no-config` is given), a box in the ROM explorer offers to run `config init`: Enter creates the files and names their paths, any other key declines.
 - Remember that the offer was made (accepted or declined) in `state.json`, so it shows once.
 - Never in `play`, `run` or `core`, and never when stdin or stdout isn't a terminal.
 

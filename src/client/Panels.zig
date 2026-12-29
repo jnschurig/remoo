@@ -18,6 +18,8 @@ const Modes = @import("../play/Modes.zig");
 const proto = @import("../control/proto.zig");
 const SameSaves = @import("../control/SameSaves.zig");
 const Link = @import("Link.zig");
+const Messages = @import("Messages.zig");
+const MessagesView = @import("MessagesView.zig");
 const Remote = @import("Remote.zig");
 const Roms = @import("Roms.zig");
 const Player = @import("Player.zig");
@@ -32,14 +34,16 @@ const Panels = @This();
 pub const Done = struct {
     closed: bool = false,
     handoff: ?keys.Event = null,
-    notice: ?[]const u8 = null,
+    notice: ?struct { level: common.Level, text: []const u8 } = null,
     controls: bool = false,
     sessions: bool = false,
+    command: bool = false,
+    said: ?[]const u8 = null,
     leave: ?Player.Leave = null,
     show_reset: bool = false,
 };
 
-pub const Under = struct { behind: panel.Behind, seq: u64 = 0, aspect: ?f64 = null, live: bool = false };
+pub const Under = struct { behind: panel.Behind, seq: u64 = 0, aspect: ?f64 = null, live: bool = false, paused: bool = true };
 
 const Waiting = struct {
     ticket: Link.Ticket,
@@ -55,6 +59,8 @@ states_view: ExplorerView,
 sram: SramPanel,
 roms: ?*Roms = null,
 sessions: SessionsPanel,
+messages: Messages,
+messages_view: MessagesView,
 fx: Explorer.Effects = .{},
 waiting: ?Waiting = null,
 deleting: ?Link.Ticket = null,
@@ -63,6 +69,7 @@ shown: ?Shown = null,
 stale: bool = false,
 dirty: bool = false,
 uncovered: bool = false,
+palette: ?u64 = null,
 was_running: bool = false,
 out: Io.Writer.Allocating,
 
@@ -74,6 +81,8 @@ pub fn init(p: *Panels, gpa: Allocator, io: Io, env: ?dirs.Env, controls: Store,
         .states_view = .init(frame),
         .sram = .init(gpa, io, env, reserved.leader, frame),
         .sessions = .init(gpa, io, env, reserved.leader, frame),
+        .messages = .init(gpa),
+        .messages_view = .init(gpa, reserved.leader, frame),
         .out = .init(gpa),
     };
     p.controls.init(gpa, io, controls, reserved, frame);
@@ -84,15 +93,21 @@ pub fn deinit(p: *Panels) void {
     p.states.deinit();
     p.sram.deinit();
     p.sessions.deinit();
+    p.messages_view.deinit();
+    p.messages.deinit();
     p.out.deinit();
 }
 
 pub fn cover(p: *const Panels) bool {
-    return p.states.is_open or p.sram.isOpen() or p.controls.isOpen() or p.sessions.isOpen() or p.romsOpen();
+    return p.states.is_open or p.sram.isOpen() or p.controls.isOpen() or p.sessions.isOpen() or p.romsOpen() or p.messages_view.is_open;
 }
 
 pub fn isOpen(p: *const Panels) bool {
     return p.cover() or p.waiting != null;
+}
+
+pub fn holdsPause(p: *const Panels) bool {
+    return p.isOpen() and !p.messages_view.is_open;
 }
 
 pub fn romsOpen(p: *const Panels) bool {
@@ -106,7 +121,7 @@ pub fn showRoms(p: *Panels, roms: *Roms) void {
 
 pub fn openRoms(p: *Panels, now: i96) Allocator.Error!void {
     const roms = p.roms.?;
-    app_log.info("to the browser{s}", .{if (p.was_running) ": game paused" else ""});
+    app_log.info("to the ROM explorer{s}", .{if (p.was_running) ": game paused" else ""});
     try roms.show(now);
     p.redrawAll();
 }
@@ -117,7 +132,20 @@ pub fn sessionChanged(p: *Panels) void {
     p.sram.close();
     if (p.controls.isOpen()) p.controls.gameGone();
     p.sessions.view.game = "";
+    p.messages_view.game = "";
     p.was_running = false;
+    p.uncovered = true;
+    p.redrawAll();
+}
+
+pub fn openMessages(p: *Panels, at: ?Messages.Id) void {
+    p.messages_view.open(&p.messages, at);
+    p.redrawAll();
+}
+
+pub fn closeMessages(p: *Panels) void {
+    if (!p.messages_view.is_open) return;
+    p.messages_view.close();
     p.uncovered = true;
     p.redrawAll();
 }
@@ -128,7 +156,7 @@ pub fn openSessions(p: *Panels, game: []const u8, only: ?SameSaves.Place, now: i
 }
 
 pub fn tick(p: *Panels, now: i96) Allocator.Error!Done {
-    try p.sessions.tick(now);
+    try p.sessions.tick(&p.messages, now);
     try p.sram.tick(now);
     const roms = p.roms orelse return .{};
     return p.romsDid(try roms.tick(now));
@@ -139,7 +167,8 @@ pub fn nextDeadline(p: *const Panels, now: i96) ?i96 {
     return time.earliest(own, if (p.roms) |r| r.nextDeadline(now) else null);
 }
 
-fn romsDid(p: *Panels, did: Roms.Did) Done {
+fn romsDid(p: *Panels, did: Roms.Did) Allocator.Error!Done {
+    if (p.roms.?.browser.takeNews()) |n| try p.messages.notice(n.level, n.text);
     if (did.closed) {
         app_log.info("back to the {s}", .{if (p.roms.?.browser.loaded == null) "empty screen" else if (p.was_running) "game, running" else "game, paused"});
         p.uncovered = true;
@@ -193,6 +222,11 @@ pub fn stopWaiting(p: *Panels) void {
 }
 
 pub fn handle(p: *Panels, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error!Done {
+    if (p.messages_view.is_open) {
+        const did = try p.messages_view.handle(&p.messages, in);
+        if (did.closed) p.uncovered = true;
+        return .{ .handoff = did.handoff, .command = did.command, .said = did.said };
+    }
     if (p.controls.isOpen()) {
         const o = p.controls.handle(in);
         if (o.redraw) p.dirty = true;
@@ -231,6 +265,7 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
             .ok => p.said.set("Deleted '{s}'", .{name}),
             .failed => |f| p.said.set("Couldn't delete '{s}' ({s})", .{ name, f.message }),
         }
+        try p.messages.notice(if (reply.result == .ok) .info else .err, p.said.message());
         return .{};
     }
     const w = p.waiting orelse return .{};
@@ -264,7 +299,7 @@ fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Done {
         .failed => |f| f.message,
     };
     p.said.set("Can't {t}: {s}", .{ dir, why });
-    return .{ .closed = true, .notice = p.said.message() };
+    return .{ .closed = true, .notice = .{ .level = .err, .text = p.said.message() } };
 }
 
 fn openListing(p: *Panels, dir: common.StateDir, named: []const proto.StateList.Named) Allocator.Error!void {
@@ -332,12 +367,15 @@ pub fn resize(p: *Panels, cols: u32, rows: u32) void {
     p.states_view.frame.resize(cols, rows);
     p.sessions.view.frame.resize(cols, rows);
     p.sram.view.frame.resize(cols, rows);
+    p.messages_view.frame.resize(cols, rows);
     if (p.roms) |r| r.view.frame.resize(cols, rows);
     p.redrawAll();
 }
 
 pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]const u8 {
-    const frame, const notice = if (p.controls.isOpen())
+    const frame, const notice = if (p.messages_view.is_open)
+        .{ &p.messages_view.frame, &p.messages_view.notice }
+    else if (p.controls.isOpen())
         .{ &p.controls.view.frame, &p.controls.view.notice }
     else if (p.states.is_open)
         .{ &p.states_view.frame, &p.states_view.notice }
@@ -347,6 +385,10 @@ pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]cons
         .{ &p.sessions.view.frame, &p.sessions.view.notice }
     else
         .{ &p.roms.?.view.frame, &p.roms.?.view.notice };
+    if (p.messages_view.is_open) {
+        if (p.messages_view.outdated(&p.messages) or frame.game_runs == under.paused) p.dirty = true;
+        frame.game_runs = !under.paused;
+    }
     if (p.sessions.dirty) {
         p.sessions.dirty = false;
         p.dirty = true;
@@ -370,18 +412,26 @@ pub fn draw(p: *Panels, under: Under, v: Modes.View, ws: ?caps.WinSize) !?[]cons
         p.controls.backdrop_stale = true;
         p.dirty = true;
     }
+    const palette = if (v.palette) |x| x.version else null;
+    if (p.palette != palette) p.dirty = true;
+    p.palette = palette;
     if (!p.dirty) return null;
     p.dirty = false;
-    if (p.controls.isOpen()) return try p.controls.draw(under.behind, ws);
+    if (p.controls.isOpen() and !p.messages_view.is_open) return try p.controls.draw(under.behind, ws);
     try frame.place(under.behind, ws, &p.stale);
     p.out.clearRetainingCapacity();
     const w = &p.out.writer;
-    if (p.states.is_open) {
+    if (p.messages_view.is_open) {
+        try p.messages_view.draw(w, &p.messages);
+    } else if (p.states.is_open) {
         try p.states_view.draw(w, &p.states);
     } else if (p.sram.isOpen()) {
         try p.sram.view.draw(w, &p.sram.prompt);
     } else if (p.sessions.isOpen()) {
         try p.sessions.view.draw(w, &p.sessions.list);
     } else try p.roms.?.view.draw(w, &p.roms.?.browser);
+    if (v.palette) |x| if (frame.rows > 0) {
+        if (x.place(frame.boxArea())) |r| try x.draw(w, r, frame.basic_color) else try x.drawOnRow(w, frame.rows, frame.cols, frame.basic_color);
+    };
     return p.out.written();
 }

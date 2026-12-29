@@ -59,7 +59,7 @@ pub const Failure = struct {
             },
             .flags => {
                 for (f.messages) |m| try w.print("temui: {s}\n", .{m});
-                try w.writeAll("Try 'temui --help' for more information.\n");
+                try w.writeAll(cli.try_help ++ "\n");
             },
         }
     }
@@ -347,7 +347,7 @@ test "run --playable keeps all of saves, and nothing else that run doesn't read"
     try f.d.write("temui/config.lua", "return { emulation = { speed = 2 }, audio = { step = 30 }, saves = { resume = false, autosave_interval = 3 } }");
     for ([_][]const [:0]const u8{
         &.{ "run", "--headless", "--rom", "g", "--playable" },
-        &.{ "ctl", "spawn", "--rom", "g", "--playable" },
+        &.{ "spawn", "--rom", "g", "--playable" },
     }) |args| {
         var r = (try f.run(args)).ok;
         defer r.deinit();
@@ -565,7 +565,7 @@ test "startupNotice: unknown keys, then what the leader shadows; empty when neit
     var both = (try f.run(&.{ "play", "g" })).ok;
     defer both.deinit();
     try testing.expectEqualStrings(
-        "config.lua: input.leadr: unknown key, ignored (did you mean input.leader?); Leader q shadows: quit / close (menu); quit temui (quit menu); quit (browser menu)",
+        "config.lua: input.leadr: unknown key, ignored (did you mean input.leader?); Leader q shadows: quit / sessions (menu, ROM explorer menu); quit temui (quit menu)",
         try startupNotice(a, &both),
     );
     try f.d.write("temui/config.lua", "return { input = { leader = 'g' }, controls = require 'controls' }");

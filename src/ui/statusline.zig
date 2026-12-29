@@ -16,6 +16,7 @@ pub const Label = enum {
     states,
     sram,
     sessions,
+    messages,
     watching,
     empty,
 
@@ -70,7 +71,7 @@ const not_saving_icon = "\u{F1643}";
 pub const Audio = union(enum) {
     hidden,
     none,
-    elsewhere,
+    unavailable,
     on: Volume,
 };
 
@@ -102,6 +103,7 @@ pub const State = struct {
     saving: Saving = .unsaid,
     icons: Icons = .ascii,
     counts: ?Counts = null,
+    browser: bool = true,
 };
 
 const max_cols = 1024;
@@ -170,13 +172,14 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
         .mode => try w.writeAll(switch (st.mode) {
             .game => "GAME",
             .tui => "TUI",
-            .browse => "BROWSE",
+            .browse => "ROMS",
             .search => "SEARCH",
             .path => "PATH",
             .controls => "CONTROLS",
             .states => "STATES",
             .sram => "SRAM",
             .sessions => "SESSIONS",
+            .messages => "MESSAGES",
             .watching => "watching",
             .empty => "TUI",
         }),
@@ -200,7 +203,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
         .audio => switch (st.audio) {
             .hidden => {},
             .none => try w.writeAll("no audio"),
-            .elsewhere => try w.writeAll("audio elsewhere"),
+            .unavailable => try w.writeAll("audio unavailable"),
             .on => |a| try w.print("{s}{d}%", .{ if (a.muted) mutePrefix(st.icons) else volumePrefix(st.icons), a.volume }),
         },
         .hint => if (st.message.len > 0) {
@@ -215,9 +218,9 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             try w.writeAll("a panel is open elsewhere");
         } else switch (st.mode) {
             .tui, .watching => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
-            .empty => try w.print("e: ROM browser  ?: help  {f}: menu", .{leader.fmt(st.leader)}),
+            .empty => try w.print("{s}?: help  {f}: menu", .{ if (st.browser) "e: explore ROMs  " else "", leader.fmt(st.leader) }),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
-            .controls, .states, .sessions => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
+            .controls, .states, .sessions, .messages => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
             .game, .search, .path, .sram => {},
         },
         .game => if (!st.detailed) {
@@ -457,7 +460,7 @@ test "the browser's layout never shows the audio item" {
     var buf: [max_len]u8 = undefined;
     for ([_]Audio{ .hidden, .none, audioOn(60, false), audioOn(60, true) }) |a| {
         const row = format(&buf, .{ .mode = .browse, .audio = a, .counts = .{ .shown = 12, .total = 40 } }, browser_layout, 40);
-        try testing.expectEqualStrings(" BROWSE  ?: help  Space: menu     12/40 ", row.text);
+        try testing.expectEqualStrings(" ROMS  ?: help  Space: menu       12/40 ", row.text);
         try testing.expectEqual(@as(?Range, null), row.spans.get(.strike));
     }
 }
@@ -479,8 +482,8 @@ test "a panel open in another terminal, until there is a message" {
     try expectRow(" TUI  Saved slot 3               60.0 fps · 1× ", st, 47);
 }
 
-test "sound that plays in another terminal" {
-    try expectRow(" GAME  audio elsewhere  60.0 fps · 1× ", .{ .mode = .game, .audio = .elsewhere, .stats = steady }, 38);
+test "sound that the session doesn't send here" {
+    try expectRow(" GAME  audio unavailable  60.0 fps · 1× ", .{ .mode = .game, .audio = .unavailable, .stats = steady }, 40);
 }
 
 test "automatic saving: off in red, on in the text's color, and nothing when only SRAM is saved" {
@@ -603,13 +606,13 @@ test "browser labels, hint, counts and the loaded game" {
     const lay = browser_layout;
     var buf: [max_len]u8 = undefined;
     var got = format(&buf, .{ .mode = .browse, .counts = .{ .shown = 12, .total = 40 } }, lay, 40);
-    try testing.expectEqualStrings(" BROWSE  ?: help  Space: menu     12/40 ", got.text);
+    try testing.expectEqualStrings(" ROMS  ?: help  Space: menu       12/40 ", got.text);
     got = format(&buf, .{ .mode = .search, .counts = .{ .shown = 3, .total = 40 }, .game = "Zelda · paused" }, lay, 40);
     try testing.expectEqualStrings(" SEARCH      Zelda · paused        3/40 ", got.text);
     got = format(&buf, .{ .mode = .path }, lay, 12);
     try testing.expectEqualStrings(" PATH       ", got.text);
     got = format(&buf, .{ .mode = .browse, .message = &.{"no \x1b dir"} }, lay, 30);
-    try testing.expectEqualStrings(" BROWSE  no \\e dir            ", got.text);
+    try testing.expectEqualStrings(" ROMS  no \\e dir              ", got.text);
 }
 
 test "a custom layout" {
@@ -659,7 +662,7 @@ test "game input disabled: the flag and its alert range" {
 test "the hint names the configured leader" {
     var buf: [max_len]u8 = undefined;
     const lead: leader.Key = .{ .function = 1 };
-    try testing.expectEqualStrings(" BROWSE  ?: help  F1: menu        12/40 ", format(&buf, .{ .mode = .browse, .leader = lead, .counts = .{ .shown = 12, .total = 40 } }, browser_layout, 40).text);
+    try testing.expectEqualStrings(" ROMS  ?: help  F1: menu          12/40 ", format(&buf, .{ .mode = .browse, .leader = lead, .counts = .{ .shown = 12, .total = 40 } }, browser_layout, 40).text);
     try testing.expectEqualStrings(" TUI  ,: menu ", format(&buf, .{ .mode = .tui, .leader = .{ .char = ',' } }, default_layout, 14).text);
     try testing.expectEqualStrings(" TUI  Leader k shadows ", format(&buf, .{ .mode = .tui, .message = &.{"Leader k shadows"} }, default_layout, 23).text);
 }

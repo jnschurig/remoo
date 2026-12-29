@@ -22,6 +22,7 @@ pub const Config = struct {
     basic_color: bool = false,
     layout: statusline.Layout = statusline.default_layout,
     icons: statusline.Icons = .ascii,
+    browser: bool = true,
 };
 
 cfg: Config,
@@ -75,7 +76,7 @@ fn write(e: *const Empty, w: *Io.Writer, v: Modes.View) Io.Writer.Error!void {
         if (boxes.layout(lines[0..items.len], .bottom, area)) |r| try boxes.draw(w, r, lines[0..items.len], c.basic_color);
     }
     var overflow: []const []const u8 = &.{};
-    const box = if (v.help) help(v.leader, &text, &lines) else if (v.box) |b| b.lines else &.{};
+    const box = if (v.help) help(Modes.emptyItems(c.browser), v.leader, &text, &lines) else if (v.box) |b| b.lines else &.{};
     if (boxes.layout(box, .center, area)) |r| try boxes.draw(w, r, box, c.basic_color) else overflow = box;
     if (v.help and overflow.len > 0) overflow = &.{"Help needs a bigger window"};
 
@@ -86,18 +87,22 @@ fn write(e: *const Empty, w: *Io.Writer, v: Modes.View) Io.Writer.Error!void {
         .leader = v.leader,
         .message = if (overflow.len > 0) overflow else if (v.box != null and v.box.?.modal) v.box.?.lines[0..1] else if (v.notice) |*n| @as(*const [1][]const u8, n) else &.{},
         .icons = c.icons,
+        .browser = c.browser,
     }, c.layout, c.window.cols);
     try statusline.draw(w, c.window.rows, row, c.basic_color);
+    if (v.palette) |p| {
+        if (p.place(area)) |r| try p.draw(w, r, c.basic_color) else try p.drawOnRow(w, c.window.rows, c.window.cols, c.basic_color);
+    }
 }
 
-fn help(lead: leader.Key, text: *[max_lines][line_len]u8, lines: *[max_lines][]const u8) []const []const u8 {
+fn help(items: []const Modes.MenuItem, lead: leader.Key, text: *[max_lines][line_len]u8, lines: *[max_lines][]const u8) []const []const u8 {
     var n: usize = 0;
     var keys_len: usize = 0;
-    for (Modes.empty_items) |item| {
+    for (items) |item| {
         var key: [line_len]u8 = undefined;
         keys_len = @max(keys_len, keysOf(&key, item, lead).len);
     }
-    for (Modes.empty_items) |item| {
+    for (items) |item| {
         var key: [line_len]u8 = undefined;
         lines[n] = line(&text[n], keysOf(&key, item, lead), keys_len, item.label);
         n += 1;
@@ -124,6 +129,7 @@ fn line(buf: *[line_len]u8, key: []const u8, keys_len: usize, label: []const u8)
 const testing = std.testing;
 const keys = @import("../term/keys.zig");
 const TestScreen = @import("../testing/TestScreen.zig");
+const Palette = @import("Palette.zig");
 
 const Shown = struct {
     e: Empty,
@@ -165,7 +171,7 @@ test "only the status line, with the keys; drawn again only when something chang
     try testing.expect(try s.drawn());
     var buf: [512]u8 = undefined;
     for (1..24) |row| try testing.expectEqualStrings("", std.mem.trim(u8, s.screen.line(&buf, @intCast(row)), " "));
-    try testing.expect(std.mem.find(u8, s.screen.line(&buf, 24), "e: ROM browser  ?: help  Space: menu") != null);
+    try testing.expect(std.mem.find(u8, s.screen.line(&buf, 24), "e: explore ROMs  ?: help  Space: menu") != null);
     try testing.expect(!try s.drawn());
     s.m.showNotice("Ended mario", 0);
     try testing.expect(try s.drawn());
@@ -178,18 +184,46 @@ test "the menu, and help that names every key" {
     var s: Shown = .init(80, 24);
     defer s.e.deinit();
     try testing.expect(try s.key(' '));
-    try testing.expect(s.has("e  ROM browser") and s.has("q  quit"));
+    try testing.expect(s.has("e  explore ROMs") and s.has(":  command") and s.has("q  quit"));
     try testing.expect(try s.key('?'));
-    for ([_][]const u8{ "e        ROM browser", "Space c  controls", "Space    menu", "Ctrl-C   quit (twice)" }) |want| try testing.expect(s.has(want));
+    for ([_][]const u8{ "e        explore ROMs", "Space c  controls", "Space    menu", "Ctrl-C   quit (twice)" }) |want| try testing.expect(s.has(want));
     try testing.expect(try s.key('x'));
     try testing.expect(!s.has("Space c"));
+
+    s.e.cfg.browser = false;
+    try testing.expect(try s.drawn());
+    try testing.expect(s.has("?: help  Space: menu") and !s.has("explore ROMs"));
+    try testing.expect(try s.key('?'));
+    try testing.expect(s.has("Space c  controls") and !s.has("explore ROMs"));
+}
+
+test "the prompt lies over it, or on the status line of a small window" {
+    var s: Shown = .init(60, 24);
+    defer s.e.deinit();
+    var p: Palette = .init(testing.allocator, .{ .os = .linux });
+    defer p.deinit();
+    p.open();
+    for ("spa") |c| _ = try p.handle(.{ .key = .char(c) });
+    var v = s.m.view();
+    v.palette = &p;
+    try s.screen.feed((try s.e.draw(v)).?);
+    try testing.expect(s.has("spawn  ") and s.has("│ :spa ") and s.has("e: explore ROMs"));
+    try testing.expectEqual(null, try s.e.draw(v));
+    s.e.resize(.{ .cols = 60, .rows = 3, .px_w = 0, .px_h = 0 });
+    s.screen = .init(60, 3);
+    try s.screen.feed((try s.e.draw(v)).?);
+    try testing.expect(s.has(" :spa ") and !s.has("explore ROMs"));
+    for ([_][2]u16{ .{ 60, 1 }, .{ 1, 1 }, .{ 0, 0 } }) |size| {
+        s.e.resize(.{ .cols = size[0], .rows = size[1], .px_w = 0, .px_h = 0 });
+        _ = try s.e.draw(v);
+    }
 }
 
 test "windows too small for a box, or for anything" {
     var s: Shown = .init(60, 3);
     defer s.e.deinit();
     try testing.expect(try s.key('?'));
-    try testing.expect(s.has("Help needs a bigger window") or s.has("ROM browser"));
+    try testing.expect(s.has("Help needs a bigger window") or s.has("explore ROMs"));
     for ([_][2]u16{ .{ 60, 1 }, .{ 1, 1 }, .{ 0, 0 } }) |size| {
         s.e.resize(.{ .cols = size[0], .rows = size[1], .px_w = 0, .px_h = 0 });
         _ = try s.e.draw(s.m.view());

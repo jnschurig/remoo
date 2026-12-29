@@ -428,7 +428,7 @@ fn startInstall(r: *Roms) Allocator.Error!void {
         .busy => {
             log.info("install of {s} not started: a cancelled one is still ending", .{pl.core});
             r.dropPendingLaunch();
-            r.browser.setNotice("A cancelled install is still ending; try again in a moment", Io.Clock.awake.now(r.io).nanoseconds);
+            r.browser.setNotice(.warning, "A cancelled install is still ending; try again in a moment", Io.Clock.awake.now(r.io).nanoseconds);
             r.dirty = true;
         },
     }
@@ -453,7 +453,7 @@ fn cancelInstall(r: *Roms, t: i96) void {
     const pl = r.pending_launch orelse return;
     log.info("install of {s} cancelled; {f} not launched", .{ pl.core, text.escaped(pl.rom) });
     r.dropPendingLaunch();
-    r.browser.setNotice("Install cancelled", t);
+    r.browser.setNotice(.info, "Install cancelled", t);
     r.dirty = true;
 }
 
@@ -523,7 +523,7 @@ fn pollReader(r: *Roms, t: i96) Allocator.Error!void {
                 if (listing.truncated) " (truncated)" else "", @divTrunc(t - r.read_since, ns_per_ms),
             });
             if (r.startup.active()) _ = try r.startupEvent(.done, t);
-            try r.browser.listingReady(listing, &r.fx);
+            try r.browser.listingReady(listing, t, &r.fx);
         },
         .failed => |err| {
             if (r.startup.active()) {
@@ -562,7 +562,7 @@ fn startupEvent(r: *Roms, ev: Startup.Event, t: i96) Allocator.Error!bool {
                     msg.set("Stopped reading {s}{s}; showing the working directory", .{ what, dir });
                 },
             }
-            r.browser.setNotice(msg.message(), t);
+            r.browser.setNotice(.warning, msg.message(), t);
             try r.browser.open(r.cfg.cwd, .first, t, &r.fx);
         },
         .give_up => {

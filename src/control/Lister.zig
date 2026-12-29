@@ -5,6 +5,7 @@ const Pinned = @import("../Pinned.zig");
 const dirs = @import("../fs/dirs.zig");
 const text = @import("../term/text.zig");
 const client = @import("client.zig");
+const proto = @import("proto.zig");
 const registry = @import("registry.zig");
 const rundir = @import("rundir.zig");
 
@@ -29,13 +30,24 @@ pub const Outcome = union(enum) {
 
 pub const Ended = struct { id: registry.Id, outcome: Outcome };
 
+pub const Toggle = union(enum) {
+    paused,
+    resumed,
+    gone,
+    refused: text.Message(256),
+    no_answer,
+};
+
+pub const Toggled = struct { id: registry.Id, outcome: Toggle };
+
 gpa: Allocator,
 io: Io,
 env: ?dirs.Env,
 timeout: Io.Duration = .fromMilliseconds(400),
-end_timeout: Io.Duration = .fromSeconds(2),
+answer_timeout: Io.Duration = .fromSeconds(2),
 listing: Task(ListJob) = .{},
 ending: Task(EndJob) = .{},
+toggling: Task(ToggleJob) = .{},
 
 pub fn init(gpa: Allocator, io: Io, env: ?dirs.Env) Lister {
     return .{ .gpa = gpa, .io = io, .env = env };
@@ -47,11 +59,12 @@ pub fn deinit(l: *Lister) void {
         .failed => {},
     };
     if (l.ending.finish()) |job| job.arena.deinit();
+    if (l.toggling.finish()) |job| job.arena.deinit();
     l.* = undefined;
 }
 
 pub fn working(l: *const Lister) bool {
-    return l.listing.busy or l.ending.busy;
+    return l.listing.busy or l.ending.busy or l.toggling.busy;
 }
 
 pub fn list(l: *Lister) void {
@@ -69,12 +82,27 @@ pub fn end(l: *Lister, meta: *const registry.Metadata, force: bool) Allocator.Er
     var arena: std.heap.ArenaAllocator = .init(l.gpa);
     errdefer arena.deinit();
     const own = try meta.dupe(arena.allocator());
-    l.ending.start(.{ .gpa = l.gpa, .arena = arena, .meta = own, .force = force, .timeout = l.end_timeout });
+    l.ending.start(.{ .gpa = l.gpa, .arena = arena, .meta = own, .force = force, .timeout = l.answer_timeout });
     return true;
 }
 
 pub fn takeEnded(l: *Lister) ?Ended {
     const job = l.ending.take() orelse return null;
+    defer job.arena.deinit();
+    return .{ .id = job.meta.id[0..registry.id_len].*, .outcome = job.result };
+}
+
+pub fn togglePause(l: *Lister, meta: *const registry.Metadata) Allocator.Error!bool {
+    if (l.toggling.busy) return false;
+    var arena: std.heap.ArenaAllocator = .init(l.gpa);
+    errdefer arena.deinit();
+    const own = try meta.dupe(arena.allocator());
+    l.toggling.start(.{ .gpa = l.gpa, .arena = arena, .meta = own, .timeout = l.answer_timeout });
+    return true;
+}
+
+pub fn takeToggled(l: *Lister) ?Toggled {
+    const job = l.toggling.take() orelse return null;
     defer job.arena.deinit();
     return .{ .id = job.meta.id[0..registry.id_len].*, .outcome = job.result };
 }
@@ -197,6 +225,55 @@ const EndJob = struct {
     }
 };
 
+const ToggleJob = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    meta: registry.Metadata,
+    timeout: Io.Duration,
+    result: Toggle = undefined,
+
+    fn noThread(j: *ToggleJob) void {
+        j.result = .no_answer;
+    }
+
+    fn work(j: *ToggleJob) void {
+        j.result = j.toggle() catch |err| switch (err) {
+            error.Disconnected, error.ConnectionRefused, error.FileNotFound => .gone,
+            else => failed: {
+                log.warn("instance {s} doesn't pause or resume: {t}", .{ j.meta.id, err });
+                break :failed .no_answer;
+            },
+        };
+    }
+
+    fn toggle(j: *ToggleJob) client.Conn.OpenError!Toggle {
+        const arena = j.arena.allocator();
+        var c: client.Conn = try .open(j.gpa, &j.meta, j.timeout);
+        defer c.close();
+        const info = switch (try c.call(.info, arena, .{})) {
+            .ok => |i| i,
+            .failed => |f| return refused(f),
+        };
+        return switch (info.toggled()) {
+            .pause => |a| switch (try c.call(.pause, arena, a)) {
+                .ok => .paused,
+                .failed => |f| refused(f),
+            },
+            .@"resume" => |a| switch (try c.call(.@"resume", arena, a)) {
+                .ok => .resumed,
+                .failed => |f| refused(f),
+            },
+            else => unreachable,
+        };
+    }
+
+    fn refused(f: proto.Refusal) Toggle {
+        var why: Toggle = .{ .refused = .{} };
+        why.refused.set("{s}", .{f.message});
+        return why;
+    }
+};
+
 const testing = std.testing;
 const wait = @import("../testing/wait.zig");
 const logs = @import("../testing/logs.zig");
@@ -223,7 +300,7 @@ test "sessions are listed and ended off the caller's thread; one that others sho
     var l: Lister = .init(testing.allocator, testing.io, in.env());
     defer l.deinit();
     l.timeout = wait.default_timeout;
-    l.end_timeout = wait.default_timeout;
+    l.answer_timeout = wait.default_timeout;
 
     var got = (try listed(&l)).listing;
     defer got.deinit();
@@ -246,6 +323,59 @@ test "sessions are listed and ended off the caller's thread; one that others sho
     var none = (try listed(&l)).listing;
     defer none.deinit();
     try testing.expectEqual(0, none.items.len);
+}
+
+fn toggled(l: *Lister, meta: *const registry.Metadata) !Toggle {
+    try testing.expect(try l.togglePause(meta));
+    const d: wait.Deadline = .start(testing.io, "a session's answer");
+    while (true) : (try d.tick()) return (l.takeToggled() orelse continue).outcome;
+}
+
+test "a session is paused and resumed without attaching, also under a panel, where the pause shows" {
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    _ = try in.start(&.{ "--playable", "--rom", rom, "--speed", "1" });
+    var l: Lister = .init(testing.allocator, testing.io, in.env());
+    defer l.deinit();
+    l.timeout = wait.default_timeout;
+    l.answer_timeout = wait.default_timeout;
+    var got = (try listed(&l)).listing;
+    defer got.deinit();
+    const meta = got.items[0].meta;
+    try testing.expect(!got.items[0].state.info.staysPaused());
+
+    try testing.expectEqual(Toggle.paused, try toggled(&l, meta));
+    try testing.expectEqual(Toggle.resumed, try toggled(&l, meta));
+
+    var other: ControlClient = try .remote(meta.socket);
+    defer other.close();
+    try testing.expectEqual(Toggle.paused, try toggled(&l, meta));
+    try other.send("{\"id\":0,\"cmd\":\"step\",\"n\":1000000}\n");
+    const stepping: wait.Deadline = .start(testing.io, "the step to begin");
+    while (true) : (try stepping.tick()) {
+        var now = (try listed(&l)).listing;
+        defer now.deinit();
+        if (now.items[0].state.info.stepping.?) break;
+    }
+    try testing.expectEqual(Toggle.paused, try toggled(&l, meta));
+    try testing.expect(std.mem.find(u8, (try other.line()).?, "the game was paused again") != null);
+    try testing.expectEqual(Toggle.resumed, try toggled(&l, meta));
+    try other.send("{\"id\":1,\"cmd\":\"join\"}\n");
+    _ = try other.line();
+    try other.send("{\"id\":2,\"cmd\":\"panel\",\"open\":true}\n");
+    _ = try other.line();
+    for ([_]Toggle{ .paused, .resumed }) |want| {
+        try testing.expectEqual(want, try toggled(&l, meta));
+        var now = (try listed(&l)).listing;
+        defer now.deinit();
+        const info = now.items[0].state.info;
+        try testing.expect(info.covered and info.paused);
+        try testing.expectEqual(want == .paused, info.staysPaused());
+    }
+    in.killAll();
+    try in.waitForNone();
+    try testing.expectEqual(Toggle.gone, try toggled(&l, meta));
 }
 
 test "without a usable runtime directory the list says why; one still being made is dropped" {

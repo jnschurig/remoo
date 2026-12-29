@@ -186,6 +186,25 @@ pub fn escapedWidth(s: []const u8, opts: EscapeOptions) usize {
     return n;
 }
 
+pub fn escapedFit(s: []const u8, max_cells: usize, opts: EscapeOptions) usize {
+    var i: usize = 0;
+    var n: usize = 0;
+    while (i < s.len) {
+        const u = escUnitAt(s, i, opts.wtf8);
+        if (i > 0 and n + u.cells > max_cells) break;
+        i += u.len;
+        n += u.cells;
+    }
+    return i;
+}
+
+pub fn wrapFit(s: []const u8, max_cells: usize) usize {
+    const n = escapedFit(s, max_cells, .{});
+    if (n == s.len) return n;
+    const space = std.mem.findScalarLast(u8, s[0..n], ' ') orelse return n;
+    return if (space >= n / 2) space + 1 else n;
+}
+
 fn writeEscapedRange(w: *std.Io.Writer, s: []const u8, start: usize, end: usize, opts: EscapeOptions) std.Io.Writer.Error!void {
     var i = start;
     var dim = false;
@@ -345,6 +364,17 @@ test "escape: each class" {
     try testing.expectEqualStrings("a\\u{202E}b\\u{2066}", esc(&buf, "a\u{202E}b\u{2066}", 99, plain));
     try testing.expectEqualStrings("C:\\roms", esc(&buf, "C:\\roms", 99, plain));
     try testing.expectEqualStrings("ドラ🎮é", esc(&buf, "ドラ🎮é", 99, plain));
+}
+
+test "escapedFit: whole units only, and at least one" {
+    try testing.expectEqual(3, escapedFit("abcdef", 3, plain));
+    try testing.expectEqual(6, escapedFit("abcdef", 6, plain));
+    try testing.expectEqual(1, escapedFit("a\x1bb", 2, plain));
+    try testing.expectEqual(2, escapedFit("a\x1bb", 3, plain));
+    try testing.expectEqual("ド".len, escapedFit("ドラ", 3, plain));
+    try testing.expectEqual("e\u{301}".len, escapedFit("e\u{301}x", 1, plain));
+    try testing.expectEqual(1, escapedFit("\x1b[", 1, plain));
+    try testing.expectEqual(0, escapedFit("", 5, plain));
 }
 
 test "escape: lone surrogate in WTF-8, and as plain invalid bytes" {

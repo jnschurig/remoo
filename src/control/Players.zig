@@ -19,7 +19,6 @@ pub const Left = enum { not_joined, others_stay, last_detached, session_ends };
 
 const Client = struct {
     number: u32,
-    order: u64,
     can_play: bool,
     listening: bool = false,
     panel: bool = false,
@@ -32,7 +31,6 @@ stopped: bool,
 stays_paused: bool,
 ending: bool = false,
 clients: [Server.max_clients]?Client = @splat(null),
-joined: u64 = 0,
 
 pub fn init(config: Config) Players {
     return .{ .playable = config.playable, .stopped = config.paused, .stays_paused = config.paused };
@@ -45,8 +43,7 @@ pub fn join(p: *Players, ref: Server.Ref, can_play: bool) error{Ending}!void {
         if (!can_play) cl.held = @splat(@splat(false));
         return;
     }
-    p.joined += 1;
-    p.clients[ref.slot] = .{ .number = ref.number, .order = p.joined, .can_play = can_play };
+    p.clients[ref.slot] = .{ .number = ref.number, .can_play = can_play };
 }
 
 pub fn leave(p: *Players, ref: Server.Ref, end: bool) Left {
@@ -98,6 +95,10 @@ pub fn pause(p: *Players) void {
 
 pub fn unpause(p: *Players) error{Covered}!void {
     if (p.covered()) return error.Covered;
+    p.unpauseUnderPanel();
+}
+
+pub fn unpauseUnderPanel(p: *Players) void {
     p.stopped = false;
     p.stays_paused = false;
 }
@@ -149,15 +150,15 @@ pub fn listen(p: *Players, ref: Server.Ref, on: bool) error{NotJoined}!void {
     cl.listening = on;
 }
 
-pub fn soundOwner(p: *const Players) ?Server.Ref {
-    var owner: ?Server.Ref = null;
-    var latest: u64 = 0;
-    for (p.clients, 0..) |slot, i| if (slot) |cl| {
-        if (!cl.listening or cl.order < latest) continue;
-        latest = cl.order;
-        owner = .{ .slot = @intCast(i), .number = cl.number };
+pub fn listens(p: *const Players, ref: Server.Ref) bool {
+    return p.has(ref) and p.clients[ref.slot].?.listening;
+}
+
+pub fn anyListening(p: *const Players) bool {
+    for (p.clients) |slot| if (slot) |cl| {
+        if (cl.listening) return true;
     };
-    return owner;
+    return false;
 }
 
 fn find(p: *Players, ref: Server.Ref) ?*Client {
@@ -354,6 +355,12 @@ test "an open panel pauses until the last one closes, and resumes only a running
     try p.setPanel(a, true);
     try p.setPanel(a, false);
     try testing.expect(p.paused());
+
+    try p.setPanel(a, true);
+    p.unpauseUnderPanel();
+    try testing.expect(p.paused());
+    try p.setPanel(a, false);
+    try testing.expect(!p.paused());
 }
 
 test "a pause from outside, or TUI mode, outlasts a panel" {
@@ -446,24 +453,20 @@ test "joining again changes whether a client can play, and nothing else" {
     try testing.expectEqual(pressed(&.{}), p.input()[0]);
     try testing.expectError(error.CantPlay, p.setMode(a, .tui));
     try p.join(a, true);
-    try testing.expectEqual(b, p.soundOwner().?);
+    try testing.expect(p.listens(a) and p.listens(b));
     try testing.expect(try p.setMode(a, .tui));
 }
 
-test "sound goes to the client that joined last with sound on, and back when it leaves" {
+test "every client that listens has the sound, whoever else does" {
     var p = try withClients(.{}, &.{ a, b, d });
-    try testing.expectEqual(null, p.soundOwner());
+    try testing.expect(!p.anyListening());
     try p.listen(b, true);
     try p.listen(a, true);
-    try testing.expectEqual(b, p.soundOwner().?);
-    try p.listen(d, true);
-    try testing.expectEqual(d, p.soundOwner().?);
-    _ = p.drop(d);
-    try testing.expectEqual(b, p.soundOwner().?);
-    try p.listen(b, false);
-    try testing.expectEqual(a, p.soundOwner().?);
-    _ = p.leave(a, false);
-    try testing.expectEqual(null, p.soundOwner());
+    try testing.expect(p.listens(a) and p.listens(b) and !p.listens(d));
+    _ = p.drop(b);
+    try testing.expect(p.listens(a) and !p.listens(b) and p.anyListening());
+    try p.listen(a, false);
+    try testing.expect(!p.listens(a) and !p.anyListening());
 }
 
 test "a watch-only session takes no input or mode, and panels don't pause it" {

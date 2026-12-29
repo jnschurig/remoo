@@ -11,6 +11,7 @@ const keyname = @import("../config/keyname.zig");
 const common = @import("../ui/common.zig");
 const effects = @import("../ui/effects.zig");
 const Sync = @import("../control/Sync.zig");
+const Palette = @import("../client/Palette.zig");
 
 const log = std.log.scoped(.input);
 
@@ -63,6 +64,7 @@ pub const Effect = union(enum) {
     end_for_all,
     detach,
     open_controls,
+    open_palette,
     running: common.Running,
     audio: AudioCmd,
     state: StateCmd,
@@ -89,7 +91,7 @@ pub const StateCmd = union(enum) {
 
 pub const Effects = effects.Effects(Effect, map.max_controllers + 16);
 
-pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, slot, named_states, sram, help };
+pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, slot, named_states, sram, command, help };
 
 const Menu = enum { leader, framerate, sync, audio, save, load, quit };
 
@@ -109,10 +111,11 @@ pub const all_items = [_]MenuItem{
     .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
     .{ .key = 's', .label = "save state", .action = .save_menu, .direct = false },
     .{ .key = 'l', .label = "load state", .action = .load_menu, .direct = false },
+    .{ .key = ':', .label = "command", .action = .command },
     .{ .key = 'i', .label = "back to game", .action = .game },
-    .{ .key = 'e', .label = "ROM browser", .action = .browser },
+    .{ .key = 'e', .label = "explore ROMs", .action = .browser },
     .{ .key = 'r', .label = "reset", .action = .reset, .direct = false },
-    .{ .key = 'q', .label = "quit / close", .action = .quit_menu, .direct = false },
+    .{ .key = 'q', .label = "quit / sessions", .action = .quit_menu, .direct = false },
 };
 
 fn menuFor(comptime browser: bool, comptime no_game_item: bool) []const MenuItem {
@@ -138,7 +141,7 @@ const menu_items_watching = blk: {
     var out: [all_items.len]MenuItem = undefined;
     var n: usize = 0;
     for (all_items) |item| switch (item.action) {
-        .toggle_pause, .step, .framerate_menu, .toggle_stats, .audio_menu, .quit_menu => {
+        .toggle_pause, .step, .framerate_menu, .toggle_stats, .audio_menu, .command, .quit_menu => {
             out[n] = item;
             n += 1;
         },
@@ -147,11 +150,18 @@ const menu_items_watching = blk: {
     break :blk out[0..n].*;
 };
 pub const empty_items = [_]MenuItem{
-    .{ .key = 'e', .label = "ROM browser", .action = .browser },
+    .{ .key = 'e', .label = "explore ROMs", .action = .browser },
     .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
+    .{ .key = ':', .label = "command", .action = .command },
     .{ .key = '?', .label = "help", .action = .help },
     .{ .key = 'q', .label = "quit / sessions", .action = .quit_menu, .direct = false },
 };
+
+pub fn emptyItems(browser: bool) []const MenuItem {
+    comptime std.debug.assert(empty_items[0].action == .browser);
+    return if (browser) &empty_items else empty_items[1..];
+}
+
 pub const sync_items = [_]MenuItem{
     .{ .key = '+', .label = "faster", .action = .faster, .direct = false },
     .{ .key = '-', .label = "slower", .action = .slower, .direct = false },
@@ -182,7 +192,7 @@ fn stateItems(comptime sram: []const u8) [11]MenuItem {
     return out;
 }
 const quit_item: MenuItem = .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false };
-const sessions_item: MenuItem = .{ .key = 'b', .label = "session browser", .action = .sessions, .direct = false };
+const sessions_item: MenuItem = .{ .key = 'e', .label = "explore sessions", .action = .sessions, .direct = false };
 pub const quit_items = [_]MenuItem{ quit_item, sessions_item };
 pub const session_items = [_]MenuItem{
     quit_item,
@@ -224,6 +234,7 @@ pub const View = struct {
     watching: bool = false,
     empty: bool = false,
     help: bool = false,
+    palette: ?*const Palette = null,
 };
 
 const max_held = 16;
@@ -244,7 +255,7 @@ rechecking: bool = false,
 watching: bool = false,
 empty: bool = false,
 prompt_buf: [160]u8 = undefined,
-prompt_lines: [4][]const u8 = undefined,
+prompt_lines: [3][]const u8 = undefined,
 
 pub fn init(config: Config) Modes {
     var m: Modes = .{ .config = config, .path = config.path };
@@ -326,6 +337,7 @@ pub fn handle(m: *Modes, input: keys.Input, now: i96, paused: bool, out: *Effect
             log.debug("key: {f}", .{e});
             m.handleKey(e, now, paused, out);
         },
+        .paste => {},
     }
     m.syncButtons(out);
 }
@@ -439,7 +451,7 @@ fn quitItems(m: *const Modes) []const MenuItem {
 }
 
 fn menu(m: *const Modes) []const MenuItem {
-    if (m.empty) return &empty_items;
+    if (m.empty) return emptyItems(m.config.browser);
     if (m.watching) return &menu_items_watching;
     const no_game_item = m.path == .disabled or m.mode == .game;
     if (m.config.browser) return if (no_game_item) &menu_items_browser_disabled else &menu_items_browser;
@@ -447,7 +459,7 @@ fn menu(m: *const Modes) []const MenuItem {
 }
 
 fn directItems(m: *const Modes) []const MenuItem {
-    if (m.empty) return &empty_items;
+    if (m.empty) return emptyItems(m.config.browser);
     if (m.watching) return &menu_items_watching;
     return if (m.config.browser) &menu_items_browser else &menu_items;
 }
@@ -731,6 +743,11 @@ fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
         .volume_up => out.push(.{ .audio = .volume_up }),
         .volume_down => out.push(.{ .audio = .volume_down }),
         .controls => out.push(.open_controls),
+        .command => {
+            m.transient = null;
+            m.releaseAll();
+            out.push(.open_palette);
+        },
         .game => m.enterGame(out),
         .browser => out.push(.open_browser),
         .sessions => out.push(.open_sessions),
@@ -861,6 +878,11 @@ fn openModal(m: *Modes, modal: Modal, out: *Effects) void {
 fn closeModal(m: *Modes, out: *Effects) void {
     m.modal = .none;
     out.push(.layers_changed);
+}
+
+pub fn releaseButtons(m: *Modes, out: *Effects) void {
+    m.releaseAll();
+    m.syncButtons(out);
 }
 
 fn releaseAll(m: *Modes) void {
@@ -1829,7 +1851,7 @@ test "reset: r alone does nothing; Space r asks; Enter resets a running game" {
     try testing.expect(!h.paused);
 }
 
-test "reset: any other key cancels" {
+test "reset: only Enter confirms" {
     var h: Harness = .init(.{ .path = .kitty });
     toTui(&h);
     _ = h.key(press(' '), 10);
@@ -2573,10 +2595,17 @@ test "the empty screen: only what needs no game, and Ctrl-C twice" {
     _ = h.key(press(' '), 9);
     _ = h.key(press('q'), 10);
     try testing.expectEqual(quit_items.len, h.m.view().menu.?.len);
-    try testing.expect(has(h.key(press('b'), 11), .open_sessions));
+    try testing.expect(has(h.key(press('e'), 11), .open_sessions));
     _ = h.key(press(' '), 12);
     _ = h.key(press('q'), 13);
     try testing.expect(hasQuit(h.key(press('q'), 14)));
+
+    var none: Harness = .init(.{ .path = .kitty });
+    none.m.endSession();
+    try testing.expectEqual(0, none.key(press('e'), 0).len);
+    _ = none.key(press(' '), 1);
+    try testing.expect(!menuHas(none.m.view().menu.?, .browser) and menuHas(none.m.view().menu.?, .command));
+    try testing.expectEqual(0, none.key(press('e'), 2).len);
 }
 
 test "the empty screen follows what the terminal says about its keyboard, without a box or a mode" {
@@ -2618,4 +2647,36 @@ test "a ROM that is running already: attach, start another, or cancel, also with
     h.m.askRunning("mario", 2, &h.out);
     try testing.expectEqualStrings("mario is already running in 2 sessions", h.m.view().box.?.lines[0]);
     try testing.expectEqualStrings("a  choose one to attach to", h.m.view().box.?.lines[1]);
+}
+
+test "the prompt: ':' in TUI mode, watching and on the empty screen, and in every menu; in game mode ':' is the game's" {
+    var h: Harness = .init(.{ .path = .kitty });
+    const typed: keys.Event = .{ .key = .{ .char = ';' }, .shifted = ':', .mods = .{ .shift = true } };
+    _ = h.key(press('l'), 0);
+    try testing.expect(!has(h.key(press(':'), 1), .open_palette) and !has(h.key(typed, 2), .open_palette));
+    var fx = h.key(press(' '), 3);
+    try testing.expect(!h.anyDown());
+    fx = h.key(typed, 4);
+    try testing.expect(has(fx, .open_palette) and !Effects.hasTag(fx, .set_mode) and !Effects.hasTag(fx, .engine));
+    try testing.expect(h.m.view().menu == null and h.m.view().mode == .game and !h.paused);
+    toTui(&h);
+    for ([_]keys.Event{ typed, press(':') }) |e| try testing.expect(has(h.key(e, 5), .open_palette));
+    try testing.expectEqual(0, h.key(kind(':', .repeat), 6).len);
+    try testing.expect(h.m.view().mode == .tui and h.paused);
+    _ = h.key(ctrl('c'), 7);
+    _ = h.key(press(':'), 8);
+    try testing.expect(!hasQuit(h.key(ctrl('c'), 9)));
+    _ = h.tickAt(60_000);
+
+    h.m.watch();
+    try testing.expect(has(h.key(press(':'), 60_001), .open_palette));
+    h.m.endSession();
+    try testing.expect(has(h.key(press(':'), 60_002), .open_palette));
+    const legacy: Harness = .init(.{ .path = .legacy });
+    h = legacy;
+    try testing.expect(!has(h.key(press(':'), 0), .open_palette));
+    _ = h.key(press(' '), 1);
+    try testing.expect(has(h.key(press(':'), 2), .open_palette));
+    for ([_][]const MenuItem{ &menu_items, &menu_items_disabled, &menu_items_browser, &menu_items_browser_disabled, &menu_items_watching, &empty_items }) |items|
+        try testing.expect(menuHas(items, .command));
 }

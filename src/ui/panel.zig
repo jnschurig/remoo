@@ -55,6 +55,7 @@ pub const Frame = struct {
     layout: statusline.Layout = statusline.browser_layout,
     icons: statusline.Icons = .ascii,
     panel: ?Rect = null,
+    game_runs: bool = false,
 
     pub fn resize(f: *Frame, cols: u32, rows: u32) void {
         f.cols = cols;
@@ -124,7 +125,7 @@ pub const Frame = struct {
         var s = st;
         s.flag = f.flag;
         s.icons = f.icons;
-        s.game = if (game.len > 0) std.mem.print(&game_buf, "{s} · paused", .{game}) catch game else "";
+        s.game = if (game.len == 0) "" else if (f.game_runs) game else std.mem.print(&game_buf, "{s} · paused", .{game}) catch game;
         var buf: [statusline.max_len]u8 = undefined;
         const row = statusline.format(&buf, s, f.layout, f.cols);
         try statusline.draw(w, f.rows, row, f.basic_color);

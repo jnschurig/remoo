@@ -18,7 +18,7 @@ Game mode can attach to N selected instances and send each input to all of them 
 - Protocol support for group input if a new command is needed.
 
 ## Out of scope
-- Different inputs per instance (scripting handles that via `ctl`).
+- Different inputs per instance (scripting handles that via `temui input <session>`).
 - Groups across machines.
 
 ## Acceptance sketch

@@ -30,6 +30,18 @@ const log = std.log.scoped(.input);
 const Paste = struct {
     bytes: usize = 0,
     matched: u8 = 0,
+    owed: u8 = 0,
+    paid: u8 = 0,
+
+    fn expects(p: *const Paste, b: u8) bool {
+        return b == paste_end[p.matched];
+    }
+
+    fn payOwed(p: *Paste) ?Input {
+        if (p.paid == p.owed) return null;
+        defer p.paid += 1;
+        return .{ .paste = .{ .char = paste_end[p.paid] } };
+    }
 };
 
 pub const Decoder = struct {
@@ -114,24 +126,37 @@ pub const Decoder = struct {
         if (now_ns < dl) return null;
         if (d.paste) |p| {
             log.warn("paste: no end marker after {d} bytes; taking it as ended", .{p.bytes});
-            d.paste = null;
+            d.endPaste();
             return null;
         }
         return d.takeStale();
     }
 
-    fn pasteByte(d: *Decoder, b: u8) void {
+    fn startPaste(d: *Decoder) Input {
+        d.paste = .{};
+        d.utf8_need = 0;
+        return .{ .paste = .start };
+    }
+
+    fn endPaste(d: *Decoder) void {
+        d.paste = null;
+        d.utf8_need = 0;
+    }
+
+    fn pasteByte(d: *Decoder, b: u8) ?Input {
         const p = &d.paste.?;
         p.bytes += 1;
-        if (b == paste_end[p.matched]) {
+        if (p.expects(b)) {
             p.matched += 1;
             if (p.matched == paste_end.len) {
-                log.debug("paste: {d} bytes discarded", .{p.bytes - paste_end.len});
-                d.paste = null;
+                log.debug("paste: {d} bytes", .{p.bytes - paste_end.len});
+                d.endPaste();
             }
-        } else {
-            p.matched = if (b == paste_end[0]) 1 else 0;
+            return null;
         }
+        if (b >= 0x80) return .{ .paste = .{ .char = d.utf8Next(b) orelse return null } };
+        d.utf8_need = 0;
+        return .{ .paste = .{ .char = b } };
     }
 
     fn takeStale(d: *Decoder) ?Input {
@@ -163,9 +188,18 @@ pub const Decoder = struct {
             }
             while (it.rest.len > 0) {
                 const b = it.rest[0];
+                if (d.paste) |*p| {
+                    if (p.payOwed()) |in| return in;
+                    if (p.matched > 0 and !p.expects(b)) {
+                        p.owed = p.matched;
+                        p.paid = 0;
+                        p.matched = 0;
+                        continue;
+                    }
+                }
                 it.rest = it.rest[1..];
                 if (d.paste != null) {
-                    d.pasteByte(b);
+                    if (d.pasteByte(b)) |in| return in;
                     continue;
                 }
                 if (b == 0x03) {
@@ -218,15 +252,19 @@ pub const Decoder = struct {
     }
 
     fn utf8Byte(d: *Decoder, b: u8, alt: bool) ?Input {
+        if (d.utf8_need == 0 or b & 0xc0 != 0x80) d.utf8_alt = alt;
+        var ev: Event = .char(d.utf8Next(b) orelse return null);
+        ev.mods.alt = d.utf8_alt;
+        return d.legacy(.{ .key = ev });
+    }
+
+    fn utf8Next(d: *Decoder, b: u8) ?u21 {
         if (d.utf8_need > 0 and b & 0xc0 == 0x80) {
             d.utf8[d.utf8_len] = b;
             d.utf8_len += 1;
             if (d.utf8_len < d.utf8_need) return null;
             d.utf8_need = 0;
-            const cp = text.decodeCodePoint(d.utf8[0..d.utf8_len]) orelse return null;
-            var ev: Event = .char(cp);
-            ev.mods.alt = d.utf8_alt;
-            return d.legacy(.{ .key = ev });
+            return text.decodeCodePoint(d.utf8[0..d.utf8_len]);
         }
         const n = std.unicode.utf8ByteSequenceLength(b) catch {
             d.utf8_need = 0;
@@ -235,7 +273,6 @@ pub const Decoder = struct {
         d.utf8[0] = b;
         d.utf8_len = 1;
         d.utf8_need = n;
-        d.utf8_alt = alt;
         return null;
     }
 
@@ -256,10 +293,7 @@ pub const Decoder = struct {
             '~' => {
                 const num = parseNum(sub(fields[0], 0)) orelse return null;
                 if (num == 27) return modifyOtherKeys(fields);
-                if (std.mem.eql(u8, params, "200")) {
-                    d.paste = .{};
-                    return null;
-                }
+                if (std.mem.eql(u8, params, "200")) return d.startPaste();
                 if (num == 200 or num == 201) return null;
                 const n = tildeKey(num) orelse return null;
                 return withEventMods(.named(n), fields[1]);
@@ -462,6 +496,7 @@ fn expectInputsEql(want: []const Input, got: []const Input) !void {
         switch (w) {
             .focus => |f| try testing.expect(g == .focus and g.focus == f),
             .key => |k| try testing.expect(g == .key and k.eql(g.key)),
+            .paste => |p| try testing.expect(g == .paste and std.meta.eql(p, g.paste)),
         }
     }
 }
@@ -470,6 +505,7 @@ fn printInput(in: Input) void {
     switch (in) {
         .focus => |f| std.debug.print("  focus {}\n", .{f}),
         .key => |k| std.debug.print("  {f} shifted={?d}\n", .{ k, k.shifted }),
+        .paste => |p| std.debug.print("  paste {any}\n", .{p}),
     }
 }
 
@@ -614,7 +650,7 @@ test "recorded: Ghostty, kitty flags 15" {
         "\x1b[57448;5u\x1b[93;5u\x1b[93;5:3u" ++
         "\x1b[57448;1:3u\x1b[O" ++
         "\x1b[99;5u\x1b[99;5:3u" ++
-        "\x1b[200~printf '\\033[<u' > /dev/ttys008\x1b[201~", &.{
+        "\x1b[200~printf '\\033[<u' > /dev/ttys008\x1b[201~", &[_]Input{
         .{ .focus = true },
         key(ch('e'), none, .press),
         key(ch('e'), none, .release),
@@ -632,7 +668,7 @@ test "recorded: Ghostty, kitty flags 15" {
         .{ .focus = false },
         key(ch('c'), ctrl, .press),
         key(ch('c'), ctrl, .release),
-    });
+    } ++ (comptime pasted(ascii("printf '\\033[<u' > /dev/ttys008"))));
 }
 
 test "recorded: Rex through screen, legacy" {
@@ -831,22 +867,42 @@ test "legacy: a recheck finds the protocol; then kitty mode's rule applies" {
     try testing.expect(d.wantsQuery());
 }
 
-test "paste: discarded in both modes, split at any boundary; a key after it is decoded" {
-    const paste = "\x1b[200~hello q\r\x03\x1d\x1b[A\x1b[201\x1b[20x\x1b[112u" ++ paste_end;
-    try expectDecode(.kitty, "\x1b[101u" ++ paste ++ "\x1b[113u", &.{
-        key(ch('e'), none, .press),
-        key(ch('q'), none, .press),
-    });
-    try expectDecode(.legacy, "e" ++ paste ++ "q", &.{
-        key(ch('e'), none, .press),
-        key(ch('q'), none, .press),
-    });
+fn pasted(comptime chars: []const u21) []const Input {
+    comptime {
+        var out: [chars.len + 1]Input = undefined;
+        out[0] = .{ .paste = .start };
+        for (chars, out[1..]) |c, *o| o.* = .{ .paste = .{ .char = c } };
+        const done = out;
+        return &done;
+    }
+}
+
+fn ascii(comptime s: []const u8) []const u21 {
+    comptime {
+        var out: [s.len]u21 = undefined;
+        for (s, &out) |b, *o| o.* = b;
+        const done = out;
+        return &done;
+    }
+}
+
+test "paste: its own input in both modes, split at any boundary; a key after it is decoded" {
+    const inside = "hello q\r\x03\x1d\x1b[A\x1b[201\x1b[20x\x1b[112u\x1b";
+    const paste = "\x1b[200~" ++ inside ++ paste_end;
+    const e = [_]Input{key(ch('e'), none, .press)};
+    const q = [_]Input{key(ch('q'), none, .press)};
+    try expectDecode(.kitty, "\x1b[101u" ++ paste ++ "\x1b[113u", &e ++ (comptime pasted(ascii(inside))) ++ &q);
+    try expectDecode(.legacy, "e" ++ paste ++ "q", &e ++ (comptime pasted(ascii(inside))) ++ &q);
     var d: Decoder = .init(.kitty);
     d.query = null;
-    var buf: [8]Input = undefined;
-    try testing.expectEqual(0, (try collect(&d, paste, 1, &buf)).len);
+    var buf: [64]Input = undefined;
+    for (try collect(&d, paste, 1, &buf)) |in| try testing.expect(in == .paste);
     try testing.expect(!d.wantsQuery());
     try testing.expectEqual(@as(?Paste, null), d.paste);
+}
+
+test "paste: UTF-8 is decoded, and what isn't UTF-8 is left out" {
+    try expectDecode(.kitty, "\x1b[200~é\xff\xc3x世\xe4\xb8" ++ paste_end ++ "\x1b[113u", (comptime pasted(&.{ 'é', 'x', '世' })) ++ &[_]Input{key(ch('q'), none, .press)});
 }
 
 test "paste: a start marker with no end is ended after 500 ms without a byte" {
@@ -855,12 +911,12 @@ test "paste: a start marker with no end is ended after 500 ms without a byte" {
     const ms = std.time.ns_per_ms;
     var d: Decoder = .init(.kitty);
     d.query = null;
-    var it = d.feed("\x1b[200~abc", 0);
-    try testing.expectEqual(null, it.next());
+    var buf: [8]Input = undefined;
+    try expectInputsEql(comptime pasted(ascii("abc")), feedAll(&d, "\x1b[200~abc", 0, &buf));
     try testing.expectEqual(@as(?i96, 500 * ms), d.deadline());
     for (1..5) |i| {
-        it = d.feed("x\x03", @as(i96, @intCast(i)) * 400 * ms);
-        try testing.expectEqual(null, it.next());
+        const at = @as(i96, @intCast(i)) * 400 * ms;
+        try expectInputsEql(comptime pasted(ascii("x\x03"))[1..], feedAll(&d, "x\x03", at, &buf));
     }
     try testing.expectEqual(@as(?i96, 2100 * ms), d.deadline());
     try testing.expectEqual(null, d.expire(2099 * ms));
@@ -868,12 +924,11 @@ test "paste: a start marker with no end is ended after 500 ms without a byte" {
     try testing.expectEqual(null, d.expire(2100 * ms));
     try testing.expectEqual(@as(?Paste, null), d.paste);
     try testing.expectEqual(@as(?i96, null), d.deadline());
-    it = d.feed("\x1b[113u", 2200 * ms);
+    var it = d.feed("\x1b[113u", 2200 * ms);
     try testing.expectEqual(key(ch('q'), none, .press), it.next().?);
 
     d = .init(.legacy);
-    it = d.feed("\x1b[200~abc", 0);
-    try testing.expectEqual(null, it.next());
+    try expectInputsEql(comptime pasted(ascii("abc")), feedAll(&d, "\x1b[200~abc", 0, &buf));
     it = d.feed("q", 600 * ms);
     try testing.expectEqual(key(ch('q'), none, .press), it.next().?);
 }

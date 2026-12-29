@@ -222,7 +222,7 @@ fn comeAndGo(in: *const Instances, already: usize) !void {
     _ = try s.ok(.step, .{ .n = 20 });
     try waitLs(in, &batch, " 20/50 (40%) ");
 
-    try in.expectRun(&.{ "ctl", "graceful", "speed", "max" }, 0, "speed max\n", "");
+    try in.expectRun(&.{ "speed", "graceful", "max" }, 0, "speed max\n", "");
     {
         var g: Session = try .open(in, graceful);
         defer g.close();
@@ -358,7 +358,7 @@ test "e2e: a player's client that is killed lets go of its button, and the sessi
     const mine = heldAt(&.{.{ .port = 0, .frame = 0, .buttons = .of(&.{.b}) }}, 0, 0);
     const both = heldAt(&.{.{ .port = 0, .frame = 0, .buttons = .of(&.{ .a, .b }) }}, 0, 0);
 
-    var other = try in.spawnPiped(&.{ "ctl", "game", "raw" }, .pipe);
+    var other = try in.spawnPiped(&.{ "raw", "game" }, .pipe);
     defer other.kill(io);
     try other.stdin.?.writeStreamingAll(io, "{\"id\":1,\"cmd\":\"join\"}\n{\"id\":2,\"cmd\":\"hold\",\"port\":0,\"buttons\":[\"a\"]}\n");
     try waitForButtons(&s, both);
@@ -378,18 +378,6 @@ test "e2e: a player's client that is killed lets go of its button, and the sessi
     try in.expectNoFiles();
 }
 
-fn waitForSound(s: *Session, place: proto.Status.SoundPlace) !void {
-    const d: wait.Deadline = .start(testing.io, "the sound to change hands");
-    while (try s.conn.line()) |l| {
-        switch (try proto.parseMessage(s.arena_state.allocator(), l)) {
-            .event => |e| if (e == .status and e.status.sound == place) return,
-            else => {},
-        }
-        if (d.expired()) return error.TestTimeout;
-    }
-    return error.Disconnected;
-}
-
 fn waitForSamples(s: *Session) !u64 {
     const d: wait.Deadline = .start(testing.io, "samples");
     while (try s.conn.line()) |l| {
@@ -402,7 +390,7 @@ fn waitForSamples(s: *Session) !u64 {
     return error.Disconnected;
 }
 
-test "e2e: the sound goes to a second client, and back when that is killed" {
+test "e2e: two clients have the sound at once, and one keeps it when the other is killed" {
     const io = testing.io;
     var in: Instances = try .init();
     defer in.deinit();
@@ -413,17 +401,22 @@ test "e2e: the sound goes to a second client, and back when that is killed" {
     try testing.expectEqual(testcore.sample_rate, (try s.ok(.listen, .{ .on = true })).sample_rate.?);
     const first = try waitForSamples(&s);
 
-    var other = try in.spawnPiped(&.{ "ctl", "game", "raw" }, .pipe);
+    var other = try in.spawnPiped(&.{ "raw", "game" }, .pipe);
     defer other.kill(io);
     try other.stdin.?.writeStreamingAll(io, "{\"id\":1,\"cmd\":\"join\"}\n{\"id\":2,\"cmd\":\"listen\",\"on\":true}\n");
-    try waitForSound(&s, .elsewhere);
+    var second_buf: [64 * 1024]u8 = undefined;
+    var second = other.stdout.?.readerStreaming(io, &second_buf);
+    while (std.mem.find(u8, (try second.interface.takeDelimiter('\n')).?, "\"event\":\"audio\"") == null) {}
+    const together = try waitForSamples(&s);
+    try testing.expect(together > first);
     if (is_windows) other.kill(io) else {
         try killHard(@intCast(other.id.?));
         _ = try other.wait(io);
     }
-    try waitForSound(&s, .here);
-    try testing.expect(try waitForSamples(&s) > first);
-    _ = try s.ok(.leave, .{ .end = true });
+    const d: wait.Deadline = .start(io, "the killed client to be gone");
+    while ((try s.ok(.join, .{})).clients != 1) try d.tick();
+    try testing.expect(try waitForSamples(&s) > together);
+    try testing.expect((try s.ok(.leave, .{ .end = true })).ended);
     while (try s.conn.line()) |_| {}
     try in.expectNoFiles();
 }
@@ -502,7 +495,7 @@ test "e2e: a playable run resumes by itself, and says that it is playable and wh
         _ = try s.ok(.step, .{ .n = 2 });
         try s.kill();
     }
-    const listed = [_][]const u8{ "ctl", "spawn", "--rom", rom, "--paused", "--saves.dir", saves, "--playable", "--kind", "play" };
+    const listed = [_][]const u8{ "spawn", "--rom", rom, "--paused", "--saves.dir", saves, "--playable", "--kind", "play" };
     const spawned = try in.run(&listed);
     defer spawned.deinit();
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, spawned.term);

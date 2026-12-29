@@ -6,7 +6,7 @@ const dirs = @import("fs/dirs.zig");
 const log = @import("log.zig");
 const run = @import("run.zig");
 const detach = @import("control/detach.zig");
-const ctl = @import("control/ctl.zig");
+const command = @import("control/command.zig");
 const ls = @import("control/ls.zig");
 const host = @import("libretro/host.zig");
 const session = @import("term/session.zig");
@@ -20,6 +20,7 @@ const core_resolve = @import("cores/resolve.zig");
 const startup = @import("config/startup.zig");
 const config_lua = @import("config/lua.zig");
 const Opening = @import("client/Opening.zig");
+const Runner = @import("client/Runner.zig");
 const Reader = @import("browse/Reader.zig");
 const config_load = @import("config/load.zig");
 const config_command = @import("config/command.zig");
@@ -43,7 +44,7 @@ fn panicRestoring(msg: []const u8, first_trace_addr: ?usize) noreturn {
 
 pub fn main(init: std.process.Init) !u8 {
     const code = try runCommand(init);
-    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned()) exitWithoutCleanup(code);
+    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned() or Runner.anyOrphaned()) exitWithoutCleanup(code);
     return code;
 }
 
@@ -99,7 +100,7 @@ fn runCommand(init: std.process.Init) !u8 {
     defer session.reraiseTermination();
 
     const logs = switch (opts.command) {
-        .ls, .ctl => opts.log_file != null or opts.set_len > 0,
+        .ls, .control => opts.log_file != null or opts.set_len > 0,
         else => true,
     };
     if (logs) log.init(init.gpa, io, .{
@@ -197,7 +198,7 @@ fn runCommand(init: std.process.Init) !u8 {
             break :blk try saves_import.run(io, arena, &opts.saves, dir, try confirmer(io), stdout, stderr);
         },
         .ls => try ls.run(init.gpa, io, env, opts.json, stdout, stderr),
-        .ctl => try ctl.run(init.arena.allocator(), io, env, &opts.ctl, stdout, stderr),
+        .control => try command.run(init.arena.allocator(), io, env, &opts.control, null, stdout, stderr),
         .core => try coreCommand(init, &opts.core, cores_dir, cfg.cores.buildbot_url, stdout, stderr),
         .run => blk: {
             const arena = init.arena.allocator();
@@ -492,6 +493,10 @@ test {
     _ = @import("client/Sound.zig");
     _ = @import("client/Client.zig");
     _ = @import("client/Player.zig");
+    _ = @import("client/Messages.zig");
+    _ = @import("client/MessagesView.zig");
+    _ = @import("client/Palette.zig");
+    _ = @import("client/Completer.zig");
     _ = @import("client/Empty.zig");
     _ = @import("client/Roms.zig");
     _ = @import("client/Running.zig");
@@ -501,6 +506,7 @@ test {
     _ = @import("control/rundir.zig");
     _ = @import("control/registry.zig");
     _ = @import("control/pick.zig");
+    _ = @import("control/words.zig");
     _ = @import("control/LineBuf.zig");
     _ = @import("control/proto.zig");
     _ = @import("control/InputQueue.zig");
@@ -517,7 +523,7 @@ test {
     _ = @import("control/e2e_test.zig");
     _ = @import("control/process.zig");
     _ = ls;
-    _ = ctl;
+    _ = command;
     _ = detach;
     _ = @import("play/Watchdog.zig");
     _ = @import("play/input_test.zig");
@@ -525,7 +531,9 @@ test {
     _ = @import("play/GameSaves.zig");
     _ = @import("play/Viewer.zig");
     _ = @import("play/Terminal.zig");
+    _ = Runner;
     _ = @import("client/clients_test.zig");
+    _ = @import("client/palette_test.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");
 }

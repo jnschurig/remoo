@@ -326,7 +326,7 @@ fn status(i: *const Instance, to: Server.Ref, now: i96) proto.Status {
         .core_fps = e.pacer.fps,
         .clients = p.count(),
         .panel_elsewhere = p.panelElsewhere(to),
-        .sound = if (p.soundOwner()) |owner| if (std.meta.eql(owner, to)) .here else .elsewhere else null,
+        .sound = if (p.listens(to)) .here else null,
         .saving = if (i.saves.automatic()) |a| .{ .sram = a.sram, .state = a.state, .off = a.off } else null,
         .stats = .{ .frame = e.frame_number, .fps = e.stats().rates(now).emulated_fps, .rebases = e.stats().rebases },
     };
@@ -403,7 +403,7 @@ fn settleSaves(i: *Instance) void {
 }
 
 fn followHook(i: *Instance) void {
-    const wanted = i.players.soundOwner() != null or for (i.watches) |w| {
+    const wanted = i.players.anyListening() or for (i.watches) |w| {
         if (w != null) break true;
     } else false;
     i.engine.after_frame = if (wanted) .{ .ctx = i, .run = afterFrame } else null;
@@ -421,7 +421,7 @@ fn afterFrame(ctx: *anyopaque, ran: Engine.Ran) void {
 fn keepSound(i: *Instance, ran: Engine.Ran) void {
     const e = i.engine;
     if (e.paused() or !e.speed().eql(.normal) or ran.samples.len == 0) return;
-    if (i.players.soundOwner() == null) return;
+    if (!i.players.anyListening()) return;
     if (i.sound.items.len == 0) i.sound_at = ran.position;
     i.sound.appendSlice(i.gpa, ran.samples) catch {
         log.warn("out of memory: {d} samples of sound are lost", .{(i.sound.items.len + ran.samples.len) / 2});
@@ -432,14 +432,16 @@ fn keepSound(i: *Instance, ran: Engine.Ran) void {
 fn sendSound(i: *Instance) void {
     if (i.sound.items.len == 0) return;
     defer i.sound.clearRetainingCapacity();
-    const owner = i.players.soundOwner() orelse return;
     const rate = soundRate() orelse return;
-    i.server.sendSound(owner, .{
+    const sound: proto.Audio = .{
         .frame = i.engine.frame_number,
         .position = i.sound_at,
         .sample_rate = rate,
         .data = .{ .bytes = std.mem.sliceAsBytes(i.sound.items) },
-    }, maxSoundWaiting(rate));
+    };
+    for (i.players.clients, 0..) |slot, n| if (slot) |cl| {
+        if (cl.listening) i.server.sendSound(.{ .slot = @intCast(n), .number = cl.number }, sound, maxSoundWaiting(rate));
+    };
 }
 
 fn maxSoundWaiting(rate: f64) usize {
@@ -544,9 +546,9 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
             i.settleSteps(.running);
             return .{ .ok = .{ .pause = i.at() } };
         },
-        .@"resume" => {
-            i.players.unpause() catch return refuse(.invalid_state, covered_text);
-            e.apply(.@"resume", i.now);
+        .@"resume" => |a| {
+            if (a.under_panel orelse false) i.players.unpauseUnderPanel() else i.players.unpause() catch return refuse(.invalid_state, covered_text);
+            if (!i.players.covered()) e.apply(.@"resume", i.now);
             i.settleSteps(.running);
             return .{ .ok = .{ .@"resume" = i.at() } };
         },
@@ -936,6 +938,8 @@ fn info(i: *Instance, arena: Allocator, from: Server.Ref) Allocator.Error!proto.
         .aspect_ratio = e.aspect(),
         .core_fps = e.pacer.fps,
         .clients = i.players.count(),
+        .stopped = if (i.players.covered()) i.players.stopped else e.paused(),
+        .stepping = e.pacer.step_credit > 0,
     };
 }
 
@@ -1170,6 +1174,8 @@ test "info" {
         .progress = 0.25,
         .paused = true,
         .covered = false,
+        .stopped = true,
+        .stepping = false,
         .speed = .{ .value = .normal },
         .fps = got.fps,
         .uptime = got.uptime,
@@ -1257,6 +1263,33 @@ test "steps of two clients follow each other" {
     try f.beginStep(&a, "{\"id\":1,\"cmd\":\"step\",\"n\":10}");
     try b.ask("{\"id\":2,\"cmd\":\"step\",\"n\":3}", "{\"id\":2,\"ok\":true,\"result\":{\"frame\":13}}");
     try a.expect("{\"id\":1,\"ok\":true,\"result\":{\"frame\":1");
+}
+
+test "pausing under a panel: info tells it from the panel's own pause, and resume needs under_panel" {
+    var f: Fixture = undefined;
+    try f.init(.{ .playable = true, .paused = false });
+    defer f.deinit();
+    var a = try joined(&f);
+    defer a.close();
+    var c = try f.client();
+    defer c.close();
+    f.ticking = false;
+    try a.send("{\"id\":1,\"cmd\":\"panel\",\"open\":true}\n");
+    try a.expect("\"paused\":true");
+    try c.send("{\"id\":1,\"cmd\":\"info\"}\n");
+    try c.expect("\"stopped\":false");
+    try c.send("{\"id\":2,\"cmd\":\"pause\"}\n");
+    try c.expect("\"ok\":true");
+    try c.send("{\"id\":3,\"cmd\":\"info\"}\n");
+    try c.expect("\"stopped\":true");
+    try c.send("{\"id\":4,\"cmd\":\"resume\"}\n");
+    try c.expect(covered_text);
+    try c.send("{\"id\":5,\"cmd\":\"resume\",\"under_panel\":true}\n");
+    try c.expect("\"ok\":true");
+    try testing.expect(f.engine.paused());
+    try a.send("{\"id\":2,\"cmd\":\"panel\",\"open\":false}\n");
+    try a.expect("\"paused\":false");
+    try testing.expect(!f.engine.paused());
 }
 
 test "a step cut short says so: by a pause, a resume, the end" {
@@ -1849,7 +1882,7 @@ test "listen: a client that never reads loses sound, and the game goes on" {
     }
 }
 
-test "listen: the sound goes to the client that joined last, and back when it is gone" {
+test "listen: each client that listens gets every sample, and goes on when another is gone" {
     var f: Fixture = undefined;
     try f.init(.{ .playable = true, .paused = false });
     defer f.deinit();
@@ -1868,13 +1901,13 @@ test "listen: the sound goes to the client that joined last, and back when it is
     var rb: AudioReader = .{ .c = &b };
     defer rb.deinit();
     try runDue(&f);
-    try testing.expectEqual(first, (try rb.next()).position);
+    const both = try ra.next();
+    try testing.expectEqual(first, both.position);
+    try testing.expectEqualDeep(both, try rb.next());
     b.close();
     try waitForPlayers(&f, 1);
-    const gone_at = f.engine.sound_position;
-    try testing.expect(gone_at > first);
     try runDue(&f);
-    try testing.expectEqual(gone_at, (try ra.next()).position);
+    try testing.expectEqual(AudioReader.end(both), (try ra.next()).position);
 }
 
 test "a watch-only session can be joined, but not played" {

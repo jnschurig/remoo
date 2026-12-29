@@ -530,7 +530,7 @@ test "a paused session shows its picture at once, and stays paused" {
     defer in.deinit();
     defer in.killAll();
     const id = try in.start(&.{ "--playable", "--rom", rom, "--paused" });
-    try in.expectCtl(&.{ "step", "3" }, 0, "3");
+    try in.expectCommand(&.{ "step", "3" }, 0, "3");
     var entries = try in.list();
     defer entries.deinit();
     try testing.expectEqualStrings(&id, entries.entries[0].meta.id);

@@ -299,7 +299,7 @@ const Session = struct {
     }
 
     fn end(s: *const Session) void {
-        _ = s.temui(&.{ "ctl", s.id, "kill", "--force" }) catch |err| std.log.warn("cannot end session {s}: {t}", .{ s.id, err });
+        _ = s.temui(&.{ "kill", s.id, "--force" }) catch |err| std.log.warn("cannot end session {s}: {t}", .{ s.id, err });
     }
 
     fn temui(s: *const Session, args: []const []const u8) ![]const u8 {

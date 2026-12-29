@@ -282,7 +282,7 @@ fn writeKeyQuoted(k: keys.Key, w: *Writer) Writer.Error!void {
 pub fn handle(s: *Screen, input: keys.Input, out: *Effects) void {
     if (!s.is_open) return;
     const e = switch (input) {
-        .focus => return,
+        .focus, .paste => return,
         .key => |e| e,
     };
     if (e.kind == .release) return;

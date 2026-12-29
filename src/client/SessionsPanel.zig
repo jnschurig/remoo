@@ -12,6 +12,7 @@ const Lister = @import("../control/Lister.zig");
 const registry = @import("../control/registry.zig");
 const client = @import("../control/client.zig");
 const SameSaves = @import("../control/SameSaves.zig");
+const Messages = @import("Messages.zig");
 const Player = @import("Player.zig");
 
 const SessionsPanel = @This();
@@ -101,10 +102,21 @@ pub fn handle(p: *SessionsPanel, in: keys.Input) Allocator.Error!Did {
     return p.apply();
 }
 
-pub fn tick(p: *SessionsPanel, now: i96) Allocator.Error!void {
+pub fn tick(p: *SessionsPanel, messages: *Messages, now: i96) Allocator.Error!void {
     p.fx.clear();
     if (p.lister.takeEnded()) |ended| {
-        if (p.isOpen()) p.list.ended(ended, &p.fx);
+        if (p.isOpen()) {
+            p.list.ended(ended, &p.fx);
+            if (ended.outcome != .in_use) try messages.notice(switch (ended.outcome) {
+                .ended, .gone => .info,
+                .no_answer => .warning,
+                .refused, .in_use => .err,
+            }, p.list.message().?);
+        }
+        p.next_at = now;
+    }
+    if (p.lister.takeToggled()) |toggled| {
+        if (p.isOpen()) p.list.toggled(toggled, &p.fx);
         p.next_at = now;
     }
     if (p.lister.takeListing()) |got| switch (got) {
@@ -149,6 +161,7 @@ fn apply(p: *SessionsPanel) Allocator.Error!Did {
         },
         .back_to_game => did.to_game = true,
         .end => |what| if (!try p.lister.end(what.meta, what.force)) p.list.stillEnding(),
+        .toggle_pause => |meta| if (!try p.lister.togglePause(meta)) p.list.stillToggling(),
         .end_here => |how| did.leave = if (how.force) .end_for_all else .end,
         .detach => did.leave = .detach,
         .closed => did.closed = true,

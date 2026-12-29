@@ -1,6 +1,6 @@
 # Item 13 — What a session of its own costs
 
-Roadmap item [13](../roadmap/13-attach-detach-viewer.md). Decisions: [D6](../decisions.md#d6-control-protocol--versioned-ndjson-over-a-local-unix-socket), [D8](../decisions.md#d8-timing-and-speed--decoupled-emulation-and-presentation), [D10](../decisions.md#d10-audio--miniaudio-one-audible-client-per-session). Raw data: [`13-data/`](13-data/).
+Roadmap item [13](../roadmap/13-attach-detach-viewer.md). Decisions: [D6](../decisions.md#d6-control-protocol--versioned-ndjson-over-a-local-unix-socket), [D8](../decisions.md#d8-timing-and-speed--decoupled-emulation-and-presentation), [D10](../decisions.md#d10-audio--miniaudio-played-by-each-client). Raw data: [`13-data/`](13-data/).
 
 ## Summary
 

@@ -29,8 +29,8 @@ pub const Where = enum {
             .audio_menu => "audio menu",
             .state_menu => "state menu",
             .quit_menu => "quit menu",
-            .browser => "browser",
-            .browser_menu => "browser menu",
+            .browser => "ROM explorer",
+            .browser_menu => "ROM explorer menu",
             .search => "search",
             .path_prompt => "path prompt",
         };
@@ -158,18 +158,18 @@ test "conflicts: what each leader shadows" {
     try expectConflicts(",", "");
     try expectConflicts("f1", "");
     try expectConflicts("ctrl-g", "");
-    try expectConflicts("k", "Leader k shadows: b (game); volume up (or ↑) (audio menu); up (browser)");
-    try expectConflicts("q", "Leader q shadows: quit / close (menu); quit temui (quit menu); quit (browser menu)");
-    try expectConflicts("c", "Leader c shadows: controls (menu, browser menu)");
+    try expectConflicts("k", "Leader k shadows: b (game); volume up (or ↑) (audio menu); up (ROM explorer)");
+    try expectConflicts("q", "Leader q shadows: quit / sessions (menu, ROM explorer menu); quit temui (quit menu)");
+    try expectConflicts("c", "Leader c shadows: controls (menu, ROM explorer menu)");
     try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu); export SRAM… (state menu); import SRAM… (state menu)");
-    try expectConflicts("l", "Leader l shadows: a (game); load state (menu); into directory (browser)");
+    try expectConflicts("l", "Leader l shadows: a (game); load state (menu); into directory (ROM explorer)");
     try expectConflicts("1", "Leader 1 shadows: slot 1 (state menu)");
-    try expectConflicts("e", "Leader e shadows: up (game); ROM browser (TUI, menu); named states… (state menu)");
+    try expectConflicts("e", "Leader e shadows: up (game); explore ROMs (TUI, menu); named states… (state menu); explore sessions (quit menu)");
     try expectConflicts("+", "Leader + shadows: faster (game, TUI, framerate menu)");
     try expectConflicts("=", "Leader = shadows: faster (game, TUI, framerate menu)");
-    try expectConflicts("G", "Leader G shadows: select (game); last entry (browser)");
-    try expectConflicts("R", "Leader R shadows: re-read directory (browser, browser menu)");
-    try expectConflicts("ctrl-u", "Leader Ctrl-U shadows: page up (browser); clear (search, path prompt)");
+    try expectConflicts("G", "Leader G shadows: select (game); last entry (ROM explorer)");
+    try expectConflicts("R", "Leader R shadows: re-read directory (ROM explorer, ROM explorer menu)");
+    try expectConflicts("ctrl-u", "Leader Ctrl-U shadows: page up (ROM explorer); clear (search, path prompt)");
     try expectConflicts("ctrl-w", "Leader Ctrl-W shadows: delete a path component (path prompt)");
     for ([_][]const u8{ "ctrl-tab", "ctrl-enter", "ctrl-backspace", "ctrl-esc" }) |k| try expectConflicts(k, "");
 }
@@ -180,5 +180,5 @@ test "conflicts: per system and per controller" {
     _ = all.getPtr(.nes).bind(.{ .port = 1, .button = .a }, .{ .char = ',' });
     try expectConflictsIn(",", &all, "Leader , shadows: controller 2 a (game: nes)");
     _ = all.getPtr(.snes).bind(.{ .port = 1, .button = .b }, .{ .char = 'k' });
-    try expectConflictsIn("k", &all, "Leader k shadows: controller 2 b (game: snes); b (game: nes, gb, retropad); volume up (or ↑) (audio menu); up (browser)");
+    try expectConflictsIn("k", &all, "Leader k shadows: controller 2 b (game: snes); b (game: nes, gb, retropad); volume up (or ↑) (audio menu); up (ROM explorer)");
 }

@@ -29,9 +29,9 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 ## Context
 - D5 — every game is a session in a process of its own, and a pane runs a client that shows one. Rex owns splits, focus, balance and layout.
 - **Closing a pane isn't detaching.** Rex ends the client, and a client whose terminal closes ends its session if it was the last one (D15). So to leave a session running, the plugin must detach it before it closes the pane.
-- Several panes can show one session, each with its own frame rate. The last to attach has the sound.
+- Several panes can show one session, each with its own frame rate. Each plays the sound, unless muted.
 - Automatic saving stops while a session is detached, or while two sessions of one ROM run (D11).
-- D6 — the plugin is a client like any other: it calls the `temui` CLI (`ls --json`, `ctl`, `run --detach`, `attach`) and needs no private API. If it lacks something, add it to the CLI or protocol for everyone.
+- D6 — the plugin is a client like any other: it calls the `temui` CLI (`ls --json`, `spawn`, `attach`, and session commands such as `kill`) and needs no private API. If it lacks something, add it to the CLI or protocol for everyone.
 - D7 — temui draws the frames, in an ordinary terminal pane, with the renderer it already uses in Rex. The plugin never draws them.
 
 ## In scope
@@ -39,7 +39,7 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 - **Session manager block:** a live list of what `temui ls --json` reports, which can stay open as a side pane. Its keys:
   - `n` starts a playable session (`temui run --headless --detach --playable`) and `a` attaches the selected one, each in a new pane, after asking where to split: `h`/`j`/`k`/`l` for left/down/up/right, Enter for right, Esc to cancel.
   - `d` detaches the selected session and closes its pane; the session keeps running.
-  - `x` ends the selected session (`ctl kill`), whose pane then closes by itself. It asks first when the answer is `in_use`.
+  - `x` ends the selected session (`temui kill <session>`), whose pane then closes by itself. It asks first when the answer is `in_use`.
   - `b` balances the splits.
   - Pause and speed keys act on the selected session.
   - Once [32](./32-memory-view.md) is done: a key opens a memory view of the selected session in a split beside it.
@@ -55,7 +55,7 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 ## Acceptance sketch
 - The recheck is done, and the baseline above carries the new date and version.
 - From the session manager alone: start two sessions in splits, detach one (its pane closes, `temui ls` still lists it), attach it again on another side, balance the splits, then kill both.
-- An instance spawned with `temui ctl spawn` appears in the list within a second or two.
+- An instance spawned with `temui spawn` appears in the list within a second or two.
 - A ROM selected in Rex's file browser starts in temui beside it; other files still open in Rex's viewer.
 - Without the plugin, temui behaves the same in Rex as before.
 
@@ -66,7 +66,7 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 
 ## Open questions for the cycle's interview
 - What did the recheck change?
-- How does the plugin detach a client from outside? `ctl` has no command for that: type Space `q` `d` into the pane, or add one to the CLI?
+- How does the plugin detach a client from outside? The command line has no command for that: type Space `q` `d` into the pane, or add one to the CLI?
 - The oldest Rex version to support, and what the plugin does on an older one?
 - How is the plugin tested: on a throwaway Rex server in CI, or by hand with recorded results?
 - Poll `ls --json`, or keep a longer-lived client that streams changes?

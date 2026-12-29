@@ -138,9 +138,15 @@ pub const Event = struct {
     }
 };
 
+pub const Paste = union(enum) {
+    start,
+    char: u21,
+};
+
 pub const Input = union(enum) {
     key: Event,
     focus: bool,
+    paste: Paste,
 };
 
 pub fn lower(c: u21) u21 {
