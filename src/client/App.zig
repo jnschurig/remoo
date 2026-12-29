@@ -17,6 +17,7 @@ const log_mod = @import("../log.zig");
 const detach = @import("../control/detach.zig");
 const Pacer = @import("../play/Pacer.zig");
 const state = @import("../state.zig");
+const command = @import("../control/command.zig");
 const pick = @import("../control/pick.zig");
 const process = @import("../control/process.zig");
 const proto = @import("../control/proto.zig");
@@ -30,6 +31,7 @@ const stdio = @import("../play/stdio.zig");
 const Stats = @import("../play/Stats.zig");
 const Sound = @import("Sound.zig");
 const Client = @import("Client.zig");
+const Commands = @import("Commands.zig");
 const Empty = @import("Empty.zig");
 const Farewell = @import("Farewell.zig");
 const launch = @import("launch.zig");
@@ -591,7 +593,10 @@ fn logOf(a: *const App, s: *const Shown) launch.Log {
 fn goesOn(a: *App, closed: Closed) !bool {
     const s = if (a.shown) |*s| s else return false;
     const how: ?Player.Leave = if (s.leaving) |l| l.how else null;
-    if (a.next == null and (a.roms == null or how == .quit)) return false;
+    if (a.next == null and (how == .quit or a.roms == null and !a.player.commands.willAttach())) {
+        if (a.player.commands.doing) |known| log.info("command {d} done: {t}", .{ known.entry, closed });
+        return false;
+    }
 
     var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
     defer arena_state.deinit();
@@ -600,6 +605,8 @@ fn goesOn(a: *App, closed: Closed) !bool {
     const name = try arena.dupe(u8, Io.Dir.path.stem(s.meta.rom));
     const id = s.id();
     const pid = s.held.pid;
+    const meta = try s.meta.dupe(arena);
+    const last_frame = s.last_frame;
     a.unshow();
     a.player.end();
     if (a.roms) |roms| try roms.unloaded();
@@ -610,10 +617,19 @@ fn goesOn(a: *App, closed: Closed) !bool {
     } else if (pid != null) a.logging.nth += 1;
     const now = a.clock.now();
     const switching = a.next != null and a.next.? == .attach and closed == .detached;
-    if (switching) {
+    const ended = if (said.text.len > 0) std.mem.trim(u8, said.text["temui: ".len..], "\n") else null;
+    const doing = if (a.player.commands.doing) |known| known.name else null;
+    if (doing != null and a.next == null) {
+        const kills = doing.? == .control;
+        a.panels.closeMessages();
+        try a.player.conclude(null, said.code == 0, ended orelse if (kills)
+            try arena.print("killed at frame {d}", .{last_frame})
+        else
+            try arena.print("Ended {s}", .{name}), &meta, now);
+    } else if (switching) {
         app_log.info("detached from {s}; it keeps running", .{id});
-    } else if (said.text.len > 0) {
-        try a.player.showNotice(if (said.code == 0) .info else .err, std.mem.trim(u8, said.text["temui: ".len..], "\n"), now);
+    } else if (ended) |why| {
+        try a.player.showNotice(if (said.code == 0) .info else .err, why, now);
     } else if (a.next == null) try a.player.showNotice(.info, try arena.print("Ended {s}", .{name}), now);
     const next = a.next orelse return true;
     a.next = null;
@@ -624,13 +640,21 @@ fn goesOn(a: *App, closed: Closed) !bool {
     return true;
 }
 
-fn switchTo(a: *App, t: SessionsPanel.Target) !?Closed {
+fn perform(a: *App, order: Commands.Order, now: i96) !?Closed {
+    return switch (order) {
+        .attach => |t| a.switchTo(t, .detach),
+        .detach => a.startLeaving(.detach, now),
+        .kill => |k| a.startLeaving(if (k.force) .end_for_all else .end, now),
+    };
+}
+
+fn switchTo(a: *App, t: SessionsPanel.Target, how: Player.Leave) !?Closed {
     if (a.shown == null) {
         try a.attachTo(t);
         return null;
     }
     a.next = .{ .attach = t };
-    return a.startLeaving(if (a.panels.sessions.only != null) .quit else .detach, a.clock.now());
+    return a.startLeaving(how, a.clock.now());
 }
 
 fn attachRunning(a: *App, l: Roms.Launch) !?Closed {
@@ -685,11 +709,19 @@ fn attachTo(a: *App, t: SessionsPanel.Target) !void {
         target.deinit();
         if (err == error.OutOfMemory or a.roms == null) return err;
         defer a.diag.* = .{};
-        return a.player.showNotice(.err, a.diag.message(), a.clock.now());
+        const now = a.clock.now();
+        if (a.player.commands.isSwitching()) return a.player.conclude(null, false, a.diag.message(), null, now);
+        return a.player.showNotice(.err, a.diag.message(), now);
     };
     app_log.info("attached to {s}", .{target.meta.id});
     if (a.roms) |roms| try roms.launched(target.meta.rom);
     a.playing();
+    if (!a.player.commands.isSwitching()) return;
+    a.panels.closeMessages();
+    const meta = &a.shown.?.meta;
+    const said = try a.gpa.print("attached to {f}", .{pick.Which{ .meta = meta }});
+    defer a.gpa.free(said);
+    try a.player.conclude(a.remote(), true, said, meta, a.clock.now());
 }
 
 fn launchOver(a: *App, l: Roms.Launch) !?Closed {
@@ -752,11 +784,17 @@ fn turn(a: *App) !?Closed {
     }
     if (a.mayLeave()) if (a.roms) |roms| if (roms.takeLaunch()) |l| if (try a.launchOver(l)) |closed| return closed;
     if (a.mayLeave()) if (a.roms) |roms| if (roms.takeAttach()) |l| if (try a.attachRunning(l)) |closed| return closed;
-    if (a.mayLeave()) if (a.panels.sessions.takeTarget()) |t| if (try a.switchTo(t)) |closed| return closed;
+    if (a.mayLeave()) if (a.panels.sessions.takeTarget()) |t| if (try a.switchTo(t, if (a.panels.sessions.only != null) .quit else .detach)) |closed| return closed;
     if (a.asksAgain()) if (try a.playOrAsk()) |closed| return closed;
     const now = a.clock.now();
     if (a.shown) |*s| if (try a.follow(s, now)) |closed| return closed;
-    while (a.player.nextEarly(a.remote())) |in| if (try a.key(in, now)) |closed| return closed;
+    while (true) {
+        while (a.player.nextEarly(a.remote())) |in| if (try a.key(in, now)) |closed| return closed;
+        if (!a.mayLeave() or !a.player.commands.hasOrder()) break;
+        const here = if (a.shown) |*s| s.id() else null;
+        const order = try a.player.nextOrder(a.remote(), here, now) orelse continue;
+        if (try a.perform(order, now)) |closed| return closed;
+    }
     a.draw(now) catch |err| {
         a.diag.set("drawing failed: {t}", .{err});
         return err;
@@ -936,9 +974,11 @@ fn feedKeys(a: *App, wake: Events.Wake, t: i96) !?Closed {
 
 fn key(a: *App, in: keys.Input, t: i96) !?Closed {
     if (a.shown) |*s| if (s.leaving != null) {
-        if (in != .key or !in.key.isCtrlC() or in.key.kind != .press) return null;
-        log.info("Ctrl-C: not waiting for the session any longer", .{});
-        return a.stopWaiting(s);
+        if (in == .key and in.key.isCtrlC() and in.key.kind == .press) {
+            log.info("Ctrl-C: not waiting for the session any longer", .{});
+            return a.stopWaiting(s);
+        }
+        if (a.player.commands.doing == null) return null;
     };
     return a.act(try a.player.handle(a.remote(), in, t), t);
 }
@@ -955,6 +995,7 @@ fn act(a: *App, o: Player.Outcome, t: i96) !?Closed {
         a.audio_level = level;
         a.store.setAudio(level, t);
     };
+    if (s.leaving != null) return null;
     return if (o.leave) |how| a.startLeaving(how, t) else null;
 }
 
@@ -1084,6 +1125,14 @@ fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) Allocator.Error!?Cl
             }
             s.leaving = null;
             a.player.modes.holdNotice(null);
+            if (a.player.commands.doing != null) {
+                const refused: command.Refused = .{ .meta = &s.meta, .action = &.{ .ask = .{ .kill = .{} } }, .refusal = f };
+                const why = try a.gpa.print("{f}", .{refused});
+                defer a.gpa.free(why);
+                try a.player.conclude(&s.client.remote, false, why, &s.meta, now);
+                s.client.picture.viewer.statusChanged();
+                return null;
+            }
             if (f.known() == .in_use) {
                 a.player.askEndForAll(f.viewers orelse 1);
                 return null;

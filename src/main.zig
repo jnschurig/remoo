@@ -532,6 +532,7 @@ test {
     _ = @import("play/Terminal.zig");
     _ = Runner;
     _ = @import("client/clients_test.zig");
+    _ = @import("client/palette_test.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");
 }

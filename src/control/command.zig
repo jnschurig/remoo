@@ -162,18 +162,20 @@ pub fn parse(name: Name, args: []const [:0]const u8) Result {
     return .{ .ok = p.out };
 }
 
+pub const unnamed_session: cli.Error = .{
+    .kind = .invalid_value,
+    .arg = "@<session>",
+    .value = "@",
+    .wants = "an id, the start of an id, a name or a pid",
+};
+
 pub fn parsePalette(arena: Allocator, name: Name, line: []const words.Word) Allocator.Error!Result {
     if (!about.getPtrConst(name).in_palette) return .{ .err = .{ .kind = .command_line_only, .arg = @tagName(name) } };
     const args = try arena.alloc([:0]const u8, line.len);
     for (args, line) |*a, w| a.* = try arena.dupeSentinel(u8, w.value, 0);
     if (line.len > 0 and line[0].at) {
         const session = args[0][1..];
-        if (session.len == 0) return .{ .err = .{
-            .kind = .invalid_value,
-            .arg = "@<session>",
-            .value = args[0],
-            .wants = "an id, the start of an id, a name or a pid",
-        } };
+        if (session.len == 0) return .{ .err = unnamed_session };
         return parseFor(name, session, args[1..]);
     }
     const r = parseFor(name, "", args);

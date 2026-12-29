@@ -3,6 +3,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const pick = @import("../control/pick.zig");
 const proto = @import("../control/proto.zig");
+const registry = @import("../control/registry.zig");
 const keys = @import("../term/keys.zig");
 const map = @import("../controls/map.zig");
 const ControlsHost = @import("../controls/Host.zig");
@@ -84,7 +85,7 @@ pub fn deinit(p: *Player) void {
 }
 
 pub fn begin(p: *Player) void {
-    p.early_len = 0;
+    if (!p.palette.running) p.early_len = 0;
     p.forget();
     p.modes.beginSession();
 }
@@ -237,8 +238,12 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
             p.keep(in);
             return .{};
         }
-        if (p.palette.running) p.early_len = 0;
-        switch (try p.palette.handle(in)) {
+        if (p.commands.isSwitching()) return .{};
+        const waited = p.palette.running;
+        if (waited) p.early_len = 0;
+        const did = try p.palette.handle(in);
+        if (waited and !p.palette.running) try p.commands.cancelAttach(&p.panels.messages);
+        switch (did) {
             .nothing, .closed => return .{},
             .run => |name| return p.run(r, name, now),
             .handoff => {},
@@ -284,26 +289,54 @@ fn finish(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
     while (try p.commands.take(&p.panels.messages)) |taken| {
         var done = taken;
         defer done.deinit();
-        const shown = if (r) |x| x.session.id else null;
-        if (done.awaited and p.palette.running) {
-            if (done.result.is_shown) {
-                try p.refuse("not available yet");
-                continue;
-            }
-            if (!done.result.ok) {
-                try p.refuse(done.result.text);
-                continue;
-            }
-            p.palette.close();
-            if (shown != null and done.isFor(shown.?)) try p.catchUp(r.?, true, now);
-            if (done.isLong()) {
-                p.showMessages(done.entry);
-                continue;
-            }
-        }
-        p.showUnlisted(try done.notice(shown), now);
-        p.fx.push(.layers_changed);
+        try p.settle(r, &done, now);
     }
+}
+
+fn settle(p: *Player, r: ?*Remote, done: *Commands.Finished, now: i96) Allocator.Error!void {
+    const shown = if (r) |x| x.session.id else null;
+    if (done.awaited and p.palette.running) {
+        if (!done.result.ok) return p.refuse(done.result.text);
+        p.palette.close();
+        if (shown != null and done.isFor(shown.?)) try p.catchUp(r.?, true, now);
+        if (done.isLong()) return p.showMessages(done.entry);
+    }
+    p.showUnlisted(try done.notice(shown), now);
+    p.fx.push(.layers_changed);
+}
+
+pub fn nextOrder(p: *Player, r: ?*Remote, shown: ?registry.Id, now: i96) Allocator.Error!?Commands.Order {
+    var order = p.commands.nextOrder();
+    const id: registry.Id = switch (order) {
+        .attach => |*t| t.meta.id[0..registry.id_len].*,
+        .detach => |id| id,
+        .kill => |k| k.id,
+    };
+    const is_shown = shown != null and std.mem.eql(u8, &shown.?, &id);
+    switch (order) {
+        .attach => |*t| {
+            if (!is_shown) return order;
+            defer t.deinit();
+            var buf: [max_notice]u8 = undefined;
+            const said = std.mem.print(&buf, "already showing {f}", .{pick.Which{ .meta = &t.meta }}) catch "already showing it";
+            try p.conclude(r, true, said, &t.meta, now);
+        },
+        .detach => {
+            if (is_shown) return order;
+            try p.conclude(r, true, "that session isn't shown any longer", null, now);
+        },
+        .kill => |k| {
+            if (is_shown) return order;
+            try p.commands.killUnshown(k, now);
+        },
+    }
+    return null;
+}
+
+pub fn conclude(p: *Player, r: ?*Remote, ok: bool, said: []const u8, session: ?*const registry.Metadata, now: i96) Allocator.Error!void {
+    var done = try p.commands.conclude(&p.panels.messages, ok, said, session);
+    defer done.deinit();
+    try p.settle(r, &done, now);
 }
 
 fn catchUp(p: *Player, r: *Remote, again: bool, now: i96) Allocator.Error!void {
@@ -622,6 +655,11 @@ const Rig = struct {
         try f.enter(line);
         const d: wait.Deadline = .start(testing.io, line);
         while (f.p.palette.running or f.p.catching_up != null) : (try d.tick()) try f.pump();
+    }
+
+    fn untilOrder(f: *Rig) !void {
+        const d: wait.Deadline = .start(testing.io, "a command to be handed over");
+        while (!f.p.commands.hasOrder()) : (try d.tick()) try f.pump();
     }
 
     fn asked(f: *const Rig, n: usize) *const Messages.Entry {
@@ -1541,4 +1579,46 @@ test "on the empty screen a command needs a session, and works with one" {
     }
     try testing.expect(!f.p.palette.is_open);
     try testing.expectStringEndsWith(f.p.modes.view().notice.?, " (bot): frame 4");
+}
+
+test "attach, detach and kill of the session shown are handed over, and a session shown no longer is killed by itself" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--paused", "--name", "bot", "--rom", rom });
+    defer f.deinit();
+    try f.until("paused", true);
+    const id = f.r.session.id[0..registry.id_len].*;
+    try f.expectRefused("attach", "attach requires '@<session>'");
+    try f.expectRefused("attach bot", "write 'attach @bot'");
+    try f.expectRefused("attach @", "@<session> must be an id");
+    try f.expectRefused("attach @bot x", "unexpected argument 'x'");
+    try f.expectRefused("attach @gone", "no instance 'gone'");
+    try f.expectRefused("detach @bot", "'detach' takes no session");
+    try f.expectRefused("detach x", "unexpected argument 'x'");
+
+    try f.enter("attach @bot");
+    try f.untilOrder();
+    try testing.expectEqual(null, try f.p.nextOrder(&f.r, id, 0));
+    try testing.expect(!f.p.palette.is_open);
+    try testing.expectStringStartsWith(f.p.modes.view().notice.?, "already showing ");
+
+    try f.enter("attach @bot");
+    _ = try f.key(.named(.escape));
+    try testing.expect(!f.p.commands.willAttach() and !f.p.palette.is_open);
+    try testing.expectEqualStrings("cancelled", f.panels.messages.entries.items[f.panels.messages.entries.items.len - 1].answer());
+
+    try f.enter("detach");
+    try testing.expectEqual(id, (try f.p.nextOrder(&f.r, id, 0)).?.detach);
+    try f.p.conclude(&f.r, true, "detached", null, 0);
+    try f.enter("kill --force");
+    try testing.expectEqual(Commands.Order.Kill{ .id = id, .force = true }, (try f.p.nextOrder(&f.r, id, 0)).?.kill);
+    try f.p.conclude(&f.r, false, "no", null, 0);
+    try testing.expect(f.p.palette.is_open and !f.p.palette.running);
+
+    try f.enter("kill @bot --force");
+    try f.untilOrder();
+    try testing.expectEqual(null, try f.p.nextOrder(&f.r, null, 0));
+    const d: wait.Deadline = .start(testing.io, "the kill");
+    while (f.p.palette.running) : (try d.tick()) _ = try f.p.tick(null, Io.Clock.awake.now(testing.io).nanoseconds);
+    try testing.expectStringEndsWith(f.p.modes.view().notice.?, " (bot): killed at frame 0");
+    try f.in.waitForNone();
 }

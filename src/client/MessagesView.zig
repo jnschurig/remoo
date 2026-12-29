@@ -134,7 +134,7 @@ pub fn open(v: *View, m: *Messages, at: ?Messages.Id) void {
     if (at) |id| m.fold(id, false);
 }
 
-fn close(v: *View) void {
+pub fn close(v: *View) void {
     log.info("messages closed", .{});
     v.is_open = false;
     v.help = false;

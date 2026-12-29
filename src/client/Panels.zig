@@ -142,6 +142,13 @@ pub fn openMessages(p: *Panels, at: ?Messages.Id) void {
     p.redrawAll();
 }
 
+pub fn closeMessages(p: *Panels) void {
+    if (!p.messages_view.is_open) return;
+    p.messages_view.close();
+    p.uncovered = true;
+    p.redrawAll();
+}
+
 pub fn openSessions(p: *Panels, game: []const u8, only: ?SameSaves.Place, now: i96) void {
     p.sessions.open(game, only, now);
     p.redrawAll();
