@@ -71,7 +71,7 @@ const not_saving_icon = "\u{F1643}";
 pub const Audio = union(enum) {
     hidden,
     none,
-    elsewhere,
+    unavailable,
     on: Volume,
 };
 
@@ -203,7 +203,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
         .audio => switch (st.audio) {
             .hidden => {},
             .none => try w.writeAll("no audio"),
-            .elsewhere => try w.writeAll("audio elsewhere"),
+            .unavailable => try w.writeAll("audio unavailable"),
             .on => |a| try w.print("{s}{d}%", .{ if (a.muted) mutePrefix(st.icons) else volumePrefix(st.icons), a.volume }),
         },
         .hint => if (st.message.len > 0) {
@@ -482,8 +482,8 @@ test "a panel open in another terminal, until there is a message" {
     try expectRow(" TUI  Saved slot 3               60.0 fps · 1× ", st, 47);
 }
 
-test "sound that plays in another terminal" {
-    try expectRow(" GAME  audio elsewhere  60.0 fps · 1× ", .{ .mode = .game, .audio = .elsewhere, .stats = steady }, 38);
+test "sound that the session doesn't send here" {
+    try expectRow(" GAME  audio unavailable  60.0 fps · 1× ", .{ .mode = .game, .audio = .unavailable, .stats = steady }, 40);
 }
 
 test "automatic saving: off in red, on in the text's color, and nothing when only SRAM is saved" {

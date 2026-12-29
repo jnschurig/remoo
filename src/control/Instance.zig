@@ -326,7 +326,7 @@ fn status(i: *const Instance, to: Server.Ref, now: i96) proto.Status {
         .core_fps = e.pacer.fps,
         .clients = p.count(),
         .panel_elsewhere = p.panelElsewhere(to),
-        .sound = if (p.soundOwner()) |owner| if (std.meta.eql(owner, to)) .here else .elsewhere else null,
+        .sound = if (p.listens(to)) .here else null,
         .saving = if (i.saves.automatic()) |a| .{ .sram = a.sram, .state = a.state, .off = a.off } else null,
         .stats = .{ .frame = e.frame_number, .fps = e.stats().rates(now).emulated_fps, .rebases = e.stats().rebases },
     };
@@ -403,7 +403,7 @@ fn settleSaves(i: *Instance) void {
 }
 
 fn followHook(i: *Instance) void {
-    const wanted = i.players.soundOwner() != null or for (i.watches) |w| {
+    const wanted = i.players.anyListening() or for (i.watches) |w| {
         if (w != null) break true;
     } else false;
     i.engine.after_frame = if (wanted) .{ .ctx = i, .run = afterFrame } else null;
@@ -421,7 +421,7 @@ fn afterFrame(ctx: *anyopaque, ran: Engine.Ran) void {
 fn keepSound(i: *Instance, ran: Engine.Ran) void {
     const e = i.engine;
     if (e.paused() or !e.speed().eql(.normal) or ran.samples.len == 0) return;
-    if (i.players.soundOwner() == null) return;
+    if (!i.players.anyListening()) return;
     if (i.sound.items.len == 0) i.sound_at = ran.position;
     i.sound.appendSlice(i.gpa, ran.samples) catch {
         log.warn("out of memory: {d} samples of sound are lost", .{(i.sound.items.len + ran.samples.len) / 2});
@@ -432,14 +432,16 @@ fn keepSound(i: *Instance, ran: Engine.Ran) void {
 fn sendSound(i: *Instance) void {
     if (i.sound.items.len == 0) return;
     defer i.sound.clearRetainingCapacity();
-    const owner = i.players.soundOwner() orelse return;
     const rate = soundRate() orelse return;
-    i.server.sendSound(owner, .{
+    const sound: proto.Audio = .{
         .frame = i.engine.frame_number,
         .position = i.sound_at,
         .sample_rate = rate,
         .data = .{ .bytes = std.mem.sliceAsBytes(i.sound.items) },
-    }, maxSoundWaiting(rate));
+    };
+    for (i.players.clients, 0..) |slot, n| if (slot) |cl| {
+        if (cl.listening) i.server.sendSound(.{ .slot = @intCast(n), .number = cl.number }, sound, maxSoundWaiting(rate));
+    };
 }
 
 fn maxSoundWaiting(rate: f64) usize {
@@ -1878,7 +1880,7 @@ test "listen: a client that never reads loses sound, and the game goes on" {
     }
 }
 
-test "listen: the sound goes to the client that joined last, and back when it is gone" {
+test "listen: each client that listens gets every sample, and goes on when another is gone" {
     var f: Fixture = undefined;
     try f.init(.{ .playable = true, .paused = false });
     defer f.deinit();
@@ -1897,13 +1899,13 @@ test "listen: the sound goes to the client that joined last, and back when it is
     var rb: AudioReader = .{ .c = &b };
     defer rb.deinit();
     try runDue(&f);
-    try testing.expectEqual(first, (try rb.next()).position);
+    const both = try ra.next();
+    try testing.expectEqual(first, both.position);
+    try testing.expectEqualDeep(both, try rb.next());
     b.close();
     try waitForPlayers(&f, 1);
-    const gone_at = f.engine.sound_position;
-    try testing.expect(gone_at > first);
     try runDue(&f);
-    try testing.expectEqual(gone_at, (try ra.next()).position);
+    try testing.expectEqual(AudioReader.end(both), (try ra.next()).position);
 }
 
 test "a watch-only session can be joined, but not played" {

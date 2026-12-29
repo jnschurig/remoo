@@ -29,7 +29,7 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 ## Context
 - D5 — every game is a session in a process of its own, and a pane runs a client that shows one. Rex owns splits, focus, balance and layout.
 - **Closing a pane isn't detaching.** Rex ends the client, and a client whose terminal closes ends its session if it was the last one (D15). So to leave a session running, the plugin must detach it before it closes the pane.
-- Several panes can show one session, each with its own frame rate. The last to attach has the sound.
+- Several panes can show one session, each with its own frame rate. Each plays the sound, unless muted.
 - Automatic saving stops while a session is detached, or while two sessions of one ROM run (D11).
 - D6 — the plugin is a client like any other: it calls the `temui` CLI (`ls --json`, `spawn`, `attach`, and session commands such as `kill`) and needs no private API. If it lacks something, add it to the CLI or protocol for everyone.
 - D7 — temui draws the frames, in an ordinary terminal pane, with the renderer it already uses in Rex. The plugin never draws them.

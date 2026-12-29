@@ -150,7 +150,7 @@ temui play testdata/testcore.rom --core zig-out/lib/temui_test_libretro.dylib --
 | `--mode-key <chord>` | The Ctrl chord that switches between game mode and TUI mode (default `ctrl-]`): `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too) |
 | `--option`, `--system-dir`, `--save-dir` | As for `run` |
 
-The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, or `GAME MODE DISABLED` in white on red), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; `audio elsewhere` when another terminal plays it; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
+The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, or `GAME MODE DISABLED` in white on red), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
 
 ### Keys
 
@@ -233,7 +233,7 @@ Attaching and detaching change nothing about the game: a running one goes on run
 | `?` | Help |
 | Esc | Close |
 
-**Several terminals** can show and play one session, each with its own renderer, size and frame rate. The status line then says how many (`2 clients`). A button is down while any of them holds it, and switching between game and TUI mode switches it for all. While one has an explorer or the controls open, the game is paused, and the others say so. The terminal that attached last has the sound; when it leaves, the one before gets it back. Space `q` `x` ends the session for everyone, and asks first.
+**Several terminals** can show and play one session, each with its own renderer, size and frame rate. The status line then says how many (`2 clients`). A button is down while any of them holds it, and switching between game and TUI mode switches it for all. While one has an explorer or the controls open, the game is paused, and the others say so. Each plays the sound, with its own volume and mute; two on one machine are heard slightly apart, so mute one (Space `a` `m`) if that bothers you. Space `q` `x` ends the session for everyone, and asks first.
 
 **Saving.** A detached session is saved once, as you detach it, and then only by hand until you attach it again, so that a forgotten one can't overwrite newer progress (see [Saves and states](#saves-and-states)).
 

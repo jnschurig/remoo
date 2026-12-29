@@ -563,7 +563,7 @@ Says that this client has opened a screen over the game (an explorer, the contro
 
 ### `listen`
 
-Says whether this client plays the sound. The instance has no sound device of its own: it sends the core's samples, as [`audio` events](#audio), to one client at a time.
+Says whether this client plays the sound. The instance has no sound device of its own: it sends the core's samples, as [`audio` events](#audio), to every client that listens.
 
 ```json
 {"id":38,"cmd":"listen","on":true}
@@ -572,13 +572,13 @@ Says whether this client plays the sound. The instance has no sound device of it
 
 `sample_rate` is the core's, in Hz and not always whole. It is null if the core has none that can be used.
 
-- Of the clients that listen, the one that joined last gets the sound. When it leaves, stops listening or is gone, the one before it does. `sound` in [`status`](#status) says who has it.
+- Each client that listens gets all of the sound, whatever the others do. `sound` in [`status`](#status) says whether this one does.
 - `invalid_state` for a connection that hasn't joined; `unsupported` for `"on": true` without a usable sample rate.
 - **A client that doesn't keep up loses sound; it never slows the game down.** While more than about 250 ms of sound waits for it, further events are dropped, and it isn't disconnected for them.
 
 ## Events
 
-Lines with an `event` and no `id`, sent between replies: `frame` to [attached](#attach) connections, `audio` to the client that [has the sound](#listen), `ram` to those with a [watch](#watch_ram), `status` to clients that have [joined](#join), and `exit` to all of these.
+Lines with an `event` and no `id`, sent between replies: `frame` to [attached](#attach) connections, `audio` to clients that [listen](#listen), `ram` to those with a [watch](#watch_ram), `status` to clients that have [joined](#join), and `exit` to all of these.
 
 ### `frame`
 
@@ -635,7 +635,7 @@ How the session is doing, for a [client](#join) to show. It always has every fie
 | `paused`, `paused_by` | Null unless paused: `"panel"` while a client has a [`panel`](#panel) open, `"mode"` when TUI mode paused it and game mode will resume it, and `"pause"` when it stays paused until someone resumes it. |
 | `speed` | As in [`info`](#info). |
 | `panel_elsewhere` | Another client has a panel open. |
-| `sound` | Which client gets the sound: `"here"` for this one, `"elsewhere"`, or null for none. |
+| `sound` | `"here"` if this client gets the sound, else null. An older temui sends the sound to one client only, and says `"elsewhere"` to the others. |
 | `saving` | What is saved without being asked: `sram`, the game's own save (null for a game that has none), and `state`, the progress when the game ends. Null for an instance that saves nothing. `off` says why a [playable](#join) instance saves neither at the moment, or is null: `"detached"`, nobody has joined; `"other_session"`, another instance saves to the same files; `"files_changed"`, the files aren't the ones this instance last read or wrote. The last two stay until someone saves by hand, with `save_state` or `export_sram`, while no other such instance is left. |
 | `notice` | A message for people about something that has just happened, sent once. Usually null. |
 | `stats` | `frame`, the last frame run; `fps`, as in `info`; and `rebases`, how often the game fell so far behind its speed that it gave up catching up. |

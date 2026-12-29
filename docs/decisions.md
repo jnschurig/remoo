@@ -327,22 +327,22 @@ Sixel and iTerm2 protocols are deferred, so Windows Terminal gets half-block or 
 
 ---
 
-## D10: Audio — miniaudio, one audible client per session
+## D10: Audio — miniaudio, played by each client
 
-**Decision.** Use miniaudio, which loads OS audio backends at runtime and so adds no link-time dependencies. Audio is resampled to the device rate. The client opens the device; a session never does (revised in 13). Of a session's clients, one plays its sound. Audio is muted at speeds other than 1× and while paused. Over SSH, audio plays on the remote host; this is a documented limitation.
+**Decision.** Use miniaudio, which loads OS audio backends at runtime and so adds no link-time dependencies. Audio is resampled to the device rate. The client opens the device; a session never does (revised in 13). Each of a session's clients plays its sound, independently of the others (revised in 14). Audio is muted at speeds other than 1× and while paused. Over SSH, audio plays on the remote host; this is a documented limitation.
 
 **Sound through a client (13).**
 - **Stream:** the session sends the core's samples, unchanged, in `audio` events after each frame's event, only at 1×, unpaused, and only while a client listens. An unwatched session copies nothing.
-- **Who hears it:** the client that attached last with sound on (it is on unless `--no-audio`). The others are silent and say so. When that client leaves, the one before it gets the sound back.
+- **Who hears it:** every client with sound on (it is on unless `--no-audio`), each with its own device, buffer, volume and mute. The session makes the samples once and sends them to each. Until 14 only the client that attached last had the sound; which one that was seemed arbitrary in use.
 - **A slow client loses sound** and never slows the game: beyond about 250 ms of waiting samples, further ones are dropped, separately from D6's output limit. After a gap or a stall the client returns to its target with a short fade.
 - **Volume and mute** belong to the client.
 - **Buffer:** `audio.buffer_ms` (1 to 200) is how much the client keeps buffered, `audio.period_ms` (1 to 20) the period it asks the device for; both are read at the start. temui never changes them by itself. Underruns are counted in the stats, and the exit summary points to `audio.buffer_ms` if there were any. The defaults are 24 and 5: twice the smallest buffer that played two minutes without underruns, also on a busy machine. The sound is then about 37 ms late on average, where 09's 64 and 10 made it about 82 ([results](bench/13-sessions.md)).
 - **Holding the buffer (implemented in 13,** `src/client/Sound.zig`**):** the setting is the level just before a frame's samples arrive, so the buffer moves around it by about a frame up and half a period either way. The level is averaged over about 1 s, and the rate is corrected by half of the distance per second, which settles 2 ms off for clocks 0.1 % apart. The correction changes only how far the resampler advances per sample, not its filter, so it makes no step in the sound.
 - **Starting over:** when samples are missing (`position`), the buffer ran empty, or the average is more than 30 ms plus the device's buffer off, the client fades out, collects a full buffer again, drops what is older, and fades in. An underrun counts once, and only if sound follows it, so pausing or ending a game isn't one.
 - **Opening the device never holds up the picture or the keys:** it runs on a thread of its own, since a Bluetooth device or a busy audio service can take seconds. The game goes on silently until then, and quitting doesn't wait for it. Found at the end of 13, when no picture came for 30 s on a CI runner after its null device was opened on the client's own loop.
-- **No device,** or one that stops: the client gives up the sound with `listen`, so another client can have it.
+- **No device,** or one that stops: the client gives up the sound with `listen`, so the session needn't send it.
 
-**Rationale.** miniaudio is a single C file (public domain / MIT-0) that covers every target. The device belongs where the player is, and a session has to run on when the player leaves. One audible client per session avoids hearing the same game twice, slightly apart, and detached sessions are silent.
+**Rationale.** miniaudio is a single C file (public domain / MIT-0) that covers every target. The device belongs where the player is, and a session has to run on when the player leaves. Two clients on one machine are heard slightly apart, since each has its own buffer: muting one is up to the player. Detached sessions are silent.
 
 **Alternatives rejected.**
 - *SDL3 audio:* would pull in more of SDL than the gamepad subsystem.
@@ -522,7 +522,7 @@ states/<system>/<rom>/slot1.state … slot9.state, quick.state, resume.state, na
 - **Several clients on one session (13):** any number of terminals can show and play one session, each with its own renderer, size and frame rate.
   - **Leaving:** `q` `q`, Ctrl-C, a closed window and `d` only detach a client while others are attached; the last one to leave ends the session. The session decides this (D5), so two clients leaving at the same moment end it. `q` `x` ends it for everyone, and asks first when others are attached, naming how many.
   - **Panels** (the explorers, controls, named states) are each client's own. While one is open the game is paused; the others say so (`a panel is open elsewhere`) and keep the picture. If that client leaves or dies, its pause ends with it.
-  - **The status line shows the number of clients** when there is more than one (`2 clients`), beside the mode, where a narrow window cuts last. With no count shown, leaving ends the session. A client whose sound plays in another terminal says `audio elsewhere`.
+  - **The status line shows the number of clients** when there is more than one (`2 clients`), beside the mode, where a narrow window cuts last. With no count shown, leaving ends the session.
 - **Automatic saving in the status line (13, D11):** a small red glyph while automatic SRAM saving is off, a small text-colored one while automatic state saving is on, never both, and neither when only SRAM is automatic. They differ in shape, not only in color (󱙃 and 󰆓), and have a plain-text form without `status_line.icons` (`no autosave` and `autosave`). Both this and the number of clients are items of their own in `status_line.game` (`saving`, `clients`), so a layout set in the config shows them only if it names them.
 - **TUI mode:** vim-style keys. `h`/`j`/`k`/`l` = left/down/up/right, `?` = help, `/` = search, plus Enter and arrow-key equivalents.
 - **Empty screen (13):** `temui` with no arguments, or whose session has been ended or detached, shows nothing but the status line, with a short hint of the keys. `e` (or Space `e`) opens the ROM explorer and Space `q` `e` the session explorer; help, the leader menu and Ctrl-C work as in TUI mode, and what needs a game isn't offered. With `roms.open_last` on (10), `temui` launches the last ROM played instead, or, if that ROM or its core is gone, opens the ROM explorer in its directory and says why. Until 13, `temui` opened the ROM explorer by itself.
