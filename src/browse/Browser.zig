@@ -31,7 +31,7 @@ const truncated_text = std.fmt.comptimePrint(
     .{(Listing.Options{}).max_entries},
 );
 pub const no_matches_text = PathPrompt.no_matches_text;
-pub const install_hint = "Enter installs, any other key cancels";
+pub const install_hint = "Enter to install";
 const installing_hint = "Esc cancels";
 pub const unsigned_note = "macOS builds are unsigned: trusted on first download.";
 

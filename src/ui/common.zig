@@ -9,9 +9,9 @@ pub const Level = enum { info, warning, err };
 
 pub const StateDir = enum { save, load };
 
-pub const confirm_hint = "Enter to confirm, any other key cancels";
+pub const confirm_hint = "Enter to confirm";
 
-pub const quit_prompt_text = [_][]const u8{"Quit? Enter or q to confirm, any other key cancels"};
+pub const quit_prompt_text = [_][]const u8{"Quit? Enter or q to confirm"};
 
 pub fn confirmsQuit(e: keys.Event) bool {
     if (e.mods.chord()) return false;

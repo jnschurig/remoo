@@ -102,7 +102,7 @@ fn drawOn(screen: *TestScreen, rect: Rect, lines: []const []const u8, basic: boo
 test "drawn solid, border and padding included" {
     for ([_]bool{ false, true }) |basic| {
         var screen: TestScreen = .init(70, 24);
-        const lines = [_][]const u8{ "Quit?", "", "Enter to confirm, any other key cancels" };
+        const lines = [_][]const u8{ "Quit?", "", "Enter to confirm" };
         const rect = layout(&lines, .center, image).?;
         try drawOn(&screen, rect, &lines, basic);
         try screen.expectSolid(rect);
@@ -111,11 +111,11 @@ test "drawn solid, border and padding included" {
         try testing.expect(!screen.at(rect.row + rect.rows, rect.col).bg);
 
         var buf: [512]u8 = undefined;
-        try testing.expectEqualStrings("┌─────────────────────────────────────────┐", screen.span(&buf, rect.row, rect.col, rect.cols));
-        try testing.expectEqualStrings("│ Quit?                                   │", screen.span(&buf, rect.row + 1, rect.col, rect.cols));
-        try testing.expectEqualStrings("│                                         │", screen.span(&buf, rect.row + 2, rect.col, rect.cols));
-        try testing.expectEqualStrings("│ Enter to confirm, any other key cancels │", screen.span(&buf, rect.row + 3, rect.col, rect.cols));
-        try testing.expectEqualStrings("└─────────────────────────────────────────┘", screen.span(&buf, rect.row + 4, rect.col, rect.cols));
+        try testing.expectEqualStrings("┌──────────────────┐", screen.span(&buf, rect.row, rect.col, rect.cols));
+        try testing.expectEqualStrings("│ Quit?            │", screen.span(&buf, rect.row + 1, rect.col, rect.cols));
+        try testing.expectEqualStrings("│                  │", screen.span(&buf, rect.row + 2, rect.col, rect.cols));
+        try testing.expectEqualStrings("│ Enter to confirm │", screen.span(&buf, rect.row + 3, rect.col, rect.cols));
+        try testing.expectEqualStrings("└──────────────────┘", screen.span(&buf, rect.row + 4, rect.col, rect.cols));
     }
 }
 

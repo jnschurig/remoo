@@ -848,7 +848,7 @@ test "a centered box over the menu; new frames keep clear of both" {
     const m = v.drawn.?.menu.?.rect;
     const b = v.drawn.?.box.?.rect;
     var buf: [512]u8 = undefined;
-    try testing.expect(contains(h.row(&buf, b.row + 1), "│ Quit? Enter or q to confirm, any ot… │"));
+    try testing.expect(contains(h.row(&buf, b.row + 1), "│ Quit? Enter or q to confirm │"));
 
     try v.update(viewSource(2, both), &h.stats, 17 * ms);
     try testing.expectEqual(2, h.stats.totals.presented);
@@ -901,7 +901,7 @@ test "a window too small for a box puts its text on the status line" {
     try v.update(viewSource(1, view), &h.stats, 0);
     try testing.expectEqual(null, v.drawn.?.box);
     var buf: [512]u8 = undefined;
-    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 4), " TUI  Quit? Enter or q to confirm, any other key cancels"));
+    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 4), " TUI  Quit? Enter or q to confirm"));
 }
 
 test "resize clears and repaints into the new window; too small draws nothing" {
