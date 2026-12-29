@@ -10,7 +10,7 @@ const TestScreen = @import("TestScreen.zig");
 const Attached = @This();
 
 pub const first_picture = "info(client): first picture: frame ";
-pub const menu_shown = "quit / close";
+pub const menu_shown = "quit / sessions";
 pub const session_menu_shown = "detach: it keeps running";
 pub const quiet_kitty: []const [:0]const u8 = &.{ "--no-audio", "--keyboard", "kitty" };
 

@@ -120,7 +120,7 @@ pub fn showRoms(p: *Panels, roms: *Roms) void {
 
 pub fn openRoms(p: *Panels, now: i96) Allocator.Error!void {
     const roms = p.roms.?;
-    app_log.info("to the browser{s}", .{if (p.was_running) ": game paused" else ""});
+    app_log.info("to the ROM explorer{s}", .{if (p.was_running) ": game paused" else ""});
     try roms.show(now);
     p.redrawAll();
 }

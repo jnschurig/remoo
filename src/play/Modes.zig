@@ -113,9 +113,9 @@ pub const all_items = [_]MenuItem{
     .{ .key = 'l', .label = "load state", .action = .load_menu, .direct = false },
     .{ .key = ':', .label = "command", .action = .command },
     .{ .key = 'i', .label = "back to game", .action = .game },
-    .{ .key = 'e', .label = "ROM browser", .action = .browser },
+    .{ .key = 'e', .label = "explore ROMs", .action = .browser },
     .{ .key = 'r', .label = "reset", .action = .reset, .direct = false },
-    .{ .key = 'q', .label = "quit / close", .action = .quit_menu, .direct = false },
+    .{ .key = 'q', .label = "quit / sessions", .action = .quit_menu, .direct = false },
 };
 
 fn menuFor(comptime browser: bool, comptime no_game_item: bool) []const MenuItem {
@@ -150,7 +150,7 @@ const menu_items_watching = blk: {
     break :blk out[0..n].*;
 };
 pub const empty_items = [_]MenuItem{
-    .{ .key = 'e', .label = "ROM browser", .action = .browser },
+    .{ .key = 'e', .label = "explore ROMs", .action = .browser },
     .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
     .{ .key = ':', .label = "command", .action = .command },
     .{ .key = '?', .label = "help", .action = .help },
@@ -192,7 +192,7 @@ fn stateItems(comptime sram: []const u8) [11]MenuItem {
     return out;
 }
 const quit_item: MenuItem = .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false };
-const sessions_item: MenuItem = .{ .key = 'b', .label = "session browser", .action = .sessions, .direct = false };
+const sessions_item: MenuItem = .{ .key = 'e', .label = "explore sessions", .action = .sessions, .direct = false };
 pub const quit_items = [_]MenuItem{ quit_item, sessions_item };
 pub const session_items = [_]MenuItem{
     quit_item,
@@ -1851,7 +1851,7 @@ test "reset: r alone does nothing; Space r asks; Enter resets a running game" {
     try testing.expect(!h.paused);
 }
 
-test "reset: any other key cancels" {
+test "reset: only Enter confirms" {
     var h: Harness = .init(.{ .path = .kitty });
     toTui(&h);
     _ = h.key(press(' '), 10);
@@ -2595,7 +2595,7 @@ test "the empty screen: only what needs no game, and Ctrl-C twice" {
     _ = h.key(press(' '), 9);
     _ = h.key(press('q'), 10);
     try testing.expectEqual(quit_items.len, h.m.view().menu.?.len);
-    try testing.expect(has(h.key(press('b'), 11), .open_sessions));
+    try testing.expect(has(h.key(press('e'), 11), .open_sessions));
     _ = h.key(press(' '), 12);
     _ = h.key(press('q'), 13);
     try testing.expect(hasQuit(h.key(press('q'), 14)));

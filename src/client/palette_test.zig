@@ -108,7 +108,7 @@ test "palette: attach, detach and kill in bare temui, also from the message view
     defer b.in.killAll();
     const id = try b.in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "bot" });
     var r = try b.run(&.{
-        .{ .bytes = line("messages"), .out = "e: ROM browser" },
+        .{ .bytes = line("messages"), .out = "e: explore ROMs" },
         .{ .bytes = line("attach @bot"), .log = "messages opened" },
         .{ .bytes = overGame("detach"), .log = first_picture },
         .{ .bytes = line("attach @bot"), .out = "it keeps running" },
@@ -146,7 +146,7 @@ test "palette: kill, then Esc and an attach elsewhere before it answers: the fir
     }
 }
 
-test "palette: `attach` exits once an attach that outlived its session is cancelled, and has no ROM browser meanwhile" {
+test "palette: `attach` exits once an attach that outlived its session is cancelled, and has no ROM explorer meanwhile" {
     if (is_windows) return error.SkipZigTest;
     var in: Instances = try .init();
     defer in.deinit();
@@ -160,7 +160,7 @@ test "palette: `attach` exits once an attach that outlived its session is cancel
     defer a.deinit();
     try a.expectEnd(0, "");
     try Attached.waitUntilUnlisted(&in, &first);
-    try testing.expect(std.mem.find(u8, a.r.out.items, "ROM browser") == null);
+    try testing.expect(std.mem.find(u8, a.r.out.items, "explore ROMs") == null);
 }
 
 test "palette: kill is refused while others show the session, and works with --force" {
@@ -194,7 +194,7 @@ test "palette: a whole session from the prompt alone: spawn, attach, pause, step
     const spawn = try game.typeSpawn("--playable --speed 1 --name bot");
     defer testing.allocator.free(spawn);
     var r = try b.run(&.{
-        .{ .bytes = spawn, .out = "e: ROM browser" },
+        .{ .bytes = spawn, .out = "e: explore ROMs" },
         .{ .bytes = line("attach @bot"), .log = succeeded ++ "started session " },
         .{ .bytes = overGame("pause"), .log = first_picture },
         .{ .bytes = overGame("step 5"), .log = succeeded ++ "paused at frame " },
@@ -230,7 +230,7 @@ test "palette: a session that isn't shown is driven with '@', from the empty scr
     watcher.statuses = true;
     try watcher.send("{\"id\":1,\"cmd\":\"join\"}\n");
     var r = try b.run(&.{
-        .{ .bytes = line("step 5"), .out = "e: ROM browser" },
+        .{ .bytes = line("step 5"), .out = "e: explore ROMs" },
         .{ .bytes = Keys.esc, .out = "@<session>" },
         .{ .bytes = line("step @bot 5") },
         .{ .bytes = line("attach @shown"), .log = succeeded ++ "frame 5\n" },
@@ -298,7 +298,7 @@ test "palette: a session spawned after `temui --saves.dir X` saves in X too" {
     const saves = try testing.allocator.printSentinel("{s}/my saves", .{Io.Dir.path.dirname(b.in.path).?}, 0);
     defer testing.allocator.free(saves);
     var r = try b.runWith(&.{ "--saves.dir", saves }, &.{
-        .{ .bytes = spawn, .out = "e: ROM browser" },
+        .{ .bytes = spawn, .out = "e: explore ROMs" },
         .{ .bytes = line("save-state @bot one"), .log = succeeded ++ "started session " },
         .{ .bytes = ctrl_c, .log = succeeded ++ "saved frame " },
         .{ .bytes = ctrl_c, .out = quit_asked },
@@ -340,7 +340,7 @@ test "palette: quitting doesn't wait for a step under way, which goes on in a se
         var r = if (is_shown)
             try b.runWith(&.{ "attach", "bot" }, &([_]pty.Step{.{ .bytes = overGame("step 1000000"), .log = first_picture, .act = stepping.act() }} ++ quit))
         else
-            try b.run(&([_]pty.Step{.{ .bytes = line("step @bot 1000000"), .out = "e: ROM browser", .act = stepping.act() }} ++ quit));
+            try b.run(&([_]pty.Step{.{ .bytes = line("step @bot 1000000"), .out = "e: explore ROMs", .act = stepping.act() }} ++ quit));
         defer r.deinit(testing.allocator);
         try r.expectExit(0);
         try pty.expectContains(r.log_text, ": step ");

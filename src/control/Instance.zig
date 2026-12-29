@@ -544,9 +544,9 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
             i.settleSteps(.running);
             return .{ .ok = .{ .pause = i.at() } };
         },
-        .@"resume" => {
-            i.players.unpause() catch return refuse(.invalid_state, covered_text);
-            e.apply(.@"resume", i.now);
+        .@"resume" => |a| {
+            if (a.under_panel orelse false) i.players.unpauseUnderPanel() else i.players.unpause() catch return refuse(.invalid_state, covered_text);
+            if (!i.players.covered()) e.apply(.@"resume", i.now);
             i.settleSteps(.running);
             return .{ .ok = .{ .@"resume" = i.at() } };
         },
@@ -936,6 +936,7 @@ fn info(i: *Instance, arena: Allocator, from: Server.Ref) Allocator.Error!proto.
         .aspect_ratio = e.aspect(),
         .core_fps = e.pacer.fps,
         .clients = i.players.count(),
+        .stopped = if (i.players.covered()) i.players.stopped else e.paused(),
     };
 }
 
@@ -1170,6 +1171,7 @@ test "info" {
         .progress = 0.25,
         .paused = true,
         .covered = false,
+        .stopped = true,
         .speed = .{ .value = .normal },
         .fps = got.fps,
         .uptime = got.uptime,
@@ -1257,6 +1259,33 @@ test "steps of two clients follow each other" {
     try f.beginStep(&a, "{\"id\":1,\"cmd\":\"step\",\"n\":10}");
     try b.ask("{\"id\":2,\"cmd\":\"step\",\"n\":3}", "{\"id\":2,\"ok\":true,\"result\":{\"frame\":13}}");
     try a.expect("{\"id\":1,\"ok\":true,\"result\":{\"frame\":1");
+}
+
+test "pausing under a panel: info tells it from the panel's own pause, and resume needs under_panel" {
+    var f: Fixture = undefined;
+    try f.init(.{ .playable = true, .paused = false });
+    defer f.deinit();
+    var a = try joined(&f);
+    defer a.close();
+    var c = try f.client();
+    defer c.close();
+    f.ticking = false;
+    try a.send("{\"id\":1,\"cmd\":\"panel\",\"open\":true}\n");
+    try a.expect("\"paused\":true");
+    try c.send("{\"id\":1,\"cmd\":\"info\"}\n");
+    try c.expect("\"stopped\":false");
+    try c.send("{\"id\":2,\"cmd\":\"pause\"}\n");
+    try c.expect("\"ok\":true");
+    try c.send("{\"id\":3,\"cmd\":\"info\"}\n");
+    try c.expect("\"stopped\":true");
+    try c.send("{\"id\":4,\"cmd\":\"resume\"}\n");
+    try c.expect(covered_text);
+    try c.send("{\"id\":5,\"cmd\":\"resume\",\"under_panel\":true}\n");
+    try c.expect("\"ok\":true");
+    try testing.expect(f.engine.paused());
+    try a.send("{\"id\":2,\"cmd\":\"panel\",\"open\":false}\n");
+    try a.expect("\"paused\":false");
+    try testing.expect(!f.engine.paused());
 }
 
 test "a step cut short says so: by a pause, a resume, the end" {

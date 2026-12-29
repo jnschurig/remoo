@@ -1313,14 +1313,14 @@ fn thisMany(n: usize, items: []const client.Listed) bool {
     return items.len == n;
 }
 
-test "the session browser pauses the game while it is open; sessions appear and go; ending and detaching this one are the app's" {
+test "the session explorer pauses the game while it is open; sessions appear and go; ending and detaching this one are the app's" {
     var f: Rig = undefined;
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
     try f.until("mode", .game);
     f.panels.sessions.list.here = f.entries.entries[0].id;
     f.panels.sessions.lister.timeout = wait.default_timeout;
-    _ = try f.typed(" qb");
+    _ = try f.typed(" qe");
     try testing.expect(f.panels.sessions.isOpen() and f.panels.cover());
     try f.until("paused_by", .panel);
     try f.listed("this session", @as(usize, 1), thisMany);
@@ -1353,14 +1353,39 @@ test "the session browser pauses the game while it is open; sessions appear and 
     try f.settle();
     try f.until("paused", false);
 
-    _ = try f.typed(" qb");
+    _ = try f.typed(" qe");
     try f.until("paused_by", .panel);
     try testing.expectEqual(Leave.detach, (try f.typed("d")).leave.?);
     try f.until("paused", false);
     try testing.expect(f.panels.sessions.isOpen());
 }
 
-test "the session browser over a run that is only watched doesn't pause it, and a stuck session doesn't hold up the list" {
+test "p in the session explorer pauses the game shown and resumes it, which shows once the explorer is closed" {
+    const stays = struct {
+        fn ok(want: bool, items: []const client.Listed) bool {
+            return items.len == 1 and items[0].state == .info and items[0].state.info.covered and items[0].state.info.staysPaused() == want;
+        }
+    }.ok;
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    f.panels.sessions.list.here = f.entries.entries[0].id;
+    f.panels.sessions.lister.timeout = wait.default_timeout;
+    f.panels.sessions.lister.answer_timeout = wait.default_timeout;
+    for ([_]bool{ true, false }) |want| {
+        _ = try f.typed(" qe");
+        try f.listed("the session, in a menu", !want, stays);
+        _ = try f.typed("p");
+        try f.listed("the pause to change", want, stays);
+        _ = try f.key(.named(.escape));
+        try testing.expect(!f.panels.isOpen());
+        try f.settle();
+        try f.until("paused", want);
+    }
+}
+
+test "the session explorer over a run that is only watched doesn't pause it, and a stuck session doesn't hold up the list" {
     const logs = @import("../testing/logs.zig");
     const lv = logs.quiet();
     defer logs.restore(lv);
@@ -1371,7 +1396,7 @@ test "the session browser over a run that is only watched doesn't pause it, and 
     try testing.expect(f.p.modes.watching);
     try Instances.waitForNextSecond();
     _ = try f.in.start(&.{ "--rom", rom, "--speed", "1", "--option", testcore.hang_key ++ "=1" });
-    _ = try f.typed(" qb");
+    _ = try f.typed(" qe");
     const one_stuck = struct {
         fn ok(_: void, items: []const client.Listed) bool {
             return items.len == 2 and items[0].state == .info and items[1].state == .unresponsive;

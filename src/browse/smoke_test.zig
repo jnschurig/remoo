@@ -10,7 +10,7 @@ const testcore = @import("testcore_spec");
 const Step = pty.Step;
 const read_done = "info(app): read ";
 const new_game = "info(input): new game: tui mode";
-const open_browser: Step = .{ .bytes = "e", .out = "e: ROM browser" };
+const open_browser: Step = .{ .bytes = "e", .out = "e: explore ROMs" };
 const expectContains = pty.expectContains;
 
 const Tree = struct {
@@ -264,7 +264,7 @@ test "browser: launches, returns with e, resumes with i, switches games, resets;
     defer gpa.free(inner);
 
     try expectContains(log_text, try std.mem.print(&buf, "info(app): launched {s} with ", .{mario}));
-    try expectContains(log_text, "info(app): to the browser: game paused\n");
+    try expectContains(log_text, "info(app): to the ROM explorer: game paused\n");
     if (std.mem.count(u8, log_text, try std.mem.print(&buf, "info(app): read {s}: 4 entries", .{t.roms})) < 3) {
         std.debug.print("expected the start and two returns to read roms:\n{s}\n", .{log_text});
         return error.TestUnexpectedResult;
@@ -497,7 +497,7 @@ test "empty screen: help, the browser closed again with Esc, controls, and both 
     defer t.deinit(gpa);
 
     var r = try t.run(gpa, &.{
-        .{ .bytes = "?", .out = "e: ROM browser" },
+        .{ .bytes = "?", .out = "e: explore ROMs" },
         .{ .bytes = "x", .out = "quit (twice)" },
         open_browser,
         .{ .bytes = "\x1b", .log = read_done },
@@ -513,7 +513,7 @@ test "empty screen: help, the browser closed again with Esc, controls, and both 
     try testing.expect(std.mem.find(u8, r.log_text, "_menu opened") == null);
 
     var again = try t.run(gpa, &.{
-        .{ .bytes = " ", .out = "e: ROM browser" },
+        .{ .bytes = " ", .out = "e: explore ROMs" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "q", .log = "info(input): quit menu opened" },
     });
@@ -585,17 +585,17 @@ fn startOutside(in: *const Instances) !void {
     _ = try in.start(&.{ "--rom", @import("test_options").testcore_rom, "--speed", "1", "--name", "outside" });
 }
 
-test "session browser: two games started, switched, detached, attached again and ended; one started elsewhere appears" {
+test "session explorer: two games started, switched, detached, attached again and ended; one started elsewhere appears" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
     var t: Tree = try .init(gpa);
     defer t.deinit(gpa);
     defer t.in.killAll();
     const picture = "info(client): first picture";
-    const opened = "info(browse): session browser opened";
+    const opened = "info(browse): session explorer opened";
     const menu: [2]Step = .{
         .{ .bytes = "q", .log = "info(input): menu opened" },
-        .{ .bytes = "b", .log = "info(input): quit menu opened" },
+        .{ .bytes = "e", .log = "info(input): quit menu opened" },
     };
 
     var r = try t.runWithCore(gpa, &([_]Step{
@@ -606,7 +606,7 @@ test "session browser: two games started, switched, detached, attached again and
     } ++ menu ++ [_]Step{
         .{ .bytes = "d", .log = opened, .out = "here" },
         .{ .bytes = "\x1b", .out = "; it keeps running" },
-        .{ .bytes = "e", .log = "info(browse): session browser closed", .act = act(&t, nextSecond) },
+        .{ .bytes = "e", .log = "info(browse): session explorer closed", .act = act(&t, nextSecond) },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
         .{ .bytes = " ", .log = picture },
@@ -615,7 +615,7 @@ test "session browser: two games started, switched, detached, attached again and
         .{ .bytes = "e", .log = picture },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "q", .log = "info(browse): menu opened" },
-        .{ .bytes = "b", .log = "info(browse): box: quit" },
+        .{ .bytes = "e", .log = "info(browse): box: quit" },
         .{ .bytes = "Ga", .log = opened, .out = "here" },
         .{ .bytes = " ", .log = picture },
     } ++ menu ++ [_]Step{
@@ -625,7 +625,7 @@ test "session browser: two games started, switched, detached, attached again and
         .{ .bytes = "gx", .out = "Ended zelda" },
         .{ .bytes = "\r", .out = "End mario (" },
         .{ .bytes = "\x1b", .out = "Ended mario" },
-        .{ .bytes = " ", .log = "info(browse): session browser closed" },
+        .{ .bytes = " ", .log = "info(browse): session explorer closed" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "q", .log = "info(input): quit menu opened" },
     }));

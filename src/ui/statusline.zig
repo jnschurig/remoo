@@ -172,7 +172,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
         .mode => try w.writeAll(switch (st.mode) {
             .game => "GAME",
             .tui => "TUI",
-            .browse => "BROWSE",
+            .browse => "ROMS",
             .search => "SEARCH",
             .path => "PATH",
             .controls => "CONTROLS",
@@ -218,7 +218,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             try w.writeAll("a panel is open elsewhere");
         } else switch (st.mode) {
             .tui, .watching => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
-            .empty => try w.print("{s}?: help  {f}: menu", .{ if (st.browser) "e: ROM browser  " else "", leader.fmt(st.leader) }),
+            .empty => try w.print("{s}?: help  {f}: menu", .{ if (st.browser) "e: explore ROMs  " else "", leader.fmt(st.leader) }),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .controls, .states, .sessions, .messages => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
             .game, .search, .path, .sram => {},
@@ -460,7 +460,7 @@ test "the browser's layout never shows the audio item" {
     var buf: [max_len]u8 = undefined;
     for ([_]Audio{ .hidden, .none, audioOn(60, false), audioOn(60, true) }) |a| {
         const row = format(&buf, .{ .mode = .browse, .audio = a, .counts = .{ .shown = 12, .total = 40 } }, browser_layout, 40);
-        try testing.expectEqualStrings(" BROWSE  ?: help  Space: menu     12/40 ", row.text);
+        try testing.expectEqualStrings(" ROMS  ?: help  Space: menu       12/40 ", row.text);
         try testing.expectEqual(@as(?Range, null), row.spans.get(.strike));
     }
 }
@@ -606,13 +606,13 @@ test "browser labels, hint, counts and the loaded game" {
     const lay = browser_layout;
     var buf: [max_len]u8 = undefined;
     var got = format(&buf, .{ .mode = .browse, .counts = .{ .shown = 12, .total = 40 } }, lay, 40);
-    try testing.expectEqualStrings(" BROWSE  ?: help  Space: menu     12/40 ", got.text);
+    try testing.expectEqualStrings(" ROMS  ?: help  Space: menu       12/40 ", got.text);
     got = format(&buf, .{ .mode = .search, .counts = .{ .shown = 3, .total = 40 }, .game = "Zelda · paused" }, lay, 40);
     try testing.expectEqualStrings(" SEARCH      Zelda · paused        3/40 ", got.text);
     got = format(&buf, .{ .mode = .path }, lay, 12);
     try testing.expectEqualStrings(" PATH       ", got.text);
     got = format(&buf, .{ .mode = .browse, .message = &.{"no \x1b dir"} }, lay, 30);
-    try testing.expectEqualStrings(" BROWSE  no \\e dir            ", got.text);
+    try testing.expectEqualStrings(" ROMS  no \\e dir              ", got.text);
 }
 
 test "a custom layout" {
@@ -662,7 +662,7 @@ test "game input disabled: the flag and its alert range" {
 test "the hint names the configured leader" {
     var buf: [max_len]u8 = undefined;
     const lead: leader.Key = .{ .function = 1 };
-    try testing.expectEqualStrings(" BROWSE  ?: help  F1: menu        12/40 ", format(&buf, .{ .mode = .browse, .leader = lead, .counts = .{ .shown = 12, .total = 40 } }, browser_layout, 40).text);
+    try testing.expectEqualStrings(" ROMS  ?: help  F1: menu          12/40 ", format(&buf, .{ .mode = .browse, .leader = lead, .counts = .{ .shown = 12, .total = 40 } }, browser_layout, 40).text);
     try testing.expectEqualStrings(" TUI  ,: menu ", format(&buf, .{ .mode = .tui, .leader = .{ .char = ',' } }, default_layout, 14).text);
     try testing.expectEqualStrings(" TUI  Leader k shadows ", format(&buf, .{ .mode = .tui, .message = &.{"Leader k shadows"} }, default_layout, 23).text);
 }

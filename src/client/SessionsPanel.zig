@@ -115,6 +115,10 @@ pub fn tick(p: *SessionsPanel, messages: *Messages, now: i96) Allocator.Error!vo
         }
         p.next_at = now;
     }
+    if (p.lister.takeToggled()) |toggled| {
+        if (p.isOpen()) p.list.toggled(toggled, &p.fx);
+        p.next_at = now;
+    }
     if (p.lister.takeListing()) |got| switch (got) {
         .listing => |l| {
             var listing = l;
@@ -157,6 +161,7 @@ fn apply(p: *SessionsPanel) Allocator.Error!Did {
         },
         .back_to_game => did.to_game = true,
         .end => |what| if (!try p.lister.end(what.meta, what.force)) p.list.stillEnding(),
+        .toggle_pause => |meta| if (!try p.lister.togglePause(meta)) p.list.stillToggling(),
         .end_here => |how| did.leave = if (how.force) .end_for_all else .end,
         .detach => did.leave = .detach,
         .closed => did.closed = true,

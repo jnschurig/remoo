@@ -809,7 +809,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
     try w.print(
         \\temui — a terminal libretro frontend
         \\
-        \\Usage: temui [--core <name|path>] [browser options]
+        \\Usage: temui [--core <name|path>] [explorer options]
         \\       temui play <rom> [--core <name|path>] [play options]
         \\       temui attach <session> [--fps <f>] [attach options]
         \\       temui run --headless [--core <name|path>] --rom <path> [--frames <N>] [run options]
@@ -830,15 +830,15 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  -v, --verbose           Log at debug level (--log.level debug)
         \\      --log-file <path>   Log to <path> instead of the log directory
         \\      --renderer <name>   kitty, halfblock, ascii or auto (default); 'play', 'attach',
-        \\                          'detect' and the browser (--video.renderer)
+        \\                          'detect' and the explorer (--video.renderer)
         \\      --config <file>     Read this config file instead of the default
         \\      --no-config         Read no config file: built-in defaults
         \\      --<key> <value>     Set a config key, overriding the file: --emulation.speed 2
         \\                          or --emulation.speed=2 (keys below)
         \\
-        \\Browser (bare 'temui' in a terminal; prints this help elsewhere):
-        \\It opens on an empty screen: e browses directories to launch a ROM, and
-        \\Space q b lists the running sessions. The ROM browser starts in the directory
+        \\Explorer (bare 'temui' in a terminal; prints this help elsewhere):
+        \\It opens on an empty screen: e explores directories to launch a ROM, and
+        \\Space q e lists the running sessions. The ROM explorer starts in the directory
         \\a ROM was last launched from, else roms.dir, else the working directory;
         \\~ goes to roms.dir. Press ? for its keys.
         \\      --core <name|path>  The core for every launch (default: the system for
@@ -880,7 +880,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\         s (export SRAM to a file, import it from one);
         \\         Ctrl-S / Ctrl-L quick save and load (--input.quick_save, quick_load)
         \\  Quit:  Space q, then q (quit temui), x (end the session), d (detach: it
-        \\         keeps running) or b (the session browser); or Ctrl-C twice.
+        \\         keeps running) or e (the session explorer); or Ctrl-C twice.
         \\         Stuck: Ctrl-C twice quits (exit 130).
         \\  Space is the leader (--input.leader): it opens the menu in every mode.
         \\Game input needs key releases: the kitty keyboard protocol (Ghostty, kitty,
@@ -1599,7 +1599,7 @@ test "browse: play-only and run-only options are refused, naming the command" {
 }
 
 test "usage documents the browser" {
-    try expectUsageHas(&.{ "Usage: temui [--core <name|path>] [browser options]", "Browser (bare 'temui'", "last launched from, else roms.dir, else the working directory;", "Press ? for its keys" });
+    try expectUsageHas(&.{ "Usage: temui [--core <name|path>] [explorer options]", "Explorer (bare 'temui'", "last launched from, else roms.dir, else the working directory;", "Press ? for its keys" });
 }
 
 fn expectNames(c: *const Core, want: []const []const u8) !void {

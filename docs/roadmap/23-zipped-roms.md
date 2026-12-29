@@ -3,7 +3,7 @@
 > Seed prompt for `/spec-and-dev docs/roadmap/23-zipped-roms.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later** (optional). Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-`.zip` ROMs show up in the ROM browser under the right system, and `play`, `run` and the browser launch them.
+`.zip` ROMs show up in the ROM explorer under the right system, and `play`, `run` and the ROM explorer launch them.
 
 ## Context
 - Deferred from [08](./08-tui-shell-and-rom-browser.md), which lists only bare ROM files and picks the system by extension.
@@ -25,7 +25,7 @@
 - No temp file outlives the game it belongs to.
 
 ## Depends on
-- [08](./08-tui-shell-and-rom-browser.md) — ROM browser and scanning.
+- [08](./08-tui-shell-and-rom-browser.md) — ROM explorer and scanning.
 
 ## Open questions for the cycle's interview
 - Extract to a temp file, or hand the zip to cores that read zips themselves (`valid_extensions` lists `zip`)?

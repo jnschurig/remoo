@@ -344,7 +344,7 @@ test "layout at 80x24: header, entries, status line" {
     try h.expectLine(7, " Zelda" ++ sp(70) ++ "GBC ");
     try testing.expectEqualStrings("", h.trimmed(8));
     try testing.expectEqualStrings("", h.trimmed(23));
-    try testing.expect(std.mem.startsWith(u8, h.line(24), " BROWSE  ?: help  Space: menu"));
+    try testing.expect(std.mem.startsWith(u8, h.line(24), " ROMS  ?: help  Space: menu"));
     try testing.expect(std.mem.endsWith(u8, h.line(24), "  6/6 "));
     try testing.expectEqual(@as(usize, 22), h.b.cursor.rows);
 }
@@ -501,7 +501,7 @@ test "boxes: menu, quit, an error with an escaped name, and help that scrolls" {
     try h.key(.char('q'));
     try h.render();
     try testing.expect(h.lineHas(5, "Quit? Enter or q to confirm"));
-    try testing.expect(h.lineHas(6, "b: session browser"));
+    try testing.expect(h.lineHas(6, "e: explore sessions"));
     try h.key(.char('x'));
 
     try h.b.showError(&.{ "Launch failed", "cannot load a\x1bb.gb" }, &h.out);
@@ -511,7 +511,7 @@ test "boxes: menu, quit, an error with an escaped name, and help that scrolls" {
 
     try h.key(shifted('/', '?'));
     try h.render();
-    try testing.expect(h.lineHas(2, "Browse"));
+    try testing.expect(h.lineHas(2, "ROMs"));
     try testing.expect(h.lineHas(3, "j ↓"));
     try testing.expect(h.lineHas(3, "down"));
     try testing.expect(h.lineHas(10, panel.more_below));
@@ -525,7 +525,7 @@ test "boxes: menu, quit, an error with an escaped name, and help that scrolls" {
     try testing.expect(h.lineHas(10, panel.more_below));
     try h.key(.named(.escape));
     try h.render();
-    try testing.expect(!h.lineHas(2, "Browse"));
+    try testing.expect(!h.lineHas(2, "ROMs"));
 }
 
 test "boxes: install, its progress, the switch confirmation and Ctrl-C" {
@@ -572,7 +572,7 @@ test "a box with no room goes on the status line; too small" {
     try h.key(.char(' '));
     try h.key(.char('q'));
     try h.render();
-    try testing.expectEqualStrings(" BROWSE  Quit? Ent", h.line(6));
+    try testing.expectEqualStrings(" ROMS  Quit? Enter", h.line(6));
 
     var s: Harness = .init(30, 2);
     defer s.deinit();
@@ -589,11 +589,11 @@ test "status line: the loaded game, a notice, and the flag" {
     try h.start("/r", &tree);
     try h.b.setLoaded("/r/Zelda.gbc", "Zel\x1bda");
     try h.render();
-    try testing.expect(std.mem.startsWith(u8, h.line(6), " BROWSE  LEGACY  ?: help"));
+    try testing.expect(std.mem.startsWith(u8, h.line(6), " ROMS  LEGACY  ?: help"));
     try testing.expect(h.lineHas(6, "Zel\\eda · paused"));
     h.b.setNotice(.warning, "saved dir /gone is missing", 0);
     try h.render();
-    try testing.expect(std.mem.startsWith(u8, h.line(6), " BROWSE  LEGACY  saved dir /gone is missing"));
+    try testing.expect(std.mem.startsWith(u8, h.line(6), " ROMS  LEGACY  saved dir /gone is missing"));
 }
 
 test "over a game: a bordered panel, the path in its top border, nothing drawn outside it" {

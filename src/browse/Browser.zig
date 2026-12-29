@@ -67,7 +67,7 @@ pub const Effect = union(enum) {
 
 pub const Effects = effects.Effects(Effect, 16);
 
-pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"b: session browser"};
+pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"e: explore sessions"};
 
 pub const Action = enum {
     down,
@@ -166,7 +166,7 @@ const help_keys = [_]Binding{
 };
 
 pub const help_sections = [_]HelpSection{
-    .{ .title = "Browse", .bindings = &(browse_keys ++ common_keys) },
+    .{ .title = "ROMs", .bindings = &(browse_keys ++ common_keys) },
     .{ .title = "Search (/)", .bindings = &search_keys },
     .{ .title = "Path (:)", .bindings = &path_keys },
     .{ .title = "Help (?)", .bindings = &help_keys },
@@ -186,7 +186,7 @@ const all_menu_items = [_]MenuItem{
     .{ .key = '?', .label = "help", .action = .help },
     .{ .key = 'c', .label = "controls", .action = .controls },
     .{ .key = 'i', .label = "back to game", .action = .back_to_game },
-    .{ .key = 'q', .label = "quit", .action = .quit },
+    .{ .key = 'q', .label = "quit / sessions", .action = .quit },
 };
 
 fn menuFor(comptime loaded: bool) []const MenuItem {
@@ -707,7 +707,7 @@ fn boxKey(b: *Browser, e: keys.Event, out: *Effects) Allocator.Error!void {
         .quit => if (common.confirmsQuit(e)) {
             log.info("quit confirmed", .{});
             out.push(.quit);
-        } else if (!e.mods.chord() and e.produced() == 'b') {
+        } else if (!e.mods.chord() and e.produced() == 'e') {
             b.closeBox(out);
             out.push(.open_sessions);
         } else {
@@ -1961,7 +1961,7 @@ test "Esc backs out one layer: box, menu, prompt, filter, then the read" {
     try testing.expect(has(try h.named(.escape), .close));
 }
 
-test "quit: Space q asks; Enter or q quits, any other key cancels" {
+test "quit: Space q asks; only Enter or q quits" {
     var h: Harness = .init();
     defer h.deinit();
     try h.start("/roms", &ten);
@@ -1979,13 +1979,13 @@ test "quit: Space q asks; Enter or q quits, any other key cancels" {
     try testing.expect(has(try h.named(.enter), .quit));
 }
 
-test "quit: b in the quit prompt opens the session browser" {
+test "quit: e in the quit prompt opens the session explorer" {
     var h: Harness = .init();
     defer h.deinit();
     try h.start("/roms", &ten);
     _ = try h.char(' ');
     _ = try h.char('q');
-    const fx = try h.char('b');
+    const fx = try h.char('e');
     try testing.expect(has(fx, .open_sessions) and !has(fx, .quit));
     try testing.expect(h.b.boxView() == null);
 }

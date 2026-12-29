@@ -1,6 +1,6 @@
 # The control protocol, version 1
 
-Every running game is an *instance*, also called a session: a process of its own, whether `temui play`, the ROM browser or `temui run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
+Every running game is an *instance*, also called a session: a process of its own, whether `temui play`, the ROM explorer or `temui run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
 
 `temui` has a command for most of the commands here, given as `temui <command> <session>`, such as `temui watch-ram <session>` for [`watch_ram`](#watch_ram), and `temui raw <session>` sends lines as they are, for when nothing else can open the socket.
 
@@ -95,7 +95,7 @@ Opens the connection. `client`, optional, is a name for the instance's log.
 |---|---|
 | `protocol` | The version spoken: 1. |
 | `temui` | temui's version. |
-| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` says what started it: `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the browser and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when temui can't tell; `started` is Unix time in seconds. |
+| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` says what started it: `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the ROM explorer and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when temui can't tell; `started` is Unix time in seconds. |
 | `commands` | The commands this instance takes. Check here for one that a later temui added. |
 
 ### `info`
@@ -109,10 +109,11 @@ What the instance runs, and how it is doing.
 
 | Result field | |
 |---|---|
-| `playable` | Whether a person can play it: true for `play`, the browser and `run --playable`. |
+| `playable` | Whether a person can play it: true for `play`, the ROM explorer and `run --playable`. |
 | `frame_limit`, `progress` | `--frames N`, and how much of it has run, from 0 to 1. Null without one. |
 | `paused` | |
-| `covered` | A client has a [`panel`](#panel) open over the game (a browser, the controls, the named states), so it doesn't run. |
+| `covered` | A client has a [`panel`](#panel) open over the game (an explorer, the controls, the named states), so it doesn't run. |
+| `stopped` | Whether it is paused apart from any panel, by `pause` or by TUI mode, and so stays paused when the last one closes. Left out by an older temui. |
 | `speed` | A multiple of the normal speed, or `"max"`: as fast as it can. |
 | `fps` | Frames run per second, measured. |
 | `uptime` | Seconds since the game started. |
@@ -135,7 +136,7 @@ Also ends a [`step`](#step) under way. The game stays paused until a `resume`, a
 
 ### `resume`
 
-`invalid_state` while the game is covered.
+`invalid_state` while the game is covered, unless `under_panel` is true: that ends the pause underneath, and the game runs once the last [`panel`](#panel) closes. `under_panel` is optional, default false.
 
 ```json
 {"id":4,"cmd":"resume"}
@@ -551,7 +552,7 @@ Sets which buttons this client holds, from the next frame on, until its next `ho
 
 ### `panel`
 
-Says that this client has opened a screen over the game (a browser, the controls), or closed it. While any client has one open the game is paused and `covered`: it refuses `resume` and `step`. When the last one closes, the game goes on unless something else paused it.
+Says that this client has opened a screen over the game (an explorer, the controls), or closed it. While any client has one open the game is paused and `covered`: it refuses `step`, and `resume` without `under_panel`. When the last one closes, the game goes on unless something else paused it.
 
 ```json
 {"id":37,"cmd":"panel","open":true}

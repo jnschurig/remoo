@@ -1335,7 +1335,7 @@ test "attach: a paused session shows its picture, and closing the client leaves 
     try in.expectCommand(&.{ "step", "5" }, 0, "frame 5");
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{
         .{ .bytes = "\x1b[32u", .log = first_picture ++ "5, " },
-        .{ .bytes = "\x1b[113u", .out = "quit / close" },
+        .{ .bytes = "\x1b[113u", .out = "quit / sessions" },
         .{ .bytes = "\x1b[100u", .out = "detach: it keeps running" },
     });
     defer a.deinit();
@@ -1759,7 +1759,7 @@ test "attach: with sound it plays the session's, or says why there is none" {
     }
 }
 
-test "attach: another session from the session browser; the first runs on, and so does the second after a detach" {
+test "attach: another session from the session explorer; the first runs on, and so does the second after a detach" {
     if (is_windows) return error.SkipZigTest;
     var in: Instances = try .init();
     defer in.deinit();
@@ -1767,7 +1767,7 @@ test "attach: another session from the session browser; the first runs on, and s
     const first = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "first" });
     try Instances.waitForNextSecond();
     const second = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "second" });
-    var a: Attached = try .run(&in, &first, quiet_kitty, &(sessionMenuThen(Keys.typed('b')) ++ [_]pty.Step{
+    var a: Attached = try .run(&in, &first, quiet_kitty, &(sessionMenuThen(Keys.typed('e')) ++ [_]pty.Step{
         .{ .bytes = comptime Keys.typed('G') ++ Keys.typed('a'), .out = "second" },
         .{ .bytes = Keys.space, .log = first_picture },
         .{ .bytes = Keys.typed('q'), .out = menu_shown },

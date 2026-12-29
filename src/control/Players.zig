@@ -98,6 +98,10 @@ pub fn pause(p: *Players) void {
 
 pub fn unpause(p: *Players) error{Covered}!void {
     if (p.covered()) return error.Covered;
+    p.unpauseUnderPanel();
+}
+
+pub fn unpauseUnderPanel(p: *Players) void {
     p.stopped = false;
     p.stays_paused = false;
 }
@@ -354,6 +358,12 @@ test "an open panel pauses until the last one closes, and resumes only a running
     try p.setPanel(a, true);
     try p.setPanel(a, false);
     try testing.expect(p.paused());
+
+    try p.setPanel(a, true);
+    p.unpauseUnderPanel();
+    try testing.expect(p.paused());
+    try p.setPanel(a, false);
+    try testing.expect(!p.paused());
 }
 
 test "a pause from outside, or TUI mode, outlasts a panel" {

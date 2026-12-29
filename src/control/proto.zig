@@ -255,7 +255,7 @@ pub const Args = union(Command) {
     },
     info: Empty,
     pause: Empty,
-    @"resume": Empty,
+    @"resume": struct { under_panel: ?bool = null },
     step: struct {
         n: u32,
 
@@ -718,6 +718,11 @@ pub const Info = struct {
     aspect_ratio: ?f64 = null,
     core_fps: ?f64 = null,
     clients: ?u32 = null,
+    stopped: ?bool = null,
+
+    pub fn staysPaused(i: *const Info) bool {
+        return i.stopped orelse (i.paused and !i.covered);
+    }
 };
 
 pub const ShmFrame = struct {
@@ -1004,6 +1009,7 @@ test "every command's request: its wire form, and back" {
         .{ .{ .info = .{} }, "\"info\"" },
         .{ .{ .pause = .{} }, "\"pause\"" },
         .{ .{ .@"resume" = .{} }, "\"resume\"" },
+        .{ .{ .@"resume" = .{ .under_panel = true } }, "\"resume\",\"under_panel\":true" },
         .{ .{ .step = .{ .n = 60 } }, "\"step\",\"n\":60" },
         .{ .{ .set_speed = .{ .speed = .{ .value = .{ .x = 0.5 } } } }, "\"set_speed\",\"speed\":0.5" },
         .{ .{ .set_speed = .{ .speed = .{ .value = .max } } }, "\"set_speed\",\"speed\":\"max\"" },
@@ -1292,7 +1298,8 @@ test "every command's reply: its wire form, and back" {
             .aspect_ratio = 1.25,
             .core_fps = 60.1,
             .clients = 1,
-        } }, "{\"id\":\"abcdef\",\"name\":\"bot\",\"pid\":9,\"kind\":\"run\",\"detached\":true,\"playable\":true,\"rom\":\"/r/a.sfc\",\"core\":\"snes9x\",\"system\":\"snes\",\"frame\":300,\"frame_limit\":600,\"progress\":0.5,\"paused\":false,\"covered\":false,\"speed\":\"max\",\"fps\":59.5,\"uptime\":5,\"viewers\":1,\"you_attached\":true,\"persist\":null,\"spaces\":[{\"space\":\"system_ram\",\"size\":2048}],\"transports\":[\"shm\",\"inline\"],\"aspect_ratio\":1.25,\"core_fps\":60.1,\"clients\":1}" },
+            .stopped = false,
+        } }, "{\"id\":\"abcdef\",\"name\":\"bot\",\"pid\":9,\"kind\":\"run\",\"detached\":true,\"playable\":true,\"rom\":\"/r/a.sfc\",\"core\":\"snes9x\",\"system\":\"snes\",\"frame\":300,\"frame_limit\":600,\"progress\":0.5,\"paused\":false,\"covered\":false,\"speed\":\"max\",\"fps\":59.5,\"uptime\":5,\"viewers\":1,\"you_attached\":true,\"persist\":null,\"spaces\":[{\"space\":\"system_ram\",\"size\":2048}],\"transports\":[\"shm\",\"inline\"],\"aspect_ratio\":1.25,\"core_fps\":60.1,\"clients\":1,\"stopped\":false}" },
         .{ .{ .pause = .{ .frame = 1 } }, "{\"frame\":1}" },
         .{ .{ .@"resume" = .{ .frame = 1 } }, "{\"frame\":1}" },
         .{ .{ .step = .{ .frame = 61 } }, "{\"frame\":61}" },

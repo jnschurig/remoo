@@ -43,4 +43,4 @@ Watch chosen memory addresses of a running session in a terminal of its own, bes
 ## Open questions for the cycle's interview
 - How is it opened from inside temui: does `watch-ram` in the palette turn this client into a memory view, and back?
 - Are the watched places remembered per ROM, and can they have names?
-- Should `ls` and the session browser show that a session has a memory view open?
+- Should `ls` and the session explorer show that a session has a memory view open?

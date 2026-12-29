@@ -124,7 +124,7 @@ pub const KindText = struct {
 };
 
 pub fn stateText(i: *const proto.Info) []const u8 {
-    return if (i.covered) "covered" else if (i.paused) "paused" else "running";
+    return if (i.staysPaused()) "paused" else if (i.covered) "in menu" else "running";
 }
 
 pub const Progress = struct {
@@ -212,10 +212,14 @@ test "the table: every state" {
     paused.speed = .{ .value = .{ .x = 0.5 } };
     var covered = paused;
     covered.covered = true;
+    covered.stopped = false;
+    var both = covered;
+    both.stopped = true;
     const items = [_]client.Listed{
         .{ .meta = &named, .state = .{ .info = test_info } },
         .{ .meta = &named, .state = .{ .info = paused } },
         .{ .meta = &named, .state = .{ .info = covered } },
+        .{ .meta = &named, .state = .{ .info = both } },
         .{ .meta = &test_meta, .state = .unresponsive },
         .{ .meta = &test_meta, .state = .busy },
         .{ .meta = &foreign, .state = .other_protocol },
@@ -228,7 +232,8 @@ test "the table: every state" {
         &.{ "id", "name", "pid", "kind", "system", "rom", "frame", "fps", "state", "speed", "viewers", "uptime" },
         &.{ "abcdef", "bot", "12", "run (detached)", "snes", null_rom, "599/600 (99%)", "1234.6", "running", "max", "2", "1m 05s" },
         &.{ "abcdef", "bot", "12", "run (detached)", "snes", null_rom, "599", "1234.6", "paused", "0.5x", "2", "1m 05s" },
-        &.{ "abcdef", "bot", "12", "run (detached)", "snes", null_rom, "599", "1234.6", "covered", "0.5x", "2", "1m 05s" },
+        &.{ "abcdef", "bot", "12", "run (detached)", "snes", null_rom, "599", "1234.6", "in menu", "0.5x", "2", "1m 05s" },
+        &.{ "abcdef", "bot", "12", "run (detached)", "snes", null_rom, "599", "1234.6", "paused", "0.5x", "2", "1m 05s" },
         &.{ "abcdef", "-", "12", "run", "-", null_rom, "-", "-", "unresponsive", "-", "-", "2h 03m" },
         &.{ "abcdef", "-", "12", "run", "-", null_rom, "-", "-", "busy", "-", "-", "2h 03m" },
         &.{ "abcdef", "-", "12", "play", "-", null_rom, "-", "-", "protocol 2", "-", "-", "2h 03m" },

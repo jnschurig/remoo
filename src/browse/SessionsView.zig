@@ -273,6 +273,18 @@ test "every column in a wide window: names, states, progress, and where each is 
     try testing.expect(std.mem.startsWith(u8, h.screen.line(&h.line_buf, 12), " SESSIONS  ?: help  Esc: back"));
 }
 
+test "the state: a pause shows also under a panel, a panel alone doesn't read as one" {
+    var h: Harness = .init(100, 12);
+    defer h.s.deinit();
+    try h.list(&.{
+        .{ .id = "aaaaaa", .state = .{ .info = .{ .paused = true, .covered = true, .stopped = true } } },
+        .{ .id = "bbbbbb", .state = .{ .info = .{ .paused = true, .covered = true, .stopped = false } } },
+        .{ .id = "cccccc", .state = .{ .info = .{ .paused = true, .stopped = true } } },
+    });
+    for ([_][]const u8{ " aaaaaa  mario  paused ", " bbbbbb  mario  in menu ", " cccccc  mario  paused " }, 3..) |want, at|
+        try testing.expect(std.mem.startsWith(u8, h.screen.line(&h.line_buf, @intCast(at)), want));
+}
+
 test "a narrow window keeps the ROM and the state, and drops the uptime and the fps first" {
     var h: Harness = .init(56, 10);
     defer h.s.deinit();

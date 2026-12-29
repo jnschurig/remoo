@@ -19,14 +19,14 @@ Everything else happens in the terminal:
 - **Video:** each frame is drawn with the best method the terminal supports: kitty graphics, Unicode half-blocks, or ASCII. The method is chosen automatically and can be overridden.
 - **Input:** the keyboard (via the kitty keyboard protocol where available, or the Windows console) and gamepads.
 - **Audio:** audio plays through the system's sound output, with no extra libraries to install.
-- **Modes:** in game mode, every key goes to the game. A mode key switches to TUI mode, which uses vim-style keys and a Space-leader menu. Running `temui` with no arguments opens an empty screen, where `e` opens a searchable ROM browser.
+- **Modes:** in game mode, every key goes to the game. A mode key switches to TUI mode, which uses vim-style keys and a Space-leader menu. Running `temui` with no arguments opens an empty screen, where `e` opens a searchable ROM explorer.
 - **Sessions:** each game runs in a background process of its own, and your terminal shows it. You can detach it, leave it running and attach to it later (see [Sessions](#sessions)). There is no daemon. A `:` [command palette](#command-palette) drives any of them from the TUI. Scripts and AI agents can drive any instance through a versioned JSON protocol over a local socket.
 
 It ships as one binary for Linux, macOS and Windows on x86_64 and aarch64, with nothing else to install.
 
 ## Status
 
-Pre-alpha: temui can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Browsing ROMs](#browsing-roms)), and play a game in the terminal with the keyboard and sound (see [Playing a game](#playing-a-game)). It can detach a game, attach to it again, and show it in several terminals (see [Sessions](#sessions)). A command palette runs the session commands from inside the TUI (see [Command palette](#command-palette)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The browser offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
+Pre-alpha: temui can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Exploring ROMs](#exploring-roms)), and play a game in the terminal with the keyboard and sound (see [Playing a game](#playing-a-game)). It can detach a game, attach to it again, and show it in several terminals (see [Sessions](#sessions)). A command palette runs the session commands from inside the TUI (see [Command palette](#command-palette)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The ROM explorer offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
 
 - [Architecture decisions](docs/decisions.md): what was chosen and why (D1–D15).
 - [Roadmap](docs/roadmap.md): ordered work items, each with a seed prompt in [`docs/roadmap/`](docs/roadmap/).
@@ -88,12 +88,12 @@ Cores live in the per-user data directory (`temui --help` shows it), beside one 
 
 **Network.** HTTPS uses the system's certificate store, with no fallback to unverified TLS. `https_proxy`, `HTTPS_PROXY` and `all_proxy` are honored; `NO_PROXY` is not. The config key `cores.buildbot_url` replaces the base URL (default `https://buildbot.libretro.com/nightly`) for a mirror, and `TEMUI_BUILDBOT_URL` overrides it; it must be `https://`, and signatures are still checked. Connecting times out after 15 s, and a download stalled for 30 s fails. When stderr is a terminal, a progress line shows while downloading.
 
-## Browsing ROMs
+## Exploring ROMs
 
-Run `temui` with no arguments in a terminal: it opens an empty screen with a status line. There `e` opens the ROM browser, `?` shows the keys, Space opens the menu (`c` [controls](#controls), `q` quit), and Ctrl-C twice quits. The browser is a panel, and takes the whole window only when that is too small for one. It shows one directory at a time, its subdirectories and then its ROM files (`.sfc`/`.smc`, `.nes`, `.gb`, `.gbc`, each shown with its system), and starts in the directory you last launched a ROM from, else `roms.dir` from the [config](#configuration), else the working directory. With `roms.open_last = true` it launches the last ROM you played straight into game mode instead (a ROM or core that's gone opens the browser in its directory, with a notice saying why).
+Run `temui` with no arguments in a terminal: it opens an empty screen with a status line. There `e` opens the ROM explorer, `?` shows the keys, Space opens the menu (`c` [controls](#controls), `q` quit), and Ctrl-C twice quits. The ROM explorer is a panel, and takes the whole window only when that is too small for one. It shows one directory at a time, its subdirectories and then its ROM files (`.sfc`/`.smc`, `.nes`, `.gb`, `.gbc`, each shown with its system), and starts in the directory you last launched a ROM from, else `roms.dir` from the [config](#configuration), else the working directory. With `roms.open_last = true` it launches the last ROM you played straight into game mode instead (a ROM or core that's gone opens the ROM explorer in its directory, with a notice saying why).
 
 ```sh
-temui                                     # browse, starting in the last launch directory
+temui                                     # explore ROMs, starting in the last launch directory
 temui --core ./snes9x_libretro.dylib      # use this core for every launch
 temui --renderer halfblock --mode-key ctrl-g
 ```
@@ -116,9 +116,9 @@ It takes `--core`, `--renderer`, `--keyboard`, `--mode-key`, `--overlay` and `--
 | `?` | Help (in a prompt, `?` is typed instead) |
 | Space (the leader) | The menu: these actions, `c` [controls](#controls), "back to game" when a game is loaded, and `q` quit |
 
-Enter on a ROM launches it with its system's core. If that core isn't installed, temui asks, then installs it as `temui core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `e` in TUI mode goes back to the browser and pauses the game, which stays loaded. The browser then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, temui asks whether to attach to it or start another. Quitting works as in `play`.
+Enter on a ROM launches it with its system's core. If that core isn't installed, temui asks, then installs it as `temui core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `e` in TUI mode goes back to the ROM explorer and pauses the game, which stays loaded. The ROM explorer then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, temui asks whether to attach to it or start another. Quitting works as in `play`.
 
-Directories are read in the background, so a slow network mount never freezes temui: after a moment a "Reading…" notice appears, and Esc gives up on it. If the remembered directory (or `roms.dir`) is gone or doesn't answer within 3 s, the browser opens the working directory instead and says so. The last launch directory is remembered in `state.json` (see [Configuration](#configuration)).
+Directories are read in the background, so a slow network mount never freezes temui: after a moment a "Reading…" notice appears, and Esc gives up on it. If the remembered directory (or `roms.dir`) is gone or doesn't answer within 3 s, the ROM explorer opens the working directory instead and says so. The last launch directory is remembered in `state.json` (see [Configuration](#configuration)).
 
 Names are shown as they are, except that control characters, invalid UTF-8 and bidi overrides are shown escaped and dimmed (`\e`, `\x8f`, `\u{202E}`), so a file name can't disturb the screen. Hidden files and other file types (including `.zip`) aren't listed.
 
@@ -181,19 +181,19 @@ TUI mode:
 | `+` or `=`, `-`, `0` | Faster, slower, normal speed (0.25×, 0.5×, 1×, 2×, 4×, 8×, max) |
 | `o` | Show / hide the detailed stats |
 | `i`, Enter, the mode key | Back to the game |
-| `e` | Back to the ROM browser, pausing the game (only when started from the browser) |
+| `e` | Back to the ROM explorer, pausing the game (only when started from the ROM explorer) |
 | `:` | The [command palette](#command-palette); Space `:` in game mode |
-| Space | The leader menu: `p`, `.`, `o`, `i`, `e` and `:` as here, `f` framerate, `a` audio, `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / close; Space or Esc closes it |
+| Space | The leader menu: `p`, `.`, `o`, `i`, `e` and `:` as here, `f` framerate, `a` audio, `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / sessions; Space or Esc closes it |
 
 **Framerate.** Space `f` opens the framerate menu, for this game: `+` or `=`, `-` and `0` change its speed, `p` pauses or resumes, and `.` steps one frame while paused. Its `s` opens the sync menu, whose same keys act on **every running temui**, headless runs included: `+` and `-` move each one step from its own speed, `0` sets them all to 1×, `p` pauses them all if any is running and otherwise resumes them all, and `.` steps those that are paused. Both menus stay open after each key, so `p` then `.` `.` `.` walks through frames; Esc or Space goes back one menu. A notice says how many instances changed, were skipped (running, for `.`; covered by another screen, for `.` and resuming) or failed.
 
-**Audio.** Sound plays at 1× only: pausing, stepping, other speeds and the ROM browser are silent, and every change fades in or out over a few milliseconds, so there are no pops. Space `a` opens the audio menu, which shows the volume: `m` mutes or unmutes, `k` (or ↑) raises the volume by 20 points (`audio.step`), `j` (or ↓) lowers it (either one also unmutes, stepping from the volume kept while muted), and Esc or Space closes it. The volume and mute are remembered between runs (100 %, unmuted, the first time); `audio.volume = 60` starts at 60 % instead. With no device, or one that stops, the game goes on silently and the menu and the log say why. Audio plays on the machine temui runs on, so over SSH it plays on the remote host. Ten minutes of sound at the default buffer were verified in Rex ([results](docs/bench/13-sessions.md)).
+**Audio.** Sound plays at 1× only: pausing, stepping, other speeds and the ROM explorer are silent, and every change fades in or out over a few milliseconds, so there are no pops. Space `a` opens the audio menu, which shows the volume: `m` mutes or unmutes, `k` (or ↑) raises the volume by 20 points (`audio.step`), `j` (or ↓) lowers it (either one also unmutes, stepping from the volume kept while muted), and Esc or Space closes it. The volume and mute are remembered between runs (100 %, unmuted, the first time); `audio.volume = 60` starts at 60 % instead. With no device, or one that stops, the game goes on silently and the menu and the log say why. Audio plays on the machine temui runs on, so over SSH it plays on the remote host. Ten minutes of sound at the default buffer were verified in Rex ([results](docs/bench/13-sessions.md)).
 
 The game runs only in game mode: TUI mode pauses it, and Space `p` in game mode pauses or resumes it there. While it is paused, `.` steps one frame in either mode, so you can step through a game frame by frame, holding its buttons as you go. If game input is disabled (below), TUI mode doesn't pause, and `p` pauses and resumes the game.
 
 Space `r` presses the console's reset button, after a confirmation (progress since the last in-game save is lost). The game's save is written first. The game keeps its paused or running state.
 
-Space `q` opens the quit menu: `q` quits temui, `x` ends the game, `d` detaches, leaving it running, and `b` opens the session browser (see [Sessions](#sessions)). When temui was started with no arguments, `x` and `d` go back to the empty screen, as does a game that ends by itself, with a notice saying what happened. Ctrl-C twice within 3 s also quits, from anywhere (the first shows a prompt; the game keeps running meanwhile). Quitting or closing writes a resume state, and the next launch picks up there (see [Saves and states](#saves-and-states)). If temui stops responding (a core stuck in a loop, or a terminal that stopped reading), two Ctrl-Cs quit at once with exit code 130.
+Space `q` opens the quit menu: `q` quits temui, `x` ends the game, `d` detaches, leaving it running, and `e` opens the session explorer (see [Sessions](#sessions)). When temui was started with no arguments, `x` and `d` go back to the empty screen, as does a game that ends by itself, with a notice saying what happened. Ctrl-C twice within 3 s also quits, from anywhere (the first shows a prompt; the game keeps running meanwhile). Quitting or closing writes a resume state, and the next launch picks up there (see [Saves and states](#saves-and-states)). If temui stops responding (a core stuck in a loop, or a terminal that stopped reading), two Ctrl-Cs quit at once with exit code 130.
 
 **Game input needs key releases.** Holding a button means knowing when the key goes up, and only the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) (Ghostty, kitty, WezTerm, Rex, foot) and the Windows console report releases. Elsewhere (tmux, Terminal.app, a terminal reached over a slow link) game input is **disabled**: `play` starts in TUI mode with a red `GAME MODE DISABLED` flag, and `i`, Enter and the mode key ask the terminal for the protocol again: if it is there, game mode starts; if not, a notice says why. Everything else (pause, speed, stats, the menu, quitting) works. If your terminal has the protocol but detection missed it, try `--keyboard kitty`. If the protocol stops working mid-game (keys start arriving without releases), temui asks the terminal whether the protocol is still on. If it is not, temui releases every button, pauses, and says so in a box; `i` checks again later.
 
@@ -209,7 +209,7 @@ On exit temui prints a summary (`N frames in S s: emu X fps, presented Y fps`, t
 
 ## Sessions
 
-Every game you start with `play` or the ROM browser is a **session**: a background process that outlives the terminal showing it. If you only play and quit, you won't notice.
+Every game you start with `play` or the ROM explorer is a **session**: a background process that outlives the terminal showing it. If you only play and quit, you won't notice.
 
 ```sh
 temui play game.sfc                       # Space q d detaches: the game goes on without you
@@ -221,18 +221,19 @@ Attaching and detaching change nothing about the game: a running one goes on run
 
 **Leaving.** Space `q` `q`, Ctrl-C twice and closing the window end the session, once it has saved, unless another terminal shows it too. Space `q` `d` detaches it. If temui itself crashes or is killed, the session goes on.
 
-**The session browser.** Space `q` `b`, over a game or on the empty screen, lists every running session, headless runs included. Sessions that start or end elsewhere appear and disappear by themselves.
+**The session explorer.** Space `q` `e`, over a game or on the empty screen, lists every running session, headless runs included. Sessions that start or end elsewhere appear and disappear by themselves. The state says `paused` for a game that stays paused when nothing is open over it, and `in menu` for one that only waits for an explorer, the controls or the named states to close, as the game shown does while this list is open.
 
 | Key | |
 | --- | --- |
 | `j` `k`, ↓ ↑ | Down, up |
 | `a`, Enter | Attach the selected session; the one shown is detached |
+| `p` | Pause or resume the selected session, without attaching to it |
 | `d` | Detach the session shown here |
 | `x` | End the selected session (asks first) |
 | `?` | Help |
 | Esc | Close |
 
-**Several terminals** can show and play one session, each with its own renderer, size and frame rate. The status line then says how many (`2 clients`). A button is down while any of them holds it, and switching between game and TUI mode switches it for all. While one has a browser or the controls open, the game is paused, and the others say so. The terminal that attached last has the sound; when it leaves, the one before gets it back. Space `q` `x` ends the session for everyone, and asks first.
+**Several terminals** can show and play one session, each with its own renderer, size and frame rate. The status line then says how many (`2 clients`). A button is down while any of them holds it, and switching between game and TUI mode switches it for all. While one has an explorer or the controls open, the game is paused, and the others say so. The terminal that attached last has the sound; when it leaves, the one before gets it back. Space `q` `x` ends the session for everyone, and asks first.
 
 **Saving.** A detached session is saved once, as you detach it, and then only by hand until you attach it again, so that a forgotten one can't overwrite newer progress (see [Saves and states](#saves-and-states)).
 
@@ -240,7 +241,7 @@ A `run --headless` started without `--playable` can only be watched: it takes sp
 
 ## Command palette
 
-`:` opens a prompt that runs the session commands of the command line (`temui --help` lists them), on the game shown or on any other running session. It works in TUI mode, on the empty screen and in a watch-only session; in game mode, use Space `:`. In the ROM browser `:` is the path prompt.
+`:` opens a prompt that runs the session commands of the command line (`temui --help` lists them), on the game shown or on any other running session. It works in TUI mode, on the empty screen and in a watch-only session; in game mode, use Space `:`. In the ROM explorer `:` is the path prompt.
 
 ```
 :step 60                                  the session shown
@@ -318,7 +319,7 @@ From the save menu it opens with a name prompt: type a name and press Enter (it 
 
 Exporting to the normal `.srm` is how you save SRAM by hand; `.srm.bak` still holds the save from before this session first wrote it. Importing resets the game. If the file has another size than the game's SRAM, as much as fits is used and a notice says so. `temui export-sram <session> <file>` and `temui import-sram <session> <file>` do the same from a script.
 
-**Resume.** Quitting a game (Space `q` `q`, Ctrl-C twice, closing the terminal window, `kill`) or ending it (Space `q` `x`) saves its state as `resume.state` and its game save, and the next time you open that ROM (`play`, the browser, `roms.open_last`) it starts there with a "Resumed" notice. Switching to another ROM in the browser does the same for the one you leave. `saves.resume = false` turns this off. `--state` starts somewhere else for one launch, leaving the resume state alone:
+**Resume.** Quitting a game (Space `q` `q`, Ctrl-C twice, closing the terminal window, `kill`) or ending it (Space `q` `x`) saves its state as `resume.state` and its game save, and the next time you open that ROM (`play`, the ROM explorer, `roms.open_last`) it starts there with a "Resumed" notice. Switching to another ROM in the ROM explorer does the same for the one you leave. `saves.resume = false` turns this off. `--state` starts somewhere else for one launch, leaving the resume state alone:
 
 ```sh
 temui play game.sfc --state 3             # slot 3
@@ -348,7 +349,7 @@ Each file is written whole (to a temporary file, then renamed) on a background t
 Things to know:
 - Game saves are keyed by system and ROM file name, as in RetroArch: two ROMs with the same name share one.
 - A save state includes the game save. Loading an older state takes the game save back to that point too, and it is then written. After a crash, the next launch resumes from the last time you *quit*, so in-game saves made since then are replaced (`.srm.bak` still has them).
-- A ROM that already has a session: `play` and the ROM browser ask whether to attach to it (`a` or Enter), start another (`s`), or cancel (any other key). While two sessions of a ROM run, neither saves by itself (a red glyph in the status line says so), so they can't overwrite each other's progress. Once only one is left, a save by hand (Ctrl-S, for example) turns its automatic saving on again.
+- A ROM that already has a session: `play` and the ROM explorer ask whether to attach to it (`a` or Enter), start another (`s`), or cancel (any other key). While two sessions of a ROM run, neither saves by itself (a red glyph in the status line says so), so they can't overwrite each other's progress. Once only one is left, a save by hand (Ctrl-S, for example) turns its automatic saving on again.
 
 ## Controls
 
@@ -363,7 +364,7 @@ Each system has its own controls: `snes`, `nes`, `gb` (Game Boy and Game Boy Col
 
 Controller 1 starts with the keys above; the other controllers start unbound. A controller beyond the console's own count reaches the core's port, but whether the core reads it (snes9x's multitap, for one) is the core's choice: temui doesn't select port devices yet.
 
-**The controls screen.** Space `c` opens it, from the browser (at the list of systems) or over a game (at the game's system), drawn like the browser: a panel over a loaded game, which pauses while it is open and resumes on close if it was running. Closing it returns where it was opened. Every change applies at once, to the running game too, and is saved at once.
+**The controls screen.** Space `c` opens it, from the ROM explorer (at the list of systems) or over a game (at the game's system), drawn like the ROM explorer: a panel over a loaded game, which pauses while it is open and resumes on close if it was running. Closing it returns where it was opened. Every change applies at once, to the running game too, and is saved at once.
 
 | Key | |
 | --- | --- |
@@ -418,8 +419,8 @@ return {
 
 | Key | Default | |
 | --- | --- | --- |
-| `roms.dir` | none | The browser's home: it starts there when no ROM has been launched yet, and `~` jumps there. `~` is expanded; a relative path is relative to the working directory |
-| `roms.open_last` | `false` | Bare `temui` launches the last ROM played (by the browser or `play`) in game mode. A ROM on the command line wins |
+| `roms.dir` | none | The ROM explorer's home: it starts there when no ROM has been launched yet, and `~` jumps there. `~` is expanded; a relative path is relative to the working directory |
+| `roms.open_last` | `false` | Bare `temui` launches the last ROM played (by the ROM explorer or `play`) in game mode. A ROM on the command line wins |
 | `input.leader` | `"space"` | The key that opens the menu, in every mode. It always wins over other bindings, and any binding it shadows is named in a notice at startup. A key name: `space`, one printable character (`,`), `f1`–`f12`, `ctrl-<key>` or `ctrl-tab`, `ctrl-enter`, `ctrl-backspace`, `ctrl-esc`; not Esc, Enter, Ctrl-C or the mode key |
 | `input.mode_key` | `"ctrl-]"` | The Ctrl chord that switches between game mode and TUI mode: `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too). A chord with `i`, `h`, `j`, `m`, `[`, Tab, Enter, Backspace or Esc may already be a hotkey of your terminal or OS (Ctrl-Tab often switches tabs), or arrive as the plain key in terminals without the kitty keyboard protocol |
 | `input.quick_save`, `input.quick_load` | `"ctrl-s"`, `"ctrl-l"` | Quick save and quick load, in game and TUI mode: a Ctrl chord or `f1`–`f12`, different from the leader, the mode key and each other |
