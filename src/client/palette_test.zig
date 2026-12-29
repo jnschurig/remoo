@@ -8,6 +8,7 @@ const Instances = @import("../testing/Instances.zig");
 const pty = @import("../testing/pty.zig");
 const wait = @import("../testing/wait.zig");
 const test_options = @import("test_options");
+const testcore = @import("testcore_spec");
 const rom = test_options.testcore_rom;
 
 const Keys = Attached.Keys;
@@ -143,6 +144,23 @@ test "palette: kill, then Esc and an attach elsewhere before it answers: the fir
         try Attached.waitUntilUnlisted(&in, &first);
         try Attached.expectRunsOn(&in, &second);
     }
+}
+
+test "palette: `attach` exits once an attach that outlived its session is cancelled, and has no ROM browser meanwhile" {
+    if (is_windows) return error.SkipZigTest;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const first = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "first" });
+    _ = try in.start(&.{ "--speed", "1", "--rom", rom, "--name", "stuck", "--option", testcore.hang_key ++ "=1" });
+    var a: Attached = try .run(&in, &first, Attached.quiet_kitty, &.{
+        .{ .bytes = comptime overGame("kill") ++ Keys.esc ++ overGame("attach @stuck"), .log = first_picture },
+        .{ .bytes = comptime Keys.esc ++ text("e"), .out = "killed at frame " },
+    });
+    defer a.deinit();
+    try a.expectEnd(0, "");
+    try Attached.waitUntilUnlisted(&in, &first);
+    try testing.expect(std.mem.find(u8, a.r.out.items, "ROM browser") == null);
 }
 
 test "palette: kill is refused while others show the session, and works with --force" {

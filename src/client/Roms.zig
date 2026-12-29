@@ -523,7 +523,7 @@ fn pollReader(r: *Roms, t: i96) Allocator.Error!void {
                 if (listing.truncated) " (truncated)" else "", @divTrunc(t - r.read_since, ns_per_ms),
             });
             if (r.startup.active()) _ = try r.startupEvent(.done, t);
-            try r.browser.listingReady(listing, &r.fx);
+            try r.browser.listingReady(listing, t, &r.fx);
         },
         .failed => |err| {
             if (r.startup.active()) {

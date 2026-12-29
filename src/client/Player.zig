@@ -250,10 +250,13 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
         const did = try p.palette.handle(in);
         if (waited and !p.palette.running) try p.commands.cancelAttach(&p.panels.messages);
         const shown = if (r) |x| x.session.id else null;
-        if (did == .complete) try p.completer.complete(&p.palette, shown, did.complete, now);
-        try p.completer.follow(&p.palette, shown, now);
         switch (did) {
-            .nothing, .closed, .complete => return .{},
+            .nothing, .closed => return .{},
+            .complete => |dir| {
+                try p.completer.follow(&p.palette, shown, now);
+                try p.completer.complete(&p.palette, shown, dir, now);
+                return .{};
+            },
             .run => |name| {
                 p.completer.drop();
                 return p.run(r, name, now);
@@ -485,7 +488,7 @@ pub fn nextDeadline(p: *const Player, now: i96) ?i96 {
     var at = time.earliest(p.modes.nextDeadline(), if (p.sync.working()) now + Sync.poll_ns else null);
     if (p.catching_up) |c| at = time.earliest(at, c.until);
     at = time.earliest(at, p.commands.nextDeadline(now));
-    at = time.earliest(at, p.completer.nextDeadline(now));
+    at = time.earliest(at, if (p.completer.isBehind(&p.palette)) now else p.completer.nextDeadline(now));
     return time.earliest(at, p.panels.nextDeadline(now));
 }
 
@@ -1495,6 +1498,10 @@ test "commands from the prompt: an answer is a notice or opens the view, and a m
     try f.ran("input none");
     try testing.expect(std.mem.find(u8, f.p.modes.view().notice.?, "held") == null);
 
+    try f.expectSaid(" step  5  ", "frame 10");
+    try testing.expectStringStartsWith(f.asked(4).head, ":step  5  \u{b7} ");
+
+    try f.expectRefused("speed 2\\ ", "must be");
     try f.expectRefused("step x", "<n> must be 1 to ");
     try f.expectRefused("save-state 1", "saving is off");
     try f.expectRefused("info @gone", "no instance 'gone'; running: ");
@@ -1598,6 +1605,8 @@ test "Tab and '@' complete in the prompt, and Enter runs only what the text says
     try testing.expect(!pal.running and pal.said != null);
     try testing.expectEqualStrings("step @", pal.typed.items);
     _ = try f.typed("o");
+    try testing.expectEqual(0, f.p.nextDeadline(0));
+    try f.pump();
     try testing.expectEqualStrings("@other", pal.offers.?.items[0].name);
     _ = try f.key(.named(.tab));
     try testing.expectEqualStrings("step @other ", pal.typed.items);
@@ -1614,6 +1623,17 @@ test "Tab and '@' complete in the prompt, and Enter runs only what the text says
     try testing.expect(f.p.nextDeadline(0) != null);
     while (f.p.completer.pending != null) : (try d.tick()) try f.pump();
     try testing.expectEqualStrings("read-ram save_ram ", pal.typed.items);
+
+    pal.open();
+    try f.pump();
+    const looked_at = f.p.completer.version;
+    _ = try f.p.handle(&f.r, .{ .paste = .start }, 0);
+    for ("step @o") |c| {
+        _ = try f.p.handle(&f.r, .{ .paste = .{ .char = c } }, 0);
+        try testing.expectEqual(looked_at, f.p.completer.version);
+    }
+    while (pal.offers == null) : (try d.tick()) try f.pump();
+    try testing.expectEqualStrings("@other", pal.offers.?.items[0].name);
 }
 
 test "on the empty screen a command needs a session, and works with one" {

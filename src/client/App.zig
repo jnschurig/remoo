@@ -376,7 +376,7 @@ fn init(
         .store = store,
         .diag = diag,
         .clock = clock,
-        .empty = .init(gpa, .{ .window = window, .basic_color = basic_color, .layout = opts.status_line.game, .icons = term.icons }),
+        .empty = .init(gpa, .{ .window = window, .basic_color = basic_color, .layout = opts.status_line.game, .icons = term.icons, .browser = roms != null }),
         .panels = undefined,
         .player = undefined,
         .roms = roms,
@@ -577,6 +577,11 @@ fn answerRunning(a: *App, answer: common.Running, now: i96) !?Closed {
 
 fn asksAgain(a: *const App) bool {
     return a.to_play != null and a.shown == null and !a.player.modes.asksRunning() and !a.panels.isOpen();
+}
+
+fn isStranded(a: *const App) bool {
+    return a.shown == null and a.roms == null and a.to_play == null and
+        !a.player.palette.is_open and !a.player.commands.willAttach() and !a.panels.isOpen();
 }
 
 fn run(a: *App) !Closed {
@@ -786,6 +791,7 @@ fn turn(a: *App) !?Closed {
     if (a.mayLeave()) if (a.roms) |roms| if (roms.takeAttach()) |l| if (try a.attachRunning(l)) |closed| return closed;
     if (a.mayLeave()) if (a.panels.sessions.takeTarget()) |t| if (try a.switchTo(t, if (a.panels.sessions.only != null) .quit else .detach)) |closed| return closed;
     if (a.asksAgain()) if (try a.playOrAsk()) |closed| return closed;
+    if (a.isStranded()) return .as_asked;
     const now = a.clock.now();
     if (a.shown) |*s| if (try a.follow(s, now)) |closed| return closed;
     while (true) {

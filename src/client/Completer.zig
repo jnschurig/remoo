@@ -268,6 +268,10 @@ pub fn drop(c: *Completer) void {
     c.pending = null;
 }
 
+pub fn isBehind(c: *const Completer, p: *const Palette) bool {
+    return p.is_open and p.version != c.version;
+}
+
 pub fn follow(c: *Completer, p: *Palette, shown: ?[]const u8, now: i96) Allocator.Error!void {
     if (!p.is_open or p.prompt != c.prompt) c.forget();
     c.prompt = p.prompt;

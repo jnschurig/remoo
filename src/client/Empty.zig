@@ -22,6 +22,7 @@ pub const Config = struct {
     basic_color: bool = false,
     layout: statusline.Layout = statusline.default_layout,
     icons: statusline.Icons = .ascii,
+    browser: bool = true,
 };
 
 cfg: Config,
@@ -75,7 +76,7 @@ fn write(e: *const Empty, w: *Io.Writer, v: Modes.View) Io.Writer.Error!void {
         if (boxes.layout(lines[0..items.len], .bottom, area)) |r| try boxes.draw(w, r, lines[0..items.len], c.basic_color);
     }
     var overflow: []const []const u8 = &.{};
-    const box = if (v.help) help(v.leader, &text, &lines) else if (v.box) |b| b.lines else &.{};
+    const box = if (v.help) help(Modes.emptyItems(c.browser), v.leader, &text, &lines) else if (v.box) |b| b.lines else &.{};
     if (boxes.layout(box, .center, area)) |r| try boxes.draw(w, r, box, c.basic_color) else overflow = box;
     if (v.help and overflow.len > 0) overflow = &.{"Help needs a bigger window"};
 
@@ -86,6 +87,7 @@ fn write(e: *const Empty, w: *Io.Writer, v: Modes.View) Io.Writer.Error!void {
         .leader = v.leader,
         .message = if (overflow.len > 0) overflow else if (v.box != null and v.box.?.modal) v.box.?.lines[0..1] else if (v.notice) |*n| @as(*const [1][]const u8, n) else &.{},
         .icons = c.icons,
+        .browser = c.browser,
     }, c.layout, c.window.cols);
     try statusline.draw(w, c.window.rows, row, c.basic_color);
     if (v.palette) |p| {
@@ -93,14 +95,14 @@ fn write(e: *const Empty, w: *Io.Writer, v: Modes.View) Io.Writer.Error!void {
     }
 }
 
-fn help(lead: leader.Key, text: *[max_lines][line_len]u8, lines: *[max_lines][]const u8) []const []const u8 {
+fn help(items: []const Modes.MenuItem, lead: leader.Key, text: *[max_lines][line_len]u8, lines: *[max_lines][]const u8) []const []const u8 {
     var n: usize = 0;
     var keys_len: usize = 0;
-    for (Modes.empty_items) |item| {
+    for (items) |item| {
         var key: [line_len]u8 = undefined;
         keys_len = @max(keys_len, keysOf(&key, item, lead).len);
     }
-    for (Modes.empty_items) |item| {
+    for (items) |item| {
         var key: [line_len]u8 = undefined;
         lines[n] = line(&text[n], keysOf(&key, item, lead), keys_len, item.label);
         n += 1;
@@ -187,6 +189,12 @@ test "the menu, and help that names every key" {
     for ([_][]const u8{ "e        ROM browser", "Space c  controls", "Space    menu", "Ctrl-C   quit (twice)" }) |want| try testing.expect(s.has(want));
     try testing.expect(try s.key('x'));
     try testing.expect(!s.has("Space c"));
+
+    s.e.cfg.browser = false;
+    try testing.expect(try s.drawn());
+    try testing.expect(s.has("?: help  Space: menu") and !s.has("ROM browser"));
+    try testing.expect(try s.key('?'));
+    try testing.expect(s.has("Space c  controls") and !s.has("ROM browser"));
 }
 
 test "the prompt lies over it, or on the status line of a small window" {

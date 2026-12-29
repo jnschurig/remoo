@@ -319,7 +319,7 @@ pub fn open(b: *Browser, dir: []const u8, select: Select, now: i96, out: *Effect
     try b.requestRead(try b.gpa.dupe(u8, dir), select, now, out);
 }
 
-pub fn listingReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Error!void {
+pub fn listingReady(b: *Browser, listing: Listing, now: i96, out: *Effects) Allocator.Error!void {
     const p = b.pending.?;
     if (p.completion != null) return b.completionReady(listing, out);
     if (p.path_enter) {
@@ -341,7 +341,7 @@ pub fn listingReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Erro
     b.cursor.clamp(b.visible.items.len);
     if (listing.truncated) {
         log.warn("{f}: too many entries, read the first {d}", .{ text.escaped(b.dir.?), listing.entries.len });
-        b.setNotice(.warning, truncated_text, p.since);
+        b.setNotice(.warning, truncated_text, now);
     }
     out.push(.redraw);
 }
@@ -1267,7 +1267,7 @@ const Harness = struct {
 
     fn ready(h: *Harness, names: []const []const u8) !void {
         h.out.clear();
-        try h.b.listingReady(try Listing.fakeForTest(names), &h.out);
+        try h.b.listingReady(try Listing.fakeForTest(names), 0, &h.out);
     }
 
     fn expectAsked(h: *const Harness, want: []const u8) !void {
@@ -1603,8 +1603,12 @@ test "a truncated listing shows a notice" {
     l.truncated = true;
     const lv = logs.quiet();
     defer logs.restore(lv);
-    try h.b.listingReady(l, &h.out);
+    const slow = 10 * std.time.ns_per_s;
+    try h.b.listingReady(l, slow, &h.out);
+    h.b.tick(slow, &h.out);
     try testing.expectEqualStrings(truncated_text, h.b.noticeText().?);
+    try testing.expectEqualStrings(truncated_text, h.b.takeNews().?.text);
+    try testing.expectEqual(null, h.b.takeNews());
 }
 
 fn typeStr(h: *Harness, s: []const u8) !void {

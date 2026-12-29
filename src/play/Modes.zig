@@ -156,6 +156,12 @@ pub const empty_items = [_]MenuItem{
     .{ .key = '?', .label = "help", .action = .help },
     .{ .key = 'q', .label = "quit / sessions", .action = .quit_menu, .direct = false },
 };
+
+pub fn emptyItems(browser: bool) []const MenuItem {
+    comptime std.debug.assert(empty_items[0].action == .browser);
+    return if (browser) &empty_items else empty_items[1..];
+}
+
 pub const sync_items = [_]MenuItem{
     .{ .key = '+', .label = "faster", .action = .faster, .direct = false },
     .{ .key = '-', .label = "slower", .action = .slower, .direct = false },
@@ -445,7 +451,7 @@ fn quitItems(m: *const Modes) []const MenuItem {
 }
 
 fn menu(m: *const Modes) []const MenuItem {
-    if (m.empty) return &empty_items;
+    if (m.empty) return emptyItems(m.config.browser);
     if (m.watching) return &menu_items_watching;
     const no_game_item = m.path == .disabled or m.mode == .game;
     if (m.config.browser) return if (no_game_item) &menu_items_browser_disabled else &menu_items_browser;
@@ -453,7 +459,7 @@ fn menu(m: *const Modes) []const MenuItem {
 }
 
 fn directItems(m: *const Modes) []const MenuItem {
-    if (m.empty) return &empty_items;
+    if (m.empty) return emptyItems(m.config.browser);
     if (m.watching) return &menu_items_watching;
     return if (m.config.browser) &menu_items_browser else &menu_items;
 }
@@ -2593,6 +2599,13 @@ test "the empty screen: only what needs no game, and Ctrl-C twice" {
     _ = h.key(press(' '), 12);
     _ = h.key(press('q'), 13);
     try testing.expect(hasQuit(h.key(press('q'), 14)));
+
+    var none: Harness = .init(.{ .path = .kitty });
+    none.m.endSession();
+    try testing.expectEqual(0, none.key(press('e'), 0).len);
+    _ = none.key(press(' '), 1);
+    try testing.expect(!menuHas(none.m.view().menu.?, .browser) and menuHas(none.m.view().menu.?, .command));
+    try testing.expectEqual(0, none.key(press('e'), 2).len);
 }
 
 test "the empty screen follows what the terminal says about its keyboard, without a box or a mode" {

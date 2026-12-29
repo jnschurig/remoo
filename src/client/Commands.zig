@@ -112,12 +112,13 @@ pub fn deinit(c: *Commands) void {
 }
 
 pub fn start(c: *Commands, m: *Messages, palette: *const Palette, name: Palette.Name, shown: ?pick.Named, now: i96) Allocator.Error!Started {
-    const typed = std.mem.trim(u8, palette.typed.items, " ");
     var arena = c.runner.newArena();
     var handed_over = false;
     defer if (!handed_over) arena.deinit();
     const a = arena.allocator();
-    const args = (try words.split(a, typed, palette.config.home, palette.config.os)).words[1..];
+    const line = (try words.split(a, palette.typed.items, palette.config.home, palette.config.os)).words;
+    const typed = palette.typed.items[line[0].start..line[line.len - 1].end];
+    const args = line[1..];
 
     var session: ?[]const u8 = null;
     var known: Known = .{ .name = name, .entry = undefined };
