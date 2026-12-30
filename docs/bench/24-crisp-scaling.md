@@ -39,3 +39,16 @@ With `smooth`, which uploads 256×224, the p99 acknowledgement is about 1 ms, ex
 ## Rex keeps inline zlib at every size
 
 shm costs Rex 1.8 to 5.2 times the CPU of zlib, more the larger the frame, and misses 60 fps at 2560×1792. So there is no size above which Rex should switch to shm. shm needs no cap of its own in Rex either, because zlib comes first there and never falls back to shm.
+
+## Codes made for the frame
+
+The runs above used fixed Huffman codes. The encoder now builds codes for each frame. At 2816×2016, without a terminal, `scroll` went from 463 KB and 0.60 ms per frame to 322 KB and 0.72 ms (before base64).
+
+In Rex at 2560×1792, three 10 s runs of each, taken in turn:
+
+| Encoder | Min fps | p99 interval | p99 acknowledgement | CPU | Sent per frame |
+|---|--:|--:|--:|--:|--:|
+| Fixed codes | 60 | 23.9 to 24.4 ms | 10.7 to 10.9 ms | 17.5 ms | 560 KB |
+| Codes for the frame | 60 | 23.8 to 24.8 ms | 9.4 to 10.8 ms | 17.3 ms | 391 KB |
+
+Rex takes about as long either way, so the smaller output doesn't allow a higher cap, and the cap stays. The margin is thin: one more run with the new codes, before these six, had a p99 interval of 25.7 ms, over the limit of 25 ms, while still holding 60 fps. `temui-bench live` prints PASS from the fps alone, so the p99 interval has to be read separately.
