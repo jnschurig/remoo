@@ -13,6 +13,7 @@ pub const Where = enum {
     menu,
     framerate_menu,
     audio_menu,
+    video_menu,
     state_menu,
     quit_menu,
     browser,
@@ -27,6 +28,7 @@ pub const Where = enum {
             .menu => "menu",
             .framerate_menu => "framerate menu",
             .audio_menu => "audio menu",
+            .video_menu => "video menu",
             .state_menu => "state menu",
             .quit_menu => "quit menu",
             .browser => "ROM explorer",
@@ -92,6 +94,7 @@ pub fn find(k: Key, mappings: *const map.Mappings) Conflicts {
         };
         for (Modes.framerate_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .framerate_menu);
         for (Modes.audio_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .audio_menu);
+        for (Modes.video_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .video_menu);
         for (Modes.save_items ++ Modes.load_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .state_menu);
         for (Modes.session_items) |item| if (Modes.itemMatches(item, c)) out.add(item.label, .quit_menu);
         for (Browser.menu_items_loaded) |item| if (item.key == c) out.add(item.label, .browser_menu);
@@ -161,9 +164,9 @@ test "conflicts: what each leader shadows" {
     try expectConflicts("k", "Leader k shadows: b (game); volume up (or ↑) (audio menu); up (ROM explorer)");
     try expectConflicts("q", "Leader q shadows: quit / sessions (menu, ROM explorer menu); quit temui (quit menu)");
     try expectConflicts("c", "Leader c shadows: controls (menu, ROM explorer menu)");
-    try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu); export SRAM… (state menu); import SRAM… (state menu)");
+    try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu); sharp (video menu); export SRAM… (state menu); import SRAM… (state menu)");
     try expectConflicts("l", "Leader l shadows: a (game); load state (menu); into directory (ROM explorer)");
-    try expectConflicts("1", "Leader 1 shadows: slot 1 (state menu)");
+    try expectConflicts("1", "Leader 1 shadows: 1x (video menu); slot 1 (state menu)");
     try expectConflicts("e", "Leader e shadows: up (game); explore ROMs (TUI, menu); named states… (state menu); explore sessions (quit menu)");
     try expectConflicts("+", "Leader + shadows: faster (game, TUI, framerate menu)");
     try expectConflicts("=", "Leader = shadows: faster (game, TUI, framerate menu)");

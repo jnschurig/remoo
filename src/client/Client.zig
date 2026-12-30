@@ -4,6 +4,7 @@ const Allocator = std.mem.Allocator;
 const time = @import("../time.zig");
 const caps = @import("../term/caps.zig");
 const registry = @import("../control/registry.zig");
+const System = @import("../controls/map.zig").System;
 const PresentFps = @import("../config/Config.zig").PresentFps;
 const Modes = @import("../play/Modes.zig");
 const Viewer = @import("../play/Viewer.zig");
@@ -66,7 +67,9 @@ pub fn next(c: *Client, now: i96) Allocator.Error!?Remote.Event {
 fn ready(c: *Client) Allocator.Error!void {
     const s = &c.remote.session;
     c.label = try c.gpa.print("{s} · {s}", .{ Io.Dir.path.stem(s.rom), s.core });
-    c.picture.fps = c.present_fps.of(.named(s.system));
+    const system: System = .named(s.system);
+    c.picture.fps = c.present_fps.of(system);
+    c.picture.viewer.renderer.setMostLines(system.mostLines());
     log.info("session {s}: {s}{s}", .{ s.id, c.label, if (c.remote.watchOnly()) ", watching only" else "" });
 }
 
@@ -104,7 +107,12 @@ test "a client shows a paused session's picture, in the session's mode, and leav
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    _ = try in.start(&.{ "--playable", "--paused", "--rom", rom });
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try Io.Dir.cwd().copyFile(rom, tmp.dir, "testcore.sfc", testing.io, .{});
+    const snes_rom = try tmp.dir.realPathFileAlloc(testing.io, "testcore.sfc", testing.allocator);
+    defer testing.allocator.free(snes_rom);
+    _ = try in.start(&.{ "--playable", "--paused", "--rom", snes_rom });
     try in.expectCommand(&.{ "step", "7" }, 0, "frame 7");
     var entries = try in.list();
     defer entries.deinit();
@@ -115,7 +123,7 @@ test "a client shows a paused session's picture, in the session's mode, and leav
         var c: Client = try .open(testing.allocator, testing.io, &entries.entries[0].meta, time.awake(testing.io), .{
             .can_play = true,
             .timeout = wait.default_timeout,
-            .choice = .{ .backend = .ascii, .ascii_color = .none, .cell_px = .{ .w = 10, .h = 20 } },
+            .choice = .{ .backend = .kitty, .transports = .init(&.{.zlib}), .ascii_color = .none, .cell_px = .{ .w = 10, .h = 20 } },
             .output = .{ .writeFn = discard },
             .picture = .{ .dir = dir, .window = .{ .cols = 40, .rows = 12, .px_w = 0, .px_h = 0 } },
             .sound = .{ .on = false },
@@ -136,6 +144,7 @@ test "a client shows a paused session's picture, in the session's mode, and leav
         try testing.expectEqual(7, c.picture.number);
         try testing.expect(c.picture.frame.width > 0);
         try testing.expect(std.mem.startsWith(u8, c.label, "testcore · "));
+        try testing.expectEqual(256, c.picture.viewer.renderer.impl.kitty.most_lines);
         try testing.expect(c.stats(clock.now()).?.paused);
     }
     try in.expectCommand(&.{"info"}, 0, "paused");

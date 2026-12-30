@@ -9,6 +9,7 @@ const registry = @import("../control/registry.zig");
 const frame_shm = @import("../control/frame_shm.zig");
 const schema = @import("../config/schema.zig");
 const Renderer = @import("../render/Renderer.zig");
+const scale = @import("../render/scale.zig");
 const Modes = @import("../play/Modes.zig");
 const Stats = @import("../play/Stats.zig");
 const Viewer = @import("../play/Viewer.zig");
@@ -33,6 +34,7 @@ pub const Config = struct {
     window: caps.WinSize,
     layout: statusline.Layout = statusline.default_layout,
     icons: statusline.Icons = .ascii,
+    look: Renderer.Look = .{},
 };
 
 pub const Around = struct {
@@ -80,6 +82,7 @@ pub fn init(gpa: Allocator, io: Io, choice: caps.Choice, clock: time.Clock, outp
             .window = cfg.window,
             .layout = cfg.layout,
             .icons = cfg.icons,
+            .look = cfg.look,
         }),
         .stats = .init(clock.now()),
     };
@@ -241,6 +244,10 @@ pub fn update(p: *Picture, r: *Remote, around: Around, now: i96) !void {
         .saving = if (status.saving) |s| .of(s.sram, s.state) else .unsaid,
         .slots = around.slots,
     }, &p.stats, now);
+}
+
+pub fn told(p: *const Picture, part: scale.Part) scale.Told {
+    return p.viewer.told(part, p.frame, if (p.aspect) |a| @floatCast(a) else null);
 }
 
 pub fn under(p: *Picture) Panels.Under {

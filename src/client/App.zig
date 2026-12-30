@@ -24,6 +24,7 @@ const proto = @import("../control/proto.zig");
 const registry = @import("../control/registry.zig");
 const rundir = @import("../control/rundir.zig");
 const common = @import("../ui/common.zig");
+const scale = @import("../render/scale.zig");
 const Events = @import("../play/Events.zig");
 const Terminal = @import("../play/Terminal.zig");
 const stats_line = @import("../play/stats_line.zig");
@@ -74,6 +75,7 @@ roms: ?*Roms = null,
 shown: ?Shown = null,
 next: ?Next = null,
 audio_level: ?state.Audio = null,
+look: scale.Look,
 to_play: ?ToPlay = null,
 next_log: i96,
 
@@ -380,6 +382,7 @@ fn init(
         .panels = undefined,
         .player = undefined,
         .roms = roms,
+        .look = opts.look,
         .next_log = clock.now(),
     };
     const reserved = face.tuning.keys;
@@ -472,6 +475,7 @@ fn show(a: *App, arena: ?std.heap.ArenaAllocator, meta: registry.Metadata, held:
             .window = a.term.window(),
             .layout = a.opts.status_line.game,
             .icons = a.term.icons,
+            .look = a.look,
         },
         .sound = .{
             .on = a.face.audio,
@@ -646,11 +650,29 @@ fn goesOn(a: *App, closed: Closed) !bool {
 }
 
 fn perform(a: *App, order: Commands.Order, now: i96) !?Closed {
-    return switch (order) {
-        .attach => |t| a.switchTo(t, .detach),
-        .detach => a.startLeaving(.detach, now),
-        .kill => |k| a.startLeaving(if (k.force) .end_for_all else .end, now),
-    };
+    switch (order) {
+        .attach => |t| return a.switchTo(t, .detach),
+        .detach => return a.startLeaving(.detach, now),
+        .kill => |k| return a.startLeaving(if (k.force) .end_for_all else .end, now),
+        .look => |change| {
+            a.setLook(change);
+            try a.tellLook(change, now);
+        },
+        .tell_look => |part| try a.tellLook(part, now),
+    }
+    return null;
+}
+
+fn setLook(a: *App, change: scale.Change) void {
+    a.look = a.look.with(change);
+    if (a.shown) |*s| s.client.picture.viewer.setLook(a.look);
+    if (a.panels.cover()) a.panels.redrawAll();
+}
+
+fn tellLook(a: *App, part: scale.Part, now: i96) !void {
+    const told_look: scale.Told = if (a.shown) |*s| s.client.picture.told(part) else .{ .part = part, .look = a.look };
+    var buf: [256]u8 = undefined;
+    try a.player.conclude(a.remote(), true, try std.mem.print(&buf, "{f}", .{told_look}), null, now);
 }
 
 fn switchTo(a: *App, t: SessionsPanel.Target, how: Player.Leave) !?Closed {
@@ -815,6 +837,7 @@ fn turn(a: *App) !?Closed {
     const t = a.clock.now();
     if (try a.feedKeys(wake, t)) |closed| return closed;
     a.term.afterKeys(&a.player.modes, t, &a.player.fx);
+    try a.learnCellPx();
     return a.act(try a.player.tick(a.remote(), t), t);
 }
 
@@ -962,6 +985,17 @@ fn resize(a: *App) !void {
     const window = a.term.window();
     a.panels.resize(window.cols, window.rows);
     a.empty.resize(window);
+    a.term.askCellPx();
+    try a.resizePicture();
+}
+
+fn learnCellPx(a: *App) !void {
+    const px = a.term.takeCellPx() orelse return;
+    const s = if (a.shown) |*s| s else return;
+    if (s.client.picture.viewer.learnCellPx(px)) try a.resizePicture();
+}
+
+fn resizePicture(a: *App) !void {
     if (a.panels.cover()) return;
     const p = if (a.shown) |*s| &s.client.picture else return;
     p.viewer.resize(a.term.events.winSize(), &p.stats) catch |err| {
@@ -996,6 +1030,7 @@ fn key(a: *App, in: keys.Input, t: i96) !?Closed {
 fn act(a: *App, o: Player.Outcome, t: i96) !?Closed {
     if (o.recheck_keyboard and !is_windows) a.term.recheckKeyboard(t);
     if (o.running) |answer| return a.answerRunning(answer, t);
+    if (o.look) |change| a.setLook(change);
     const s = if (a.shown) |*s| s else return if (o.leave != null) .as_asked else null;
     const v = &s.client.picture.viewer;
     if (o.toggle_stats) v.toggleStats();

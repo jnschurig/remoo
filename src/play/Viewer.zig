@@ -3,6 +3,7 @@ const time = @import("../time.zig");
 const caps = @import("../term/caps.zig");
 const text = @import("../term/text.zig");
 const Renderer = @import("../render/Renderer.zig");
+const scale = @import("../render/scale.zig");
 const sgr = @import("../render/sgr.zig");
 const Modes = @import("Modes.zig");
 const common = @import("../ui/common.zig");
@@ -19,6 +20,8 @@ const Rect = Renderer.Rect;
 const log = std.log.scoped(.play);
 
 const status_period_ns: i96 = 250 * std.time.ns_per_ms;
+
+const skipped_retry_ns: i96 = 4 * std.time.ns_per_ms;
 
 const dim_level = 102;
 
@@ -38,6 +41,7 @@ pub const Config = struct {
     window: caps.WinSize,
     layout: statusline.Layout = statusline.default_layout,
     icons: statusline.Icons = .ascii,
+    look: Renderer.Look = .{},
 };
 
 pub const Source = struct {
@@ -119,7 +123,7 @@ const Layers = struct {
 
 const menu_line_len = 48;
 comptime {
-    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.save_items ++ Modes.load_items ++ Modes.session_items) |item| {
+    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.video_items ++ Modes.save_items ++ Modes.load_items ++ Modes.session_items) |item| {
         std.debug.assert("k  ".len + item.label.len <= menu_line_len);
     }
 }
@@ -134,6 +138,9 @@ rect: Rect,
 status_row: ?u32,
 window_cols: u32,
 cell_px: caps.CellPx,
+cell_px_known: bool,
+look: scale.Look,
+retry_at: ?i96 = null,
 presented_seq: u64 = 0,
 force: bool = true,
 detailed_stats: bool,
@@ -144,6 +151,7 @@ status_len: usize = 0,
 status_stale: bool = true,
 next_status_ns: i96 = 0,
 drawn: ?Layers = null,
+image: ?Rect = null,
 menu_text: [Modes.max_menu_items][menu_line_len]u8 = undefined,
 menu_lines: [Modes.max_menu_items + 1][]const u8,
 menu_header: [menu_header_len]u8 = undefined,
@@ -154,7 +162,7 @@ buf: std.Io.Writer.Allocating,
 pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time.Clock, output: Output, cfg: Config) !Viewer {
     var v: Viewer = .{
         .gpa = gpa,
-        .renderer = try .init(gpa, io, choice, .{}),
+        .renderer = try .init(gpa, io, choice, .{ .kitty = .{ .clock = clock, .look = cfg.look } }),
         .clock = clock,
         .output = output,
         .basic_color = choice.backend == .ascii and choice.ascii_color == .none,
@@ -162,6 +170,8 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time
         .status_row = undefined,
         .window_cols = undefined,
         .cell_px = choice.cell_px,
+        .cell_px_known = choice.cell_px_known,
+        .look = cfg.look,
         .detailed_stats = cfg.detailed_stats,
         .status_layout = cfg.layout,
         .icons = cfg.icons,
@@ -191,12 +201,23 @@ fn menuLines(v: *Viewer, view: Modes.View, src: Source) MenuText {
             .load => "load state",
         };
         n = 1;
+    } else if (view.video_menu) {
+        v.menu_lines[0] = v.lookIgnored() orelse "video";
+        n = 1;
     } else if (view.menu_title) |t| {
         v.menu_lines[0] = t;
         n = 1;
     }
+    const plan = if (view.video_menu) v.renderer.plan(src.frame, v.rect, src.aspect) else null;
     for (items, 0..) |item, i| {
         const buf = &v.menu_text[i];
+        if (view.video_menu) {
+            const change = Modes.lookOf(item);
+            if (v.outOfReach(change, plan)) faint.set(n);
+            v.menu_lines[n] = lookLine(buf, item, change, v.look, plan);
+            n += 1;
+            continue;
+        }
         v.menu_lines[n] = if (view.state_menu != null and item.action == .slot) blk: {
             const slot = src.slots[item.key - '1'];
             if (slot == .empty and view.state_menu == .load) faint.set(n);
@@ -205,6 +226,45 @@ fn menuLines(v: *Viewer, view: Modes.View, src: Source) MenuText {
         n += 1;
     }
     return .{ .lines = v.menu_lines[0..n], .faint = faint };
+}
+
+pub fn lookIgnored(v: *const Viewer) ?[]const u8 {
+    return switch (v.renderer.backend()) {
+        .halfblock => "no effect: half-block graphics",
+        .ascii => "no effect: ASCII graphics",
+        .kitty => if (v.cell_px_known) null else "no effect: the terminal reports no cell size",
+    };
+}
+
+pub fn told(v: *const Viewer, part: scale.Part, frame: Renderer.Frame, aspect: ?f32) scale.Told {
+    return .{ .part = part, .look = v.look, .plan = v.renderer.plan(frame, v.rect, aspect), .ignored = v.lookIgnored() };
+}
+
+fn outOfReach(v: *const Viewer, change: scale.Change, plan: ?scale.Plan) bool {
+    if (v.lookIgnored() != null) return true;
+    const p = plan orelse return false;
+    return switch (change) {
+        .scale => |s| switch (s) {
+            .fill => false,
+            .auto => p.largest == 0,
+            .times => |n| n > p.largest,
+        },
+        .filter => false,
+    };
+}
+
+fn lookLine(buf: *[menu_line_len]u8, item: Modes.MenuItem, change: scale.Change, look: scale.Look, plan: ?scale.Plan) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    const chosen = std.meta.eql(look, look.with(change));
+    w.print("{c} {s} {s}", .{ item.key, if (chosen) "•" else " ", item.label }) catch unreachable;
+    if (chosen) if (plan) |p| switch (change) {
+        .filter => |f| if (f != p.filter) w.print(" ({t})", .{p.filter}) catch unreachable,
+        .scale => |s| if (s != .fill) {
+            const shown: scale.Scale = if (p.times) |n| .{ .times = @min(n, std.math.maxInt(u8)) } else .fill;
+            if (!std.meta.eql(s, shown)) w.print(" ({f})", .{shown}) catch unreachable;
+        },
+    };
+    return w.buffered();
 }
 
 fn slotLine(buf: *[menu_line_len]u8, key: u8, slot: States.Slot) []const u8 {
@@ -262,14 +322,21 @@ fn setWindow(v: *Viewer, ws: caps.WinSize) void {
 }
 
 pub fn nextDeadline(v: *const Viewer, src_seq: u64, now: i96) ?i96 {
-    if (v.force) return now;
+    const present_at = @max(now, v.retry_at orelse now);
+    if (v.force) return present_at;
     return time.earliest(
-        if (src_seq == v.presented_seq) null else now,
+        if (src_seq == v.presented_seq) null else present_at,
         if (v.status_row != null) v.next_status_ns else null,
     );
 }
 
 pub fn forcePresent(v: *Viewer) void {
+    v.force = true;
+}
+
+pub fn setLook(v: *Viewer, look: scale.Look) void {
+    v.look = look;
+    v.renderer.setLook(look);
     v.force = true;
 }
 
@@ -286,6 +353,13 @@ fn statsShown(v: *const Viewer) bool {
     return v.detailed_stats;
 }
 
+pub fn learnCellPx(v: *Viewer, px: caps.CellPx) bool {
+    if (v.cell_px_known and std.meta.eql(v.cell_px, px)) return false;
+    v.cell_px = px;
+    v.cell_px_known = true;
+    return true;
+}
+
 pub fn resize(v: *Viewer, ws: ?caps.WinSize, stats: *Stats) !void {
     v.buf.clearRetainingCapacity();
     const w = &v.buf.writer;
@@ -293,12 +367,15 @@ pub fn resize(v: *Viewer, ws: ?caps.WinSize, stats: *Stats) !void {
     try w.writeAll("\x1b[0m\x1b[2J");
     if (ws) |s| {
         v.setWindow(s);
-        if (s.cols > 0 and s.rows > 0 and s.px_w >= s.cols and s.px_h >= s.rows)
-            v.cell_px = .{ .w = s.px_w / s.cols, .h = s.px_h / s.rows };
+        if (s.cellPxFrom(if (v.cell_px_known) v.cell_px else null)) |px| {
+            v.cell_px = px;
+            v.cell_px_known = true;
+        }
         log.debug("resized to {d}x{d} cells, cell {d}x{d} px", .{ s.cols, s.rows, v.cell_px.w, v.cell_px.h });
     }
-    v.renderer.resize(v.cell_px);
+    v.renderer.resize(v.cell_px, v.cell_px_known);
     v.drawn = null;
+    v.image = null;
     v.status_stale = true;
     v.next_status_ns = 0;
     v.force = true;
@@ -310,10 +387,10 @@ fn place(v: *Viewer, src: Source, image: Rect) Layers {
     var l: Layers = .{};
     if (view.menu != null) {
         const m = v.menuLines(view, src);
-        if (boxes.layout(m.lines, .bottom, image)) |r| l.menu = .init(r, m.lines, m.faint);
+        if (boxes.layoutOver(m.lines, .bottom, image, v.rect)) |r| l.menu = .init(r, m.lines, m.faint);
     }
     if (view.box) |b| {
-        if (boxes.layout(b.lines, .center, image)) |r| l.box = .init(r, b.lines, .empty) else l.overflow = b.lines;
+        if (boxes.layoutOver(b.lines, .center, image, v.rect)) |r| l.box = .init(r, b.lines, .empty) else l.overflow = b.lines;
     }
     if (view.palette) |p| if (v.status_row) |row| {
         if (p.place(.{ .cols = v.window_cols, .rows = row - 1 })) |r| l.palette = .{ .rect = r, .version = p.version };
@@ -325,10 +402,11 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     const new_frame = src.seq != v.presented_seq;
     const dim_wanted = src.view.mode == .tui and !src.view.watching;
     const dim_changed = if (v.dimmed) |d| d != dim_wanted else false;
-    var present = new_frame or v.force or dim_changed;
     const image = v.renderer.fitted(src.frame, v.rect, src.aspect);
+    const image_moved = if (v.image) |i| !std.meta.eql(i, image) else true;
+    var present = new_frame or v.force or dim_changed or image_moved;
     const want = v.place(src, image);
-    const layers_changed = if (v.drawn) |d| !d.eql(want) else true;
+    const layers_changed = image_moved or (if (v.drawn) |d| !d.eql(want) else true);
     const status_due = v.status_row != null and (layers_changed or v.status_stale or now >= v.next_status_ns);
     if (!present and !layers_changed and !status_due) return;
 
@@ -340,27 +418,33 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
         var old_buf: [Layers.max]Rect = undefined;
         const old_rects = d.rects(&old_buf);
         if (!rectsEql(old_rects, want_rects)) {
-            if (v.renderer.backend() == .kitty) {
-                for (old_rects) |r| try sgr.clearRect(w, r);
-            } else {
-                if (d.palette) |p| try sgr.clearRect(w, p.rect);
-                present = true;
-            }
+            const kitty = v.renderer.backend() == .kitty;
+            for (old_rects) |r| if (kitty or !within(r, image)) try sgr.clearRect(w, r);
+            if (!kitty) present = true;
         }
     };
 
     const t0 = v.clock.now();
     if (present) {
         const frame = if (dim_wanted) try v.dimmedFrame(src.frame) else src.frame;
-        try v.renderer.present(w, frame, v.rect, .{ .aspect = src.aspect, .occlude = want_rects });
-        v.dimmed = dim_wanted;
-        if (!image.isEmpty()) {
-            const t1 = v.clock.now();
-            stats.encoded(t1, @intCast(@max(t1 - t0, 0)));
-            stats.presented(now);
+        switch (try v.renderer.present(w, frame, v.rect, .{ .aspect = src.aspect, .occlude = want_rects })) {
+            .skipped => {
+                v.retry_at = now + skipped_retry_ns;
+                v.force = true;
+            },
+            .drawn => {
+                v.retry_at = null;
+                v.dimmed = dim_wanted;
+                v.image = image;
+                if (!image.isEmpty()) {
+                    const t1 = v.clock.now();
+                    stats.encoded(t1, @intCast(@max(t1 - t0, 0)));
+                    stats.presented(now);
+                }
+                v.presented_seq = src.seq;
+                v.force = false;
+            },
         }
-        v.presented_seq = src.seq;
-        v.force = false;
     }
     if (layers_changed) {
         if (want.menu) |m| try boxes.drawDimmed(w, m.rect, m.lines, v.basic_color, m.faint);
@@ -384,27 +468,30 @@ pub fn backdrop(v: *Viewer, frame: Renderer.Frame, aspect: ?f32, panel: Rect, ws
     try v.resize(ws, stats);
     if (frame.isEmpty()) return;
     v.buf.clearRetainingCapacity();
-    const image = v.renderer.fitted(frame, v.rect, aspect);
     const f = try v.dimmedFrame(frame);
-    darkenUnder(v.dim_buf.items, frame.width, frame.height, image, panel);
-    try v.renderer.present(&v.buf.writer, f, v.rect, .{ .aspect = aspect, .occlude = &.{panel} });
+    if (v.renderer.placed(frame, v.rect, aspect)) |p| darkenUnder(v.dim_buf.items, p, panel);
+    const presented = try v.renderer.present(&v.buf.writer, f, v.rect, .{ .aspect = aspect, .occlude = &.{panel} });
+    std.debug.assert(presented == .drawn);
     v.dimmed = true;
     try v.flush(stats);
 }
 
-fn darkenUnder(rgb: []u8, width: usize, height: usize, image: Rect, panel: Rect) void {
-    if (image.isEmpty() or width == 0 or height == 0) return;
-    const c0: usize = @max(panel.col, image.col);
-    const c1: usize = @min(panel.col + panel.cols, image.col + image.cols);
-    const r0: usize = @max(panel.row, image.row);
-    const r1: usize = @min(panel.row + panel.rows, image.row + image.rows);
+fn within(r: Rect, outer: Rect) bool {
+    return r.col >= outer.col and r.col + r.cols <= outer.col + outer.cols and
+        r.row >= outer.row and r.row + r.rows <= outer.row + outer.rows;
+}
+
+fn darkenUnder(rgb: []u8, p: Renderer.Placed, panel: Rect) void {
+    const image = p.box;
+    const c0 = @max(panel.col, image.col);
+    const c1 = @min(panel.col + panel.cols, image.col + image.cols);
+    const r0 = @max(panel.row, image.row);
+    const r1 = @min(panel.row + panel.rows, image.row + image.rows);
     if (c0 >= c1 or r0 >= r1) return;
-    const ic: usize = image.cols;
-    const ir: usize = image.rows;
-    const x0 = (c0 - image.col) * width / ic;
-    const x1 = @min(width, ((c1 - image.col) * width + ic - 1) / ic);
-    const y0 = (r0 - image.row) * height / ir;
-    const y1 = @min(height, ((r1 - image.row) * height + ir - 1) / ir);
+    const x0, const x1 = p.x.under(image.cols, c0 - image.col, c1 - image.col);
+    const y0, const y1 = p.y.under(image.rows, r0 - image.row, r1 - image.row);
+    if (x0 >= x1 or y0 >= y1) return;
+    const width: usize = p.x.src;
     for (y0..y1) |y| {
         for (rgb[(y * width + x0) * 3 .. (y * width + x1) * 3]) |*b| b.* = @intCast((@as(u16, b.*) * panel_dim_level) >> 8);
     }
@@ -580,7 +667,8 @@ test "the first update presents; an unchanged frame is not re-sent" {
 
 test "darkenUnder darkens only the pixels under the panel" {
     var rgb: [4 * 2 * 3]u8 = @splat(200);
-    darkenUnder(&rgb, 4, 2, .{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, .{ .col = 2, .row = 1, .cols = 2, .rows = 1 });
+    const plain: Renderer.Placed = .{ .box = .{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, .x = .{ .src = 4, .size = 4 }, .y = .{ .src = 2, .size = 2 } };
+    darkenUnder(&rgb, plain, .{ .col = 2, .row = 1, .cols = 2, .rows = 1 });
     const d: u8 = (200 * panel_dim_level) >> 8;
     for (0..4) |x| {
         const want: u8 = if (x == 1 or x == 2) d else 200;
@@ -588,8 +676,14 @@ test "darkenUnder darkens only the pixels under the panel" {
         try testing.expectEqual(@as(u8, 200), rgb[(4 + x) * 3]);
     }
     var rgb2: [4 * 2 * 3]u8 = @splat(200);
-    darkenUnder(&rgb2, 4, 2, .{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, .{ .col = 9, .row = 9, .cols = 2, .rows = 2 });
+    darkenUnder(&rgb2, plain, .{ .col = 9, .row = 9, .cols = 2, .rows = 2 });
     try testing.expectEqualSlices(u8, &@as([24]u8, @splat(200)), &rgb2);
+
+    const padded: Renderer.Placed = .{ .box = plain.box, .x = .{ .src = 4, .size = 8, .before = 6, .after = 2 }, .y = .{ .src = 2, .size = 2 } };
+    darkenUnder(&rgb2, padded, .{ .col = 1, .row = 1, .cols = 1, .rows = 2 });
+    try testing.expectEqualSlices(u8, &@as([24]u8, @splat(200)), &rgb2);
+    darkenUnder(&rgb2, padded, .{ .col = 1, .row = 1, .cols = 2, .rows = 1 });
+    for (0..4) |x| try testing.expectEqual(if (x == 0) d else 200, rgb2[x * 3]);
 }
 
 test "the backdrop presents the dimmed frame and leaves the panel's cells alone" {
@@ -728,7 +822,7 @@ test "detailed stats toggle in the status line" {
     try testing.expectEqual(1, h.stats.totals.presented);
 }
 
-const menu_rows = 16;
+const menu_rows = 17;
 
 test "the menu is drawn, then closed with its cells repainted" {
     var ref: Harness = .{};
@@ -750,12 +844,12 @@ test "the menu is drawn, then closed with its cells repainted" {
     var buf: [512]u8 = undefined;
     try testing.expect(contains(h.row(&buf, m.row + 1), "p  pause / resume"));
     try testing.expect(contains(h.row(&buf, m.row + 3), "f  framerate"));
-    try testing.expect(contains(h.row(&buf, m.row + 6), "c  controls"));
-    try testing.expect(contains(h.row(&buf, m.row + 7), "s  save state"));
-    try testing.expect(contains(h.row(&buf, m.row + 8), "l  load state"));
-    try testing.expect(contains(h.row(&buf, m.row + 9), ":  command"));
-    try testing.expect(contains(h.row(&buf, m.row + 11), "r  reset"));
-    try testing.expect(contains(h.row(&buf, m.row + 12), "q  quit"));
+    try testing.expect(contains(h.row(&buf, m.row + 7), "c  controls"));
+    try testing.expect(contains(h.row(&buf, m.row + 8), "s  save state"));
+    try testing.expect(contains(h.row(&buf, m.row + 9), "l  load state"));
+    try testing.expect(contains(h.row(&buf, m.row + 10), ":  command"));
+    try testing.expect(contains(h.row(&buf, m.row + 12), "r  reset"));
+    try testing.expect(contains(h.row(&buf, m.row + 13), "q  quit"));
 
     try v.update(viewSource(1, tui_view), &h.stats, 2);
     try testing.expectEqual(null, v.drawn.?.menu);
@@ -776,8 +870,8 @@ test "the menu draws the items the view gives: no way back to the game when disa
     var r = m.rect.row + 1;
     while (r < m.rect.row + m.rect.rows - 1) : (r += 1)
         try testing.expect(!contains(h.row(&buf, r), "back to game"));
-    try testing.expect(contains(h.row(&buf, m.rect.row + 10), "r  reset"));
-    try testing.expect(contains(h.row(&buf, m.rect.row + 11), "q  quit"));
+    try testing.expect(contains(h.row(&buf, m.rect.row + 11), "r  reset"));
+    try testing.expect(contains(h.row(&buf, m.rect.row + 12), "q  quit"));
 }
 
 test "the framerate and sync menus have their title as header" {
@@ -831,6 +925,94 @@ test "the audio menu: its header, redrawn when the volume changes; the reason wi
     try testing.expectEqual(Modes.menu_items.len, v.drawn.?.menu.?.lines.len);
 }
 
+const video_view: Modes.View = .{ .mode = .game, .menu = &Modes.video_items, .video_menu = true, .box = null };
+
+fn expectVideo(v: *const Viewer, want: []const []const u8, faint: []const u8) !void {
+    const m = v.drawn.?.menu.?;
+    try testing.expectEqual(Modes.video_items.len + 1, m.lines.len);
+    for (want) |line| {
+        for (m.lines) |l| {
+            if (std.mem.eql(u8, l, line)) break;
+        } else {
+            for (m.lines) |l| std.debug.print("{s}\n", .{l});
+            std.debug.print("no line: {s}\n", .{line});
+            return error.TestExpectedLine;
+        }
+    }
+    try testing.expect(!m.faint.isSet(0));
+    for (Modes.video_items, 1..) |item, i| {
+        errdefer std.debug.print("key {c}\n", .{item.key});
+        try testing.expectEqual(std.mem.findScalar(u8, faint, item.key) != null, m.faint.isSet(i));
+    }
+}
+
+test "the video menu: marks the choice, says what is on screen instead, and draws scales that don't fit faint" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 60, 24);
+    defer v.deinit(&h.stats);
+    const rgb: [80 * 120 * 3]u8 = @splat(90);
+    var src = viewSource(1, video_view);
+    src.frame = .{ .width = 80, .height = 120, .rgb = &rgb };
+    src.status.paused = true;
+
+    try v.update(src, &h.stats, 0);
+    try expectVideo(&v, &.{ "video", "f • fill the window", "a   auto integer", "3   3x", "s • sharp", "n   nearest" }, "456789");
+    const filled = v.image.?;
+    _ = h.take();
+    try v.update(src, &h.stats, 1);
+    try testing.expectEqual(0, h.take().len);
+
+    const Step = struct { look: scale.Look, want: []const []const u8 };
+    for ([_]Step{
+        .{ .look = .{ .scale = .auto }, .want = &.{ "f   fill the window", "a • auto integer (3x)", "3   3x" } },
+        .{ .look = .{ .scale = .{ .times = 2 } }, .want = &.{ "a   auto integer", "2 • 2x" } },
+        .{ .look = .{ .scale = .{ .times = 5 }, .filter = .nearest }, .want = &.{ "5 • 5x (3x)", "3   3x", "s   sharp", "n • nearest (sharp)" } },
+        .{ .look = .{ .scale = .{ .times = 2 }, .filter = .nearest }, .want = &.{ "2 • 2x", "n • nearest" } },
+        .{ .look = .{ .scale = .{ .times = 1 }, .filter = .smooth }, .want = &.{ "1 • 1x", "m • smooth" } },
+    }, 2..) |s, i| {
+        errdefer std.debug.print("step {d}\n", .{i});
+        v.setLook(s.look);
+        try testing.expectEqual(@as(?i96, @intCast(i)), v.nextDeadline(1, @intCast(i)));
+        try v.update(src, &h.stats, @intCast(i));
+        try testing.expect(contains(h.take(), "a=T,"));
+        try expectVideo(&v, s.want, "456789");
+        try testing.expect(v.image.?.rows <= filled.rows);
+    }
+
+    v.setLook(.{ .scale = .{ .times = 5 }, .filter = .nearest });
+    try v.resize(.{ .cols = 60, .rows = 6, .px_w = 0, .px_h = 0 }, &h.stats);
+    try v.update(src, &h.stats, 10);
+    try expectVideo(&v, &.{ "5 • 5x (fill)", "n • nearest (sharp)" }, "a123456789");
+    try testing.expectFmt("scale 5x, shown as fill: the window is too small for 1x", "{f}", .{v.told(.scale, src.frame, src.aspect)});
+}
+
+test "the video menu says why nothing applies, and still marks the choice" {
+    const all_faint = "fa123456789snm";
+    for ([_]struct { caps.Backend, []const u8 }{
+        .{ .ascii, "no effect: ASCII graphics" },
+        .{ .halfblock, "no effect: half-block graphics" },
+        .{ .kitty, "no effect: the terminal reports no cell size" },
+    }) |c| {
+        errdefer std.debug.print("{t}\n", .{c[0]});
+        var h: Harness = .{};
+        defer h.deinit();
+        var v = try h.viewerOn(c[0], 60, 24);
+        defer v.deinit(&h.stats);
+        if (c[0] == .kitty) {
+            v.cell_px_known = false;
+            v.renderer.resize(v.cell_px, false);
+        }
+        v.setLook(.{ .scale = .{ .times = 2 } });
+        try v.update(viewSource(1, video_view), &h.stats, 0);
+        const marked: []const []const u8 = if (c[0] == .kitty) &.{ c[1], "2 • 2x (fill)", "s • sharp (smooth)" } else &.{ c[1], "2 • 2x", "s • sharp" };
+        try expectVideo(&v, marked, all_faint);
+        var buf: [128]u8 = undefined;
+        for ([_]struct { scale.Part, []const u8 }{ .{ .scale, "scale 2x" }, .{ .filter, "filter sharp" } }) |t|
+            try testing.expectFmt(try std.mem.print(&buf, "{s}; {s}", .{ t[1], c[1] }), "{f}", .{v.told(t[0], viewSource(1, video_view).frame, null)});
+    }
+}
+
 test "a centered box over the menu; new frames keep clear of both" {
     var ref: Harness = .{};
     defer ref.deinit();
@@ -860,10 +1042,87 @@ test "a centered box over the menu; new frames keep clear of both" {
     try v.update(viewSource(2, menu_view), &h.stats, 18 * ms);
     for (m.row..m.row + m.rows) |r| try testing.expect(h.screen.at(@intCast(r), m.col).bg);
     try testing.expect(contains(h.row(&buf, m.row + 1), "p  pause / resume"));
-    try testing.expect(contains(h.row(&buf, m.row + 6), "c  controls"));
+    try testing.expect(contains(h.row(&buf, m.row + 7), "c  controls"));
 
     try v.update(viewSource(2, tui_view), &h.stats, 19 * ms);
     try TestScreen.expectSame(&ref.screen, &h.screen, 40, menu_rows);
+}
+
+test "a skipped frame leaves the picture alone and is retried, also while paused; the newest one follows" {
+    if (comptime !@import("../render/kitty.zig").posix) return error.SkipZigTest;
+    const kitty_objects = @import("../term/kitty_objects.zig");
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 40, 12);
+    defer v.deinit(&h.stats);
+    v.renderer.setLook(.{ .filter = .smooth });
+    const k = &v.renderer.impl.kitty;
+    k.transports = .init(&.{ .shm, .zlib });
+    k.max_unread = 8 * 6 * 4;
+    var name: [64]u8 = undefined;
+    const first = try std.mem.printSentinel(&name, "/{s}-{d}-{d}-0", .{ k.prefix, k.pid, k.pair }, 0);
+
+    var src = testSource(1);
+    src.status.paused = true;
+    try v.update(src, &h.stats, 0);
+    try testing.expect(contains(h.take(), "a=T,"));
+    src.seq = 2;
+    try v.update(src, &h.stats, 1);
+    try testing.expectEqual(0, h.take().len);
+    try testing.expectEqual(1, h.stats.totals.presented);
+    try testing.expectEqual(1 + skipped_retry_ns, v.nextDeadline(2, 1));
+
+    src.seq = 3;
+    try v.update(src, &h.stats, 1 + skipped_retry_ns);
+    try testing.expectEqual(0, h.take().len);
+    try testing.expectEqual(1 + 2 * skipped_retry_ns, v.nextDeadline(3, 1 + skipped_retry_ns));
+
+    kitty_objects.unlink(.shm, first);
+    try v.update(src, &h.stats, 1 + 2 * skipped_retry_ns);
+    try testing.expect(contains(h.take(), "a=T,"));
+    try testing.expectEqual(2, h.stats.totals.presented);
+    try testing.expectEqual(3, v.presented_seq);
+    try testing.expectEqual(status_period_ns, v.nextDeadline(3, 1 + 2 * skipped_retry_ns));
+}
+
+test "a resize that reports pixels makes the cell size known, and leftover pixels don't change it" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 40, 12);
+    defer v.deinit(&h.stats);
+    v.cell_px_known = false;
+    v.renderer.resize(v.cell_px, false);
+    const small = v.renderer.impl.kitty.plan(testSource(1).frame, v.rect, null).?;
+    try testing.expect(small.limits.contains(.assumed_cell));
+    try v.resize(.{ .cols = 40, .rows = 12, .px_w = 0, .px_h = 0 }, &h.stats);
+    try testing.expect(!v.cell_px_known);
+    try v.resize(.{ .cols = 100, .rows = 40, .px_w = 1400, .px_h = 1280 }, &h.stats);
+    try testing.expect(v.cell_px_known);
+    try testing.expectEqual(caps.CellPx{ .w = 14, .h = 32 }, v.cell_px);
+    try testing.expect(!v.renderer.impl.kitty.plan(testSource(1).frame, v.rect, null).?.limits.contains(.assumed_cell));
+    try v.resize(.{ .cols = 38, .rows = 6, .px_w = 542, .px_h = 200 }, &h.stats);
+    try testing.expectEqual(caps.CellPx{ .w = 14, .h = 32 }, v.cell_px);
+}
+
+test "a cell size learned later applies at the next resize; the one already known changes nothing" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 100, 40);
+    defer v.deinit(&h.stats);
+    const no_px: caps.WinSize = .{ .cols = 100, .rows = 40, .px_w = 0, .px_h = 0 };
+    v.cell_px_known = false;
+    v.setLook(.{ .filter = .nearest, .scale = .{ .times = 2 } });
+    for ([_]caps.CellPx{ .{ .w = 14, .h = 32 }, .{ .w = 20, .h = 46 } }) |px| {
+        try testing.expect(v.learnCellPx(px));
+        try testing.expect(!v.learnCellPx(px));
+        try v.resize(no_px, &h.stats);
+        try testing.expectEqual(px, v.cell_px);
+        const frame = testSource(1).frame;
+        const p = v.renderer.impl.kitty.plan(frame, v.rect, null).?;
+        try testing.expectEqual(2, p.times.?);
+        try testing.expectEqual(2 * frame.height, p.y.size);
+        try testing.expectEqual(0, p.y.total() % px.h);
+    }
 }
 
 test "resize re-centers and redraws an open box" {
@@ -879,7 +1138,7 @@ test "resize re-centers and redraws an open box" {
     h.cols = 70;
     try v.update(viewSource(1, view), &h.stats, 1);
     const image = v.renderer.fitted(testSource(1).frame, v.rect, null);
-    const want = boxes.layout(&common.ctrl_c_text, .center, image).?;
+    const want = boxes.layoutOver(&common.ctrl_c_text, .center, image, v.rect).?;
     try testing.expectEqual(want, v.drawn.?.box.?.rect);
     try testing.expectEqual('┌', h.screen.at(want.row, want.col).cp);
     var buf: [512]u8 = undefined;
@@ -894,14 +1153,14 @@ test "resize re-centers and redraws an open box" {
 test "a window too small for a box puts its text on the status line" {
     var h: Harness = .{};
     defer h.deinit();
-    var v = try h.viewerSized(false, 60, 4);
+    var v = try h.viewerSized(false, 60, 3);
     defer v.deinit(&h.stats);
     var view = tui_view;
     view.box = quit_box;
     try v.update(viewSource(1, view), &h.stats, 0);
     try testing.expectEqual(null, v.drawn.?.box);
     var buf: [512]u8 = undefined;
-    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 4), " TUI  Quit? Enter or q to confirm"));
+    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 3), " TUI  Quit? Enter or q to confirm"));
 }
 
 test "resize clears and repaints into the new window; too small draws nothing" {
@@ -1009,7 +1268,7 @@ test "the prompt lies across the window, on every backend, and its cells are rep
         view.palette = &p;
         try v.update(viewSource(1, view), &h.stats, 1);
         const all = v.drawn.?.palette.?.rect;
-        try testing.expectEqual(Rect{ .col = 1, .row = 5, .cols = 60, .rows = 11 }, all);
+        try testing.expectEqual(Rect{ .col = 1, .row = menu_rows - 11, .cols = 60, .rows = 11 }, all);
         try h.screen.expectSolid(all);
 
         _ = h.take();
@@ -1018,13 +1277,73 @@ test "the prompt lies across the window, on every backend, and its cells are rep
         for ("spe") |c| _ = try p.handle(.{ .key = .char(c) });
         try v.update(viewSource(1, view), &h.stats, 3);
         var buf: [512]u8 = undefined;
-        try testing.expect(contains(h.row(&buf, 14), ":spe"));
+        try testing.expect(contains(h.row(&buf, menu_rows - 2), ":spe"));
         try testing.expectEqual(4, v.drawn.?.palette.?.rect.rows);
         try v.update(viewSource(2, view), &h.stats, 17 * ms);
-        try testing.expect(contains(h.row(&buf, 14), ":spe"));
+        try testing.expect(contains(h.row(&buf, menu_rows - 2), ":spe"));
 
         try v.update(viewSource(1, tui_view), &h.stats, 34 * ms);
         try TestScreen.expectSame(&ref.screen, &h.screen, 60, menu_rows);
+    }
+}
+
+test "menus and boxes stay whole over a small picture, and leave nothing behind when it moves, the window changes or they close" {
+    const small: Renderer.Look = .{ .scale = .{ .times = 1 } };
+    var both = menu_view;
+    both.box = quit_box;
+    var p: Palette = .init(testing.allocator, .{ .os = .linux });
+    defer p.deinit();
+    p.open();
+    var prompt = tui_view;
+    prompt.palette = &p;
+    const Step = struct { view: Modes.View, aspect: f32 = 0.3, look: Renderer.Look = small, rows: u16 = menu_rows + 4 };
+    const steps = [_]Step{
+        .{ .view = tui_view },
+        .{ .view = menu_view },
+        .{ .view = both },
+        .{ .view = both, .aspect = 3 },
+        .{ .view = both, .aspect = 3, .look = .{} },
+        .{ .view = both },
+        .{ .view = both, .rows = menu_rows },
+        .{ .view = menu_view, .rows = menu_rows },
+        .{ .view = prompt, .rows = menu_rows },
+        .{ .view = prompt, .aspect = 2, .rows = menu_rows },
+        .{ .view = tui_view, .aspect = 2, .rows = menu_rows },
+        .{ .view = both },
+        .{ .view = tui_view },
+    };
+    for ([_]caps.Backend{ .ascii, .halfblock, .kitty }) |backend| {
+        var h: Harness = .{};
+        defer h.deinit();
+        var v = try h.viewerOn(backend, 50, steps[0].rows);
+        defer v.deinit(&h.stats);
+        var rows = steps[0].rows;
+        for (steps, 0..) |s, i| {
+            errdefer std.debug.print("{t}, step {d}\n", .{ backend, i });
+            var src = viewSource(1, s.view);
+            src.aspect = s.aspect;
+            if (s.rows != rows) try v.resize(.{ .cols = 50, .rows = s.rows, .px_w = 0, .px_h = 0 }, &h.stats);
+            rows = s.rows;
+            v.renderer.setLook(s.look);
+            try v.update(src, &h.stats, @intCast(i));
+
+            var ref: Harness = .{};
+            defer ref.deinit();
+            var rv = try ref.viewerOn(backend, 50, s.rows);
+            defer rv.deinit(&ref.stats);
+            rv.renderer.setLook(s.look);
+            try rv.update(src, &ref.stats, 0);
+            try TestScreen.expectSame(&ref.screen, &h.screen, 50, s.rows);
+
+            const drawn = v.drawn.?;
+            if (s.view.menu) |items| {
+                const m = drawn.menu.?.rect;
+                try testing.expectEqual(items.len + 2, m.rows);
+                try testing.expectEqual('┌', h.screen.at(m.row, m.col).cp);
+                try testing.expectEqual('┘', h.screen.at(m.row + m.rows - 1, m.col + m.cols - 1).cp);
+            }
+            if (s.view.box != null) try h.screen.expectSolid(drawn.box.?.rect);
+        }
     }
 }
 

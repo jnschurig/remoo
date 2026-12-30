@@ -11,6 +11,7 @@ const delay = @import("delay.zig");
 
 const caps = temui.term.caps;
 const Renderer = temui.render.Renderer;
+const scale = temui.render.scale;
 const Io = std.Io;
 
 pub const std_options: std.Options = .{
@@ -34,12 +35,18 @@ const usage_text =
     \\       temui-bench delay [options]
     \\
     \\common:
-    \\  --source <s>        scroll (default), sprites or testcore
+    \\  --source <s>        scroll (default), sprites, noise or testcore
     \\  --size <WxH>        synthetic scene size (default 256x224; testcore is 256x224)
     \\  --cells <CxR>       draw into CxR cells (encode default 128x56 at 10x20 px
     \\                      cells; live default: the whole window)
     \\  --out <file>        also write results as JSON lines to <file>
     \\  --log-file <file>   log here instead of temui's log directory
+    \\
+    \\encode and live, kitty only:
+    \\  --filter <f>        smooth (default), sharp or nearest
+    \\  --scale <s>         fill (default), auto or 1x to 9x
+    \\  --factors <XxY>     sharp at these factors, whatever fits and without a cap
+    \\  --aspect <a>        picture width / height (default: the frame's; SNES is 1.306)
     \\
     \\encode:
     \\  --frames <n>        frames per backend/transport (default 600)
@@ -48,7 +55,8 @@ const usage_text =
     \\  --duration <s>      seconds (default 10)
     \\  --fps <n>           pacing; 0 = unpaced (default 60)
     \\  --renderer <name>   kitty, halfblock, ascii or auto (default)
-    \\  --transport <t>     kitty: shm, file or zlib first (default: detected order)
+    \\  --transport <t>     kitty: shm, file or zlib first (default: detected order),
+    \\                      or inline: zlib as where shm and file don't work
     \\  --max-inflight <n>  unacknowledged frames before the writer waits (default 8)
     \\  --term-pid <pid>    terminal process for CPU sampling (repeatable; macOS)
     \\
@@ -91,7 +99,10 @@ const Options = struct {
     duration_s: ?f64 = null,
     fps: f64 = 60,
     renderer: ?caps.Backend = null,
-    transport: ?caps.Transport = null,
+    transport: ?live.Route = null,
+    look: scale.Look = .{ .filter = .smooth },
+    factors: ?[2]u32 = null,
+    aspect: ?f32 = null,
     max_inflight: u32 = 8,
     waits: u32 = 500,
     presses: u32 = 100,
@@ -152,7 +163,16 @@ fn parse(args: []const [:0]const u8, err_buf: []u8) union(enum) { ok: Options, e
         } else if (std.mem.eql(u8, a, "--renderer")) {
             o.renderer = if (std.mem.eql(u8, v, "auto")) null else std.meta.stringToEnum(caps.Backend, v) orelse return bad;
         } else if (std.mem.eql(u8, a, "--transport")) {
-            o.transport = std.meta.stringToEnum(caps.Transport, v) orelse return bad;
+            o.transport = std.meta.stringToEnum(live.Route, v) orelse return bad;
+        } else if (std.mem.eql(u8, a, "--filter")) {
+            o.look.filter = std.meta.stringToEnum(scale.Filter, v) orelse return bad;
+        } else if (std.mem.eql(u8, a, "--scale")) {
+            o.look.scale = scale.Scale.parse(v) orelse return bad;
+        } else if (std.mem.eql(u8, a, "--factors")) {
+            o.factors = parseDims(v) orelse return bad;
+        } else if (std.mem.eql(u8, a, "--aspect")) {
+            o.aspect = std.fmt.parseFloat(f32, v) catch return bad;
+            if (!(o.aspect.? > 0 and o.aspect.? <= 100)) return bad;
         } else if (std.mem.eql(u8, a, "--max-inflight")) {
             o.max_inflight = std.fmt.parseInt(u32, v, 10) catch return bad;
             if (o.max_inflight == 0) return bad;
@@ -183,6 +203,7 @@ fn parse(args: []const [:0]const u8, err_buf: []u8) union(enum) { ok: Options, e
             o.term_pid_count += 1;
         } else return .{ .err = std.mem.print(err_buf, "unknown option: {s}", .{a}) catch "unknown option" };
     }
+    if (o.factors != null) o.look.filter = .sharp;
     return .{ .ok = o };
 }
 
@@ -326,6 +347,9 @@ pub fn main(init: std.process.Init) !u8 {
                 .fps = opts.fps,
                 .renderer = opts.renderer,
                 .transport = opts.transport,
+                .look = opts.look,
+                .factors = opts.factors,
+                .aspect = opts.aspect,
                 .cells = opts.cells,
                 .max_inflight = opts.max_inflight,
                 .term_pids = opts.term_pids[0..opts.term_pid_count],
@@ -364,7 +388,12 @@ const EncodeResult = struct {
     frame_w: u32,
     frame_h: u32,
     backend: caps.Backend,
-    transport: ?caps.Transport,
+    transport: ?live.Route,
+    filter: scale.Filter,
+    scale: []const u8,
+    factors: ?[2]u32,
+    aspect: ?f32,
+    upload: ?live.Upload,
     ascii_color: ?caps.AsciiColor,
     rect_cols: u32,
     rect_rows: u32,
@@ -376,24 +405,25 @@ const EncodeResult = struct {
     fell_back: bool,
 };
 
-const EncodeCase = struct { backend: caps.Backend, transport: ?caps.Transport = null, ascii_color: caps.AsciiColor = .truecolor };
+const EncodeCase = struct { backend: caps.Backend, transport: ?live.Route = null, ascii_color: caps.AsciiColor = .truecolor };
 
 const encode_cases = [_]EncodeCase{
     .{ .backend = .kitty, .transport = .shm },
     .{ .backend = .kitty, .transport = .file },
     .{ .backend = .kitty, .transport = .zlib },
+    .{ .backend = .kitty, .transport = .@"inline" },
     .{ .backend = .halfblock },
     .{ .backend = .ascii, .ascii_color = .truecolor },
     .{ .backend = .ascii, .ascii_color = .ansi256 },
     .{ .backend = .ascii, .ascii_color = .none },
 };
 
-fn target(c: EncodeCase) ?f64 {
+fn target(c: EncodeCase, enlarged: bool) ?f64 {
     if (c.backend != .kitty) return null;
     return switch (c.transport.?) {
-        .shm => 0.5,
-        .zlib => 2.5,
-        .file => null,
+        .shm => if (enlarged) null else 0.5,
+        .zlib => if (enlarged) 1 else 2.5,
+        .file, .@"inline" => null,
     };
 }
 
@@ -410,22 +440,26 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
         bench_options.optimize, opts.source, loop.width, loop.height, frames, rect.cols, rect.rows, cell_px.w, cell_px.h,
     });
     try out.print("{s:<10} {s:<10} {s:>9} {s:>9} {s:>12}  {s}\n", .{ "backend", "variant", "ms/frame", "max ms", "bytes/frame", "target" });
+    var scale_buf: [8]u8 = undefined;
+    const scale_name = try std.mem.print(&scale_buf, "{f}", .{opts.look.scale});
 
     var aw: Io.Writer.Allocating = .init(gpa);
     defer aw.deinit();
     for (encode_cases) |c| {
-        if (c.transport) |t| if (t != .zlib and !temui.render.kitty.posix) continue;
+        if (c.transport) |t| if (t.first() != .zlib and !temui.render.kitty.posix) continue;
         const choice: caps.Choice = .{
             .backend = c.backend,
-            .transports = if (c.transport) |t| (if (t == .zlib) .init(&.{.zlib}) else .init(&.{ t, .zlib })) else .init(&.{.zlib}),
+            .transports = if (c.transport) |t| t.order(.init(&.{.shm})) else .init(&.{.zlib}),
             .ascii_color = c.ascii_color,
             .cell_px = cell_px,
         };
-        var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "temui-bench" } });
+        var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "temui-bench", .factors = opts.factors } });
         defer r.deinit();
+        r.setLook(opts.look);
+        const upload = live.uploadOf(&r, loop.frame(0), rect, opts.aspect);
 
         aw.clearRetainingCapacity();
-        try r.present(&aw.writer, loop.frame(0), rect, .{});
+        _ = try r.present(&aw.writer, loop.frame(0), rect, .{ .aspect = opts.aspect });
         reapAll(&r);
 
         var total_ns: i96 = 0;
@@ -434,14 +468,14 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
         for (1..frames + 1) |i| {
             aw.clearRetainingCapacity();
             const t0 = nowNs(io);
-            try r.present(&aw.writer, loop.frame(i), rect, .{});
+            _ = try r.present(&aw.writer, loop.frame(i), rect, .{ .aspect = opts.aspect });
             const dt = nowNs(io) - t0;
             total_ns += dt;
             max_ns = @max(max_ns, dt);
             bytes += aw.written().len;
             reapAll(&r);
         }
-        const fell_back = if (r.impl == .kitty) r.impl.kitty.transport() != c.transport.? else false;
+        const fell_back = if (r.impl == .kitty) r.impl.kitty.transport() != c.transport.?.first() else false;
 
         const n: f64 = @floatFromInt(frames);
         const res: EncodeResult = .{
@@ -450,6 +484,11 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
             .frame_h = loop.height,
             .backend = c.backend,
             .transport = c.transport,
+            .filter = opts.look.filter,
+            .scale = scale_name,
+            .factors = opts.factors,
+            .aspect = opts.aspect,
+            .upload = upload,
             .ascii_color = if (c.backend == .ascii) c.ascii_color else null,
             .rect_cols = rect.cols,
             .rect_rows = rect.rows,
@@ -464,14 +503,17 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
         if (jw) |w| try writeLine(w, res);
 
         var tbuf: [32]u8 = undefined;
-        const tgt = if (target(c)) |t|
+        const enlarged = if (upload) |u| u.w != loop.width or u.h != loop.height else false;
+        const tgt = if (target(c, enlarged)) |t|
             std.mem.print(&tbuf, "<= {d} ms: {s}", .{ t, if (res.ms_per_frame <= t) "ok" else "MISS" }) catch ""
         else
             "-";
         const variant = if (c.transport) |t| @tagName(t) else if (c.backend == .ascii) @tagName(c.ascii_color) else "truecolor";
-        try out.print("{s:<10} {s:<10} {d:>9.3} {d:>9.3} {d:>12.0}  {s}{s}\n", .{
+        try out.print("{s:<10} {s:<10} {d:>9.3} {d:>9.3} {d:>12.0}  {s}{s}", .{
             @tagName(c.backend), variant, res.ms_per_frame, res.max_ms, res.bytes_per_frame, tgt, if (fell_back) "  (fell back to zlib)" else "",
         });
+        if (upload) |u| try out.print("  {d}x{d} px", .{ u.w, u.h });
+        try out.writeByte('\n');
     }
 }
 
@@ -502,10 +544,20 @@ test "parse: modes, options and errors" {
 
     const b = parse(&.{ "live", "--renderer", "kitty", "--transport", "shm", "--fps", "0", "--term-pid", "42" }, &buf).ok;
     try testing.expectEqual(caps.Backend.kitty, b.renderer.?);
-    try testing.expectEqual(caps.Transport.shm, b.transport.?);
+    try testing.expectEqual(live.Route.shm, b.transport.?);
     try testing.expectEqual(@as(f64, 0), b.fps);
     try testing.expectEqualSlices(i32, &.{42}, b.term_pids[0..b.term_pid_count]);
     try testing.expectEqual(@as(?caps.Backend, null), parse(&.{ "live", "--renderer", "auto" }, &buf).ok.renderer);
+
+    const look = parse(&.{ "encode", "--filter", "nearest", "--scale", "3x", "--aspect", "1.306", "--transport", "inline" }, &buf).ok;
+    try testing.expectEqual(scale.Look{ .filter = .nearest, .scale = .{ .times = 3 } }, look.look);
+    try testing.expectEqual(@as(f32, 1.306), look.aspect.?);
+    try testing.expectEqual(live.Route.@"inline", look.transport.?);
+    const forced = parse(&.{ "live", "--factors", "11x9" }, &buf).ok;
+    try testing.expectEqual([2]u32{ 11, 9 }, forced.factors.?);
+    try testing.expectEqual(scale.Filter.sharp, forced.look.filter);
+    try testing.expect(parse(&.{ "live", "--scale", "10x" }, &buf) == .err);
+    try testing.expect(parse(&.{ "live", "--aspect", "0" }, &buf) == .err);
 
     const d = parse(&.{ "control", "--rounds", "3", "--duration", "2" }, &buf).ok;
     try testing.expectEqual(3, d.rounds);

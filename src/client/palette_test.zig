@@ -328,6 +328,30 @@ test "palette: a session spawned after `temui --saves.dir X` saves in X too" {
     _ = try Io.Dir.cwd().statFile(testing.io, path, .{});
 }
 
+test "palette: a scale and a filter chosen on the empty screen or over a game last through `attach`" {
+    if (is_windows) return error.SkipZigTest;
+    var b: Bare = .{ .in = try .init() };
+    defer b.in.deinit();
+    defer b.in.killAll();
+    for ([_][]const u8{ "one", "two" }) |name| _ = try b.in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", name });
+    const ignored = "; no effect: ASCII graphics\n";
+    var r = try b.run(&.{
+        .{ .bytes = line("filter smooth"), .out = "e: explore ROMs" },
+        .{ .bytes = line("attach @one"), .log = succeeded ++ "filter smooth\n" },
+        .{ .bytes = overGame("scale 3"), .log = first_picture },
+        .{ .bytes = overGame("attach @two"), .log = succeeded ++ "scale 3x" ++ ignored },
+        .{ .bytes = overGame("scale"), .log = first_picture },
+        .{ .bytes = overGame("filter"), .log = succeeded ++ "scale 3x" ++ ignored },
+        .{ .bytes = overGame("detach"), .log = succeeded ++ "filter smooth" ++ ignored },
+        .{ .bytes = line("scale"), .out = "it keeps running" },
+        .{ .bytes = ctrl_c, .log = succeeded ++ "scale 3x\n" },
+        .{ .bytes = ctrl_c, .out = quit_asked },
+    });
+    defer r.deinit(testing.allocator);
+    try r.expectExit(0);
+    try pty.expectCount(r.log_text, succeeded ++ "scale 3x" ++ ignored, 2);
+}
+
 const Stepping = struct {
     in: *const Instances,
     id: *const registry.Id,

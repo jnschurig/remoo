@@ -16,6 +16,21 @@ pub const WinSize = struct {
     rows: u32,
     px_w: u32 = 0,
     px_h: u32 = 0,
+
+    pub fn cellPx(ws: WinSize) ?CellPx {
+        if (ws.cols == 0 or ws.rows == 0 or ws.px_w < ws.cols or ws.px_h < ws.rows) return null;
+        return .{ .w = ws.px_w / ws.cols, .h = ws.px_h / ws.rows };
+    }
+
+    pub fn cellPxFrom(ws: WinSize, reported: ?CellPx) ?CellPx {
+        const divided = ws.cellPx() orelse return null;
+        const old = reported orelse return divided;
+        return if (explains(old.w, ws.cols, ws.px_w) and explains(old.h, ws.rows, ws.px_h)) old else divided;
+    }
+
+    fn explains(cell: u32, cells: u32, px: u32) bool {
+        return px >= cells * cell and px - cells * cell < cell;
+    }
 };
 
 pub const Capabilities = struct {
@@ -48,8 +63,7 @@ pub const Capabilities = struct {
 
     pub fn cellPx(c: Capabilities) struct { px: CellPx, source: CellPxSource } {
         if (c.cell_px_reply) |px| if (px.w > 0 and px.h > 0) return .{ .px = px, .source = .reply };
-        if (c.winsize) |ws| if (ws.cols > 0 and ws.rows > 0 and ws.px_w >= ws.cols and ws.px_h >= ws.rows)
-            return .{ .px = .{ .w = ws.px_w / ws.cols, .h = ws.px_h / ws.rows }, .source = .winsize };
+        if (c.winsize) |ws| if (ws.cellPx()) |px| return .{ .px = px, .source = .winsize };
         return .{ .px = assumed_cell_px, .source = .assumed };
     }
 
@@ -92,7 +106,7 @@ pub const Order = struct {
         o.len += 1;
     }
 
-    fn contains(o: Order, t: Transport) bool {
+    pub fn contains(o: Order, t: Transport) bool {
         return std.mem.findScalar(Transport, o.buf[0..o.len], t) != null;
     }
 };
@@ -110,6 +124,7 @@ pub const Choice = struct {
     kitty_z: i32 = 0,
     ascii_color: AsciiColor,
     cell_px: CellPx,
+    cell_px_known: bool = true,
 };
 
 pub const Os = enum { posix, windows };
@@ -139,7 +154,8 @@ pub fn select(c: Capabilities, override: ?Backend, os: Os) Choice {
     else
         .ascii;
 
-    var choice: Choice = .{ .backend = backend, .ascii_color = ascii_color, .cell_px = c.cellPx().px };
+    const cell = c.cellPx();
+    var choice: Choice = .{ .backend = backend, .ascii_color = ascii_color, .cell_px = cell.px, .cell_px_known = cell.source != .assumed };
     if (backend == .kitty) {
         if (os == .posix) {
             for (preferenceOrder(c.terminalName())) |t| {
@@ -315,6 +331,28 @@ test "cell size fallbacks" {
     const no_px: Capabilities = .{ .winsize = .{ .cols = 80, .rows = 24 } };
     try testing.expectEqual(Capabilities.CellPxSource.assumed, no_px.cellPx().source);
     try testing.expectEqual(assumed_cell_px, no_px.cellPx().px);
+    try testing.expect(!select(no_px, .kitty, .posix).cell_px_known);
+    try testing.expect(select(.{ .cell_px_reply = .{ .w = 9, .h = 18 } }, .kitty, .posix).cell_px_known);
+    try testing.expect(select(.{ .winsize = .{ .cols = 80, .rows = 24, .px_w = 800, .px_h = 480 } }, .kitty, .posix).cell_px_known);
+}
+
+test "cell size after a resize: the reported one stays while it explains the window" {
+    const ghostty: CellPx = .{ .w = 14, .h = 32 };
+    const rex: CellPx = .{ .w = 15, .h = 29 };
+    const cases = [_]struct { ws: WinSize, reported: ?CellPx, want: ?CellPx }{
+        .{ .ws = .{ .cols = 38, .rows = 6, .px_w = 542, .px_h = 200 }, .reported = ghostty, .want = ghostty },
+        .{ .ws = .{ .cols = 38, .rows = 6, .px_w = 542, .px_h = 200 }, .reported = null, .want = .{ .w = 14, .h = 33 } },
+        .{ .ws = .{ .cols = 246, .rows = 65, .px_w = 3456, .px_h = 2104 }, .reported = .{ .w = 14, .h = 33 }, .want = ghostty },
+        .{ .ws = .{ .cols = 214, .rows = 57, .px_w = 3430, .px_h = 2080 }, .reported = ghostty, .want = .{ .w = 16, .h = 36 } },
+        .{ .ws = .{ .cols = 285, .rows = 74, .px_w = 3430, .px_h = 2080 }, .reported = ghostty, .want = .{ .w = 12, .h = 28 } },
+        .{ .ws = .{ .cols = 53, .rows = 8, .px_w = 795, .px_h = 232 }, .reported = rex, .want = rex },
+        .{ .ws = .{ .cols = 80, .rows = 24 }, .reported = rex, .want = null },
+        .{ .ws = .{ .cols = 0, .rows = 0, .px_w = 9, .px_h = 9 }, .reported = rex, .want = null },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("{any}\n", .{c});
+        try testing.expectEqual(c.want, c.ws.cellPxFrom(c.reported));
+    }
 }
 
 test "overlay z-index" {

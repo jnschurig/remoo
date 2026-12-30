@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 
 const c = std.c;
 const session = @import("session.zig");
+const Transport = @import("caps.zig").Transport;
 
 const posix = builtin.os.tag != .windows;
 
@@ -25,18 +26,48 @@ pub fn writeFile(path: [:0]const u8, bytes: []const u8) !void {
 }
 
 pub fn writeShm(name: [:0]const u8, bytes: []const u8) !void {
-    if (name.len > macos_shm_name_max) return error.ShmNameTooLong;
-    const flags: c_int = @bitCast(c.O{ .ACCMODE = .RDWR, .CREAT = true, .EXCL = true });
-    const fd = c.shm_open(name, flags, @as(c.mode_t, 0o600));
-    if (fd < 0) return error.ShmOpen;
-    defer _ = c.close(fd);
-    errdefer _ = c.shm_unlink(name);
-    if (c.ftruncate(fd, @intCast(bytes.len)) != 0) return error.ShmTruncate;
-    const p = c.mmap(null, bytes.len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
-    if (p == c.MAP_FAILED) return error.ShmMap;
-    const mem: [*]align(std.heap.page_size_min) u8 = @ptrCast(@alignCast(p));
-    @memcpy(mem[0..bytes.len], bytes);
-    _ = c.munmap(mem, bytes.len);
+    const shm: Shm = try .create(name, bytes.len);
+    defer shm.unmap();
+    @memcpy(shm.mem, bytes);
+}
+
+pub const Shm = struct {
+    mem: []align(std.heap.page_size_min) u8,
+
+    pub fn unmap(s: Shm) void {
+        _ = c.munmap(s.mem.ptr, s.mem.len);
+    }
+
+    pub fn create(name: [:0]const u8, len: usize) !Shm {
+        if (name.len > macos_shm_name_max) return error.ShmNameTooLong;
+        const flags: c_int = @bitCast(c.O{ .ACCMODE = .RDWR, .CREAT = true, .EXCL = true });
+        const fd = c.shm_open(name, flags, @as(c.mode_t, 0o600));
+        if (fd < 0) return error.ShmOpen;
+        defer _ = c.close(fd);
+        errdefer _ = c.shm_unlink(name);
+        if (c.ftruncate(fd, @intCast(len)) != 0) return error.ShmTruncate;
+        if (builtin.os.tag == .linux) while (c.fallocate(fd, 0, 0, @intCast(len)) != 0) switch (c.errno(-1)) {
+            .INTR => {},
+            .OPNOTSUPP, .NOSYS => break,
+            else => return error.ShmFull,
+        };
+        const p = c.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
+        if (p == c.MAP_FAILED) return error.ShmMap;
+        const mem: [*]align(std.heap.page_size_min) u8 = @ptrCast(@alignCast(p));
+        return .{ .mem = mem[0..len] };
+    }
+};
+
+pub fn exists(t: Transport, name: [:0]const u8) bool {
+    if (t == .file) return c.access(name, c.F_OK) == 0;
+    const fd = c.shm_open(name, @bitCast(c.O{ .ACCMODE = .RDONLY }), @as(c.mode_t, 0));
+    if (fd < 0) return false;
+    _ = c.close(fd);
+    return true;
+}
+
+pub fn unlink(t: Transport, name: [:0]const u8) void {
+    _ = if (t == .file) c.unlink(name) else c.shm_unlink(name);
 }
 
 test "writeFile: a file or link already at the name is refused, not written through" {

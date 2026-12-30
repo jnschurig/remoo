@@ -1,6 +1,7 @@
 const std = @import("std");
 const env = @import("libretro/env.zig");
 const Backend = @import("term/caps.zig").Backend;
+const Look = @import("render/scale.zig").Look;
 const schema = @import("config/schema.zig");
 const pace = @import("audio/pace.zig");
 const Speed = @import("play/Pacer.zig").Speed;
@@ -47,6 +48,7 @@ pub const Options = struct {
     renderer: ?Backend = null,
     video_renderer: VideoRenderer = .{},
     renderer_flag: bool = false,
+    look: Look = .{},
     status_line: StatusLine = .{},
     controls: ControlsStore = .init(&.{}, null),
     startup_notice: []const u8 = "",
@@ -307,7 +309,7 @@ pub const Result = union(enum) {
     err: Error,
 };
 
-const Opt = enum { headless, json, overlay, paused, no_audio, allow_unsigned, allow_downgrade, check, force, no_config, log_file, config, renderer, core, rom, frames, dump_ppm, dump_every, option, system_dir, save_dir, speed, present_fps, fps, duration, keyboard, mode_key, state, name, persist, detach, detached_child, await_client, kind, playable, no_server };
+const Opt = enum { headless, json, overlay, paused, no_audio, allow_unsigned, allow_downgrade, check, force, no_config, log_file, config, renderer, filter, scale, core, rom, frames, dump_ppm, dump_every, option, system_dir, save_dir, speed, present_fps, fps, duration, keyboard, mode_key, state, name, persist, detach, detached_child, await_client, kind, playable, no_server };
 
 const OptInfo = struct {
     valued: bool = false,
@@ -328,6 +330,8 @@ const opt_table: std.EnumArray(Opt, OptInfo) = .init(.{
     .log_file = .{ .valued = true, .where = null },
     .config = .{ .valued = true, .where = .config_path },
     .renderer = .{ .valued = true, .where = .detect_play_attach_browse },
+    .filter = .{ .valued = true, .where = .play_attach_browse },
+    .scale = .{ .valued = true, .where = .play_attach_browse },
     .core = .{ .valued = true, .where = .run_play_browse },
     .rom = .{ .valued = true, .where = .run },
     .frames = .{ .valued = true, .where = .run },
@@ -530,6 +534,8 @@ pub fn parse(args: []const [:0]const u8) Result {
                 },
                 .speed => if (addSet(&opts, comptime schema.find("emulation.speed").?, value, name)) |e| return .{ .err = e },
                 .present_fps, .fps => if (addSet(&opts, comptime schema.find("video.present_fps").?, value, name)) |e| return .{ .err = e },
+                .filter => if (addSet(&opts, comptime schema.find("video.filter").?, value, name)) |e| return .{ .err = e },
+                .scale => if (addSet(&opts, comptime schema.find("video.scale").?, value, name)) |e| return .{ .err = e },
                 .mode_key => if (addSet(&opts, comptime schema.find("input.mode_key").?, value, name)) |e| return .{ .err = e },
                 .duration => opts.play.duration_s = schema.positiveText(value) orelse
                     return .{ .err = .{ .kind = .invalid_positive, .arg = name, .value = value } },
@@ -831,6 +837,13 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\      --log-file <path>   Log to <path> instead of the log directory
         \\      --renderer <name>   kitty, halfblock, ascii or auto (default); 'play', 'attach',
         \\                          'detect' and the explorer (--video.renderer)
+        \\      --filter <name>     How kitty graphics enlarge the picture; 'play', 'attach' and the
+        \\                          explorer: sharp (default: hard pixel edges), nearest (the
+        \\                          exact size, pixel widths differ by one) or smooth (the
+        \\                          terminal blends; least data) (--video.filter)
+        \\      --scale <s>         The picture's size, for the same: fill (default), 1x to 9x
+        \\                          (screen pixels per line of the game) or auto (the largest
+        \\                          of those that fits) (--video.scale)
         \\      --config <file>     Read this config file instead of the default
         \\      --no-config         Read no config file: built-in defaults
         \\      --<key> <value>     Set a config key, overriding the file: --emulation.speed 2
@@ -1423,6 +1436,22 @@ test "play: every option, both value forms" {
     try testing.expectEqual(null, o2.renderer);
     try testing.expectEqualStrings("--speed", o2.sets()[0].flag);
     try testing.expectEqualStrings("--present-fps", o2.sets()[1].flag);
+}
+
+test "--filter and --scale: with play, attach and the explorer" {
+    for ([_]struct { []const [:0]const u8, Command }{ .{ &.{ "play", "g" }, .play }, .{ &.{ "attach", "s" }, .attach }, .{ &.{}, .browse } }) |c| {
+        var buf: [5][:0]const u8 = undefined;
+        @memcpy(buf[0..3], &[_][:0]const u8{ "--filter", "nearest", "--scale=2x" });
+        @memcpy(buf[3..][0..c[0].len], c[0]);
+        const o = try expectCommand(buf[0 .. 3 + c[0].len], c[1]);
+        try testing.expectEqualStrings("nearest", setText(&o, "video.filter").?);
+        try testing.expectEqualStrings("2x", setText(&o, "video.scale").?);
+        try testing.expectEqualStrings("--scale", o.sets()[1].flag);
+    }
+    try expectErr(&.{ "play", "g", "--filter" }, .missing_value, "--filter");
+    try expectErr(&.{ "detect", "--scale", "2" }, .play_only, "--scale");
+    try expectErr(&.{ "run", "--headless", "--rom", "g", "--filter", "sharp" }, .play_only, "--filter");
+    try expectUsageHas(&.{ "      --filter <name> ", "      --scale <s> ", "      --video.filter ", "      --video.scale " });
 }
 
 test "play: --duration validation" {

@@ -12,6 +12,7 @@ const words = @import("../control/words.zig");
 const map = @import("../controls/map.zig");
 const fs_path = @import("../fs/path.zig");
 const reason = @import("../fs/reason.zig");
+const Filter = @import("../render/scale.zig").Filter;
 const Palette = @import("Palette.zig");
 const Runner = @import("Runner.zig");
 
@@ -21,7 +22,7 @@ const default_patience_ns: i96 = 400 * std.time.ns_per_ms;
 const no_matches_text = "no matches";
 const nothing: Runner.Found = .{};
 
-const Source = enum { command, option, session, slot, @"resume", state, space, button, speed };
+const Source = enum { command, option, session, slot, @"resume", state, space, button, speed, scale, filter };
 
 const Spot = struct {
     word: words.Word,
@@ -69,6 +70,8 @@ fn fromArg(arg: command.Arg) Spot.From {
         .state_or_resume => listed(&.{ .slot, .@"resume", .state }),
         .space => listed(&.{.space}),
         .file => any_file,
+        .scale => listed(&.{.scale}),
+        .filter => listed(&.{.filter}),
     };
 }
 
@@ -396,6 +399,12 @@ fn gather(c: *Completer, arena: Allocator, spot: *const Spot, shown: ?[]const u8
             try m.add("+", "faster");
             try m.add("-", "slower");
         },
+        .scale => {
+            try m.add("fill", "as large as the window allows");
+            try m.add("auto", "the largest whole number that fits");
+            for ([_][]const u8{ "1x", "2x", "3x", "4x", "5x", "6x", "7x", "8x", "9x" }) |s| try m.add(s, "");
+        },
+        .filter => for (@typeInfo(Filter).@"enum".field_names) |f| try m.add(f, ""),
     };
     return m.all.items;
 }
@@ -596,6 +605,9 @@ test "what the word being typed can be" {
     try expectSpot("input --port ", "", 0, null, &.{});
     try expectSpot("input --port 1 ", "", 0, null, &.{.button});
     try expectSpot("input --port=1 s", "s", 0, null, &.{.button});
+    try expectSpot("scale ", "", 0, null, &.{.scale});
+    try expectSpot("scale 2x ", "", 0, null, &.{.option});
+    try expectSpot("filter s", "s", 0, null, &.{.filter});
     try expectSpot("spawn --r", "--r", 0, null, &.{.option});
     try expectSpot("spawn --name ", "", 0, null, &.{});
     try expectSpot("spawn --playable ", "", 0, null, &.{.option});
@@ -673,10 +685,22 @@ test "the arrows highlight a match at once, without completing the common start,
     try r.press(.highlight, .forward);
     try r.expectLine("info");
     try r.press(.highlight, .back);
-    try r.expectLine("messages");
+    try r.expectLine("filter");
     try r.typed("nope");
     try r.press(.highlight, .forward);
     try testing.expectEqualStrings(no_matches_text, r.p.said.?);
+}
+
+test "the values of scale and filter are offered, and each is one they take" {
+    var r: Rig = .init(.{}, .linux);
+    defer r.deinit();
+    try r.expectTab("sc", "scale ", &.{});
+    try r.expectTab("scale ", "scale ", &.{ "fill", "auto", "1x", "2x", "3x", "4x", "5x", "6x", "7x", "8x", "9x" });
+    for (r.p.offers.?.items) |i| try testing.expect(@import("../render/scale.zig").Scale.parse(i.word) != null);
+    try r.expectTab("scale a", "scale auto ", &.{});
+    try r.expectTab("filter ", "filter ", &.{ "sharp", "nearest", "smooth" });
+    try r.expectTab("filter n", "filter nearest ", &.{});
+    try r.expectTab("filter s", "filter s", &.{ "sharp", "smooth" });
 }
 
 test "every option that spawn is offered is one it takes" {

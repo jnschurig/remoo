@@ -147,6 +147,21 @@ pub fn window(t: *const Terminal) caps.WinSize {
     return startWindow(t.events.winSize(), t.detected_window);
 }
 
+pub fn askCellPx(t: *const Terminal) void {
+    if (is_windows or t.window().cellPx() != null) return;
+    session.writeOut(detect.cell_px_query) catch |err| log.warn("cell size query: {t}", .{err});
+}
+
+pub fn takeCellPx(t: *Terminal) ?caps.CellPx {
+    if (is_windows) return null;
+    const px = t.decoder.takeCellPx() orelse return null;
+    if (t.window().cellPx() != null) return null;
+    log.debug("the terminal says a cell is {d}x{d} px", .{ px.w, px.h });
+    t.choice.cell_px = px;
+    t.choice.cell_px_known = true;
+    return px;
+}
+
 pub fn armWatchdog(t: *Terminal, diag: *host.Diagnostic) !void {
     t.pinned.assertNotMoved();
     if (t.watchdog.thread != null) return;

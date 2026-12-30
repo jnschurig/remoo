@@ -43,6 +43,13 @@ pub const System = enum {
         return std.mem.findScalar(Button, s.buttons(), b) != null;
     }
 
+    pub fn mostLines(s: System) ?u32 {
+        return switch (s) {
+            .snes => 256,
+            .nes, .gb, .retropad => null,
+        };
+    }
+
     pub fn defaultCount(s: System) u8 {
         return switch (s) {
             .snes, .nes => 2,

@@ -10,10 +10,43 @@ const caps = temui.term.caps;
 const session = temui.term.session;
 const replies = temui.term.replies;
 const Renderer = temui.render.Renderer;
+const scale = temui.render.scale;
 const log = std.log.scoped(.bench);
 
 const ms = std.time.ns_per_ms;
 const drain_ns = 5 * std.time.ns_per_s;
+
+pub const Route = enum {
+    shm,
+    file,
+    zlib,
+    @"inline",
+
+    pub fn order(route: Route, detected: caps.Order) caps.Order {
+        return switch (route) {
+            .shm => .init(&.{ .shm, .zlib }),
+            .file => .init(&.{ .file, .zlib }),
+            .zlib => {
+                var o: caps.Order = .init(&.{.zlib});
+                for (detected.slice()) |t| if (t != .zlib) o.append(t);
+                return o;
+            },
+            .@"inline" => .init(&.{.zlib}),
+        };
+    }
+
+    pub fn first(route: Route) caps.Transport {
+        return route.order(.{}).slice()[0];
+    }
+};
+
+pub const Upload = struct { w: u32, h: u32, box_cols: u32, box_rows: u32 };
+
+pub fn uploadOf(r: *const Renderer, frame: Renderer.Frame, rect: Renderer.Rect, aspect: ?f32) ?Upload {
+    if (r.impl != .kitty) return null;
+    const p = r.impl.kitty.plan(frame, rect, aspect) orelse return null;
+    return .{ .w = p.x.total(), .h = p.y.total(), .box_cols = p.box.cols, .box_rows = p.box.rows };
+}
 
 pub const Config = struct {
     loop: *const scene.Loop,
@@ -21,7 +54,10 @@ pub const Config = struct {
     duration_s: f64,
     fps: f64,
     renderer: ?caps.Backend,
-    transport: ?caps.Transport,
+    transport: ?Route,
+    look: scale.Look = .{ .filter = .smooth },
+    factors: ?[2]u32 = null,
+    aspect: ?f32 = null,
     cells: ?[2]u32,
     max_inflight: u32,
     ack_timeout_s: f64 = 1,
@@ -42,6 +78,12 @@ pub const Result = struct {
     backend: caps.Backend,
     transport: ?caps.Transport,
     transport_fell_back: bool,
+    inline_only: bool,
+    filter: scale.Filter,
+    scale: []const u8,
+    factors: ?[2]u32,
+    aspect: ?f32,
+    upload: ?Upload,
     ascii_color: ?caps.AsciiColor,
     rect_cols: u32,
     rect_rows: u32,
@@ -203,9 +245,7 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
 
     const cs = try temui.term.detect.run(arena, io, env, .{});
     var choice = caps.select(cs, cfg.renderer, .posix);
-    if (cfg.transport) |t| {
-        choice.transports = if (t == .zlib) .init(&.{.zlib}) else .init(&.{ t, .zlib });
-    }
+    if (cfg.transport) |route| choice.transports = route.order(choice.transports);
     const win = cs.winsize orelse return error.NotATerminal;
     const rect: Renderer.Rect = if (cfg.cells) |cr|
         .{ .col = 1, .row = 1, .cols = @min(cr[0], win.cols), .rows = @min(cr[1], win.rows) }
@@ -218,14 +258,17 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
     const disc = try procstat.discover(arena, cfg.term_pids);
     log.info("terminal processes: {f}", .{std.json.fmt(disc, .{})});
 
-    var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "temui-bench" } });
+    var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "temui-bench", .factors = cfg.factors } });
     defer r.deinit();
+    r.setLook(cfg.look);
     const first_transport: ?caps.Transport = if (r.impl == .kitty) r.impl.kitty.transport() else null;
 
     var reader = try Reader.init(gpa, 0);
     defer reader.deinit(gpa);
     try reader.start();
 
+    const send_ns = try gpa.alloc(u64, ring_len);
+    defer gpa.free(send_ns);
     var aw: std.Io.Writer.Allocating = .init(gpa);
     defer aw.deinit();
 
@@ -297,8 +340,13 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
         }
 
         aw.clearRetainingCapacity();
-        try r.present(&aw.writer, cfg.loop.frame(sent), rect, .{});
+        if (try r.present(&aw.writer, cfg.loop.frame(sent), rect, .{ .aspect = cfg.aspect }) == .skipped) {
+            dropped += 1;
+            if (period_ns == 0) sleepNs(std.time.ns_per_ms);
+            continue;
+        }
         try aw.writer.writeAll("\x1b[5n");
+        send_ns[@intCast(sent)] = nowNs();
         writeAll(1, aw.written()) catch {
             status = .failed;
             reason = "write to the terminal failed";
@@ -315,6 +363,7 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
 
     const drained = status != .interrupted and reader.waitAcks(base + sent, nowNs() + drain_ns) >= base + sent;
     const transport: ?caps.Transport = if (r.impl == .kitty) r.impl.kitty.transport() else null;
+    const upload = uploadOf(&r, cfg.loop.frame(0), rect, cfg.aspect);
     aw.clearRetainingCapacity();
     try r.clear(&aw.writer);
     writeAll(1, aw.written()) catch {};
@@ -336,6 +385,7 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
         .start_ns = start,
         .end_ns = end,
         .acks = ack_times[0..n],
+        .sends = send_ns[0..n],
         .bytes = bytes,
         .self_cpu_ns = self_cpu,
         .term_cpu_ns = term_cpu,
@@ -353,6 +403,12 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
         .backend = choice.backend,
         .transport = transport,
         .transport_fell_back = transport != first_transport,
+        .inline_only = r.impl == .kitty and !r.impl.kitty.isLocal(),
+        .filter = cfg.look.filter,
+        .scale = try arena.print("{f}", .{cfg.look.scale}),
+        .factors = cfg.factors,
+        .aspect = cfg.aspect,
+        .upload = upload,
         .ascii_color = if (choice.backend == .ascii) choice.ascii_color else null,
         .rect_cols = rect.cols,
         .rect_rows = rect.rows,
@@ -383,10 +439,14 @@ pub fn printSummary(w: *std.Io.Writer, res: Result) !void {
     try w.print("   source: {t} {d}x{d}   rect: {d}x{d} cells   target: {d} fps for {d} s\n", .{
         res.source, res.frame_w, res.frame_h, res.rect_cols, res.rect_rows, res.target_fps, res.duration_s,
     });
+    if (res.upload) |u| try w.print("filter: {t}   scale: {s}   uploaded: {d}x{d} px into {d}x{d} cells{s}\n", .{
+        res.filter, res.scale, u.w, u.h, u.box_cols, u.box_rows, if (res.inline_only) "   (inline only)" else "",
+    });
     try w.print("frames: {d} sent, {d} acked, {d} slots dropped{s}\n", .{ res.frames_sent, s.frames, res.slots_dropped, if (res.drained or res.status == .interrupted) "" else " (not all drained)" });
     try w.print("fps: avg {d:.1}  min {d:.0}  max {d:.0}  (1-s windows: {d})   p99 interval: {d:.2} ms\n", .{
         s.avg_fps, s.min_fps, s.max_fps, s.windows, s.p99_frame_ms,
     });
+    if (s.ack_p50_ms) |p50| try w.print("sent to acknowledged: p50 {d:.2} ms  p99 {d:.2} ms\n", .{ p50, s.ack_p99_ms.? });
     try w.print("temui: {d:.2} ms/frame CPU ({d:.0} %), present+write {d:.3} ms/frame, {d:.0} bytes/frame\n", .{
         s.self_ms_per_frame, s.self_cpu_pct, res.present_ms, res.bytes_per_frame,
     });

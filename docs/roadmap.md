@@ -42,7 +42,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 21 | [More systems](roadmap/21-more-systems.md) | later | 03, 07, 11 | ☐ |
 | 22 | [Multi-instance input broadcast](roadmap/22-multi-instance-input-broadcast.md) | later | 12, 13, 14 | ☐ |
 | 23 | [Zipped ROMs](roadmap/23-zipped-roms.md) | later | 08 | ☐ |
-| 24 | [Crisp scaling](roadmap/24-crisp-scaling.md) | next | 04 | ☐ |
+| 24 | [Crisp scaling](roadmap/24-crisp-scaling.md) | next | 04 | ☑ 2026-12-29 |
 | 26 | [Status line truncation](roadmap/26-status-line-truncation.md) | next | 06 | ☐ |
 | 27 | [Lua scripting API](roadmap/27-lua-scripting-api.md) | later | 10, 12, 29 | ☐ |
 | 28 | [First-run config offer](roadmap/28-first-run-config-offer.md) | next | 10, 11 | ☐ |
@@ -185,7 +185,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 24 · Crisp scaling
 - **Goal:** pixel-sharp kitty-graphics frames at any window size, instead of the blur from the terminal's linear scaling.
-- **Scope:** temui upscales frames itself with `--scale sharp|nearest|smooth`; whole-number pixel copies plus a small terminal stretch by default; an upload-size cap that steps the factor down; fullscreen benchmarks per transport in Ghostty and Rex.
+- **Scope:** temui enlarges frames itself with `--filter sharp|nearest|smooth`; whole-number pixel copies plus a small terminal stretch by default; `--scale fill|auto|1x…9x` for the picture's size; both also in the config, a video menu and the command palette; a cap on the upload size that steps the factor down; fullscreen benchmarks per transport in Ghostty and Rex.
 - **Decisions:** D7 (revisits "scaling in temui").
 - **Acceptance sketch:** hard pixel edges fullscreen in Ghostty and Rex; 60 fps at 4K, or a cap that keeps it; smooth mode unchanged; D7 amended with the measured costs.
 - **Seed:** [roadmap/24-crisp-scaling.md](roadmap/24-crisp-scaling.md)

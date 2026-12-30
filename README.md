@@ -16,7 +16,7 @@ temui is an emulator frontend: it doesn't emulate consoles itself. It loads [lib
 
 Everything else happens in the terminal:
 
-- **Video:** each frame is drawn with the best method the terminal supports: kitty graphics, Unicode half-blocks, or ASCII. The method is chosen automatically and can be overridden.
+- **Video:** each frame is drawn with the best method the terminal supports: kitty graphics, Unicode half-blocks, or ASCII. The method is chosen automatically and can be overridden. With kitty graphics, pixels keep hard edges at any window size (see [Picture](#picture)).
 - **Input:** the keyboard (via the kitty keyboard protocol where available, or the Windows console) and gamepads.
 - **Audio:** audio plays through the system's sound output, with no extra libraries to install.
 - **Modes:** in game mode, every key goes to the game. A mode key switches to TUI mode, which uses vim-style keys and a Space-leader menu. Running `temui` with no arguments opens an empty screen, where `e` opens a searchable ROM explorer.
@@ -50,7 +50,7 @@ zig build bench-delay                     # key press to drawn frame (about a mi
 
 The two macOS targets need the macOS SDK (for Core Audio's headers, used by miniaudio), so they build only on a Mac; `cross-macos` builds just those. Linux and Windows build from any host.
 
-`temui-bench encode` times each renderer backend without a terminal; `temui-bench live` draws in the current terminal at a paced 60 fps and reports frame rate, frame-interval p99 and CPU; `temui-bench control` measures what the control server costs a headless run ([results](docs/bench/12-control.md)); `temui-bench memory` times reads by bus address ([results](docs/bench/29-memory.md)). `temui-bench --help` lists the options.
+`temui-bench encode` times each renderer backend without a terminal; `temui-bench live` draws in the current terminal at a paced 60 fps and reports frame rate, frame-interval p99 and CPU ([enlarged frames](docs/bench/24-crisp-scaling.md)); `temui-bench control` measures what the control server costs a headless run ([results](docs/bench/12-control.md)); `temui-bench memory` times reads by bus address ([results](docs/bench/29-memory.md)). `temui-bench --help` lists the options.
 
 ## Cores
 
@@ -98,7 +98,7 @@ temui --core ./snes9x_libretro.dylib      # use this core for every launch
 temui --renderer halfblock --mode-key ctrl-g
 ```
 
-It takes `--core`, `--renderer`, `--keyboard`, `--mode-key`, `--overlay` and `--no-audio` as `play` does. Options for one ROM (`--speed`, `--paused`, `--duration`, …) belong to `play`.
+It takes `--core`, `--renderer`, `--filter`, `--scale`, `--keyboard`, `--mode-key`, `--overlay` and `--no-audio` as `play` does. Options for one ROM (`--speed`, `--paused`, `--duration`, …) belong to `play`.
 
 | Key | |
 | --- | --- |
@@ -114,7 +114,7 @@ It takes `--core`, `--renderer`, `--keyboard`, `--mode-key`, `--overlay` and `--
 | `R` | Re-read the directory |
 | `i` | Back to the loaded game (Esc too, once nothing is left to close) |
 | `?` | Help (in a prompt, `?` is typed instead) |
-| Space (the leader) | The menu: these actions, `c` [controls](#controls), "back to game" when a game is loaded, and `q` quit |
+| Space (the leader) | The menu: these actions, `v` [video](#picture), `c` [controls](#controls), "back to game" when a game is loaded, and `q` quit |
 
 Enter on a ROM launches it with its system's core. If that core isn't installed, temui asks, then installs it as `temui core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `e` in TUI mode goes back to the ROM explorer and pauses the game, which stays loaded. The ROM explorer then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, temui asks whether to attach to it or start another. Quitting works as in `play`.
 
@@ -146,6 +146,8 @@ temui play testdata/testcore.rom --core zig-out/lib/temui_test_libretro.dylib --
 | `--duration <s>` | Quit after `<s>` seconds |
 | `--state <state>` | Start in this save state instead of the resume state: `1`–`9` (a slot), `quick`, `resume`, a named state, or an absolute path to a state file (see [Saves and states](#saves-and-states)) |
 | `--renderer <name>` | `kitty`, `halfblock`, `ascii` or `auto` (default) |
+| `--filter <name>` | How kitty graphics enlarge the picture: `sharp` (default), `nearest` or `smooth` (see [Picture](#picture)) |
+| `--scale <s>` | The picture's size with kitty graphics: `fill` (default), `auto`, or `1x` to `9x` (or `1` to `9`) |
 | `--keyboard <mode>` | `auto` (default: the kitty keyboard protocol if the terminal reports it, else game input is disabled), `kitty` (push the protocol even if detection didn't see it) or `legacy` (game input without releases, for automation: see below). Ignored on Windows, which always uses console input |
 | `--mode-key <chord>` | The Ctrl chord that switches between game mode and TUI mode (default `ctrl-]`): `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too) |
 | `--option`, `--system-dir`, `--save-dir` | As for `run` |
@@ -183,7 +185,7 @@ TUI mode:
 | `i`, Enter, the mode key | Back to the game |
 | `e` | Back to the ROM explorer, pausing the game (only when started from the ROM explorer) |
 | `:` | The [command palette](#command-palette); Space `:` in game mode |
-| Space | The leader menu: `p`, `.`, `o`, `i`, `e` and `:` as here, `f` framerate, `a` audio, `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / sessions; Space or Esc closes it |
+| Space | The leader menu: `p`, `.`, `o`, `i`, `e` and `:` as here, `f` framerate, `a` audio, `v` [video](#picture), `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / sessions; Space or Esc closes it |
 
 **Framerate.** Space `f` opens the framerate menu, for this game: `+` or `=`, `-` and `0` change its speed, `p` pauses or resumes, and `.` steps one frame while paused. Its `s` opens the sync menu, whose same keys act on **every running temui**, headless runs included: `+` and `-` move each one step from its own speed, `0` sets them all to 1×, `p` pauses them all if any is running and otherwise resumes them all, and `.` steps those that are paused. Both menus stay open after each key, so `p` then `.` `.` `.` walks through frames; Esc or Space goes back one menu. A notice says how many instances changed, were skipped (running, for `.`; covered by another screen, for `.` and resuming) or failed.
 
@@ -207,6 +209,37 @@ On exit temui prints a summary (`N frames in S s: emu X fps, presented Y fps`, t
 
 **Windows:** `play` is built and tested in CI only, not run in a real console. Pacing uses a high-resolution waitable timer, resizes come from console window events, and keys are read as console key events with real releases. Output that a core writes to stdout or stderr is **not** contained on Windows yet and can corrupt the display.
 
+## Picture
+
+With kitty graphics, temui enlarges the picture itself, because terminals blur what they enlarge. The picture always keeps the console's aspect ratio. Two settings decide how it looks; half-block and ASCII ignore both and fill the window.
+
+**Filter:** how the picture is enlarged.
+
+| Filter | |
+| --- | --- |
+| `sharp` (default) | Each pixel becomes a hard-edged block of whole screen pixels. The terminal stretches the rest, which softens edges slightly |
+| `nearest` | The exact size, every edge hard. Pixel widths can differ by one screen pixel |
+| `smooth` | The terminal does all the enlarging and blends the pixels. This sends the least data |
+
+**Scale:** how big the picture is.
+
+| Scale | |
+| --- | --- |
+| `fill` (default) | As large as the window allows |
+| `1x` to `9x` | That many screen pixels per line of the game, exactly. On a HiDPI screen these are the small physical pixels. If the window is too small, the picture is shown as `auto` until it fits again |
+| `auto` | The largest whole number that fits, at any window size |
+
+Set them with `--filter` and `--scale`, with `video.filter` and `video.scale` in the [config](#configuration), or while playing:
+
+- Space `v` opens the video menu: `f` fill, `a` auto integer, `1`–`9` a whole number, `s` sharp, `n` nearest and `m` smooth. It marks what is chosen, shows sizes that don't fit faint, and stays open so you can compare; Esc or Space closes it.
+- `:filter <name>` and `:scale <s>` in the [command palette](#command-palette) do the same. Without a value, they say what is on and what limits it.
+
+A choice made while playing applies to this terminal only, until temui exits.
+
+**Slow links.** Over SSH, temui usually has to send every frame through the terminal's input, so it enlarges at most 2× and the terminal does the rest. That is still about twice the data of the original frame; use `--filter smooth` if the link is slow.
+
+If the terminal doesn't report its cell size, temui can't tell how large the picture is, so both settings are ignored. The video menu and the log say so.
+
 ## Sessions
 
 Every game you start with `play` or the ROM explorer is a **session**: a background process that outlives the terminal showing it. If you only play and quit, you won't notice.
@@ -217,7 +250,7 @@ temui ls                                  # what is running
 temui attach ab                           # show it again: an id, the start of one, a name or a pid
 ```
 
-Attaching and detaching change nothing about the game: a running one goes on running, a paused one stays paused, and the speed and mode are as they were. `--fps N` limits how often `attach` draws, and `--no-audio` leaves the sound alone. The keys are those of `play`.
+Attaching and detaching change nothing about the game: a running one goes on running, a paused one stays paused, and the speed and mode are as they were. `--fps N` limits how often `attach` draws, `--no-audio` leaves the sound alone, and `--renderer`, `--filter` and `--scale` choose how it draws, as for `play`. The keys are those of `play`.
 
 **Leaving.** Space `q` `q`, Ctrl-C twice and closing the window end the session, once it has saved, unless another terminal shows it too. Space `q` `d` detaches it. If temui itself crashes or is killed, the session goes on.
 
@@ -260,12 +293,13 @@ A session is always written with `@`, right after the command; without one, the 
 | `attach @<session>` | Show another session; the one shown runs on |
 | `detach` | Stop showing this session, as Space `q` `d` does |
 | `messages` | Show what has happened in this temui |
+| `filter [sharp\|nearest\|smooth]`, `scale [fill\|auto\|1x..9x]` | Change the [picture](#picture) in this terminal; without a value, say what is on |
 
 Nothing asks for confirmation: `reset`, `kill`, `delete-state` and `import-sram` act at once. `input` holds its buttons until the next `input`; `input none` lets go.
 
 | Key | |
 | --- | --- |
-| Tab, Shift-Tab | Complete commands, options, sessions, states, files, buttons, memory spaces and speeds; again for the next or previous match |
+| Tab, Shift-Tab | Complete commands, options, sessions, states, files, buttons, memory spaces, speeds, filters and scales; again for the next or previous match |
 | ↓ ↑ | Highlight the next or previous match and fill it in; the list scrolls, and the slider beside it shows how far down you are |
 | Ctrl-P, Ctrl-N | The commands run before, since temui started |
 | Ctrl-W, Ctrl-U | Delete the last word, or everything |
@@ -431,6 +465,8 @@ return {
 | `audio.buffer_ms` | `24` | Milliseconds of sound kept buffered, 1–200. Less is a shorter delay; more survives longer hiccups. If the detailed stats count underruns, raise it. Below about half of `audio.period_ms` the sound can't play without gaps |
 | `audio.period_ms` | `5` | Milliseconds of sound the device is asked to take at a time, 1–20; it may take another amount |
 | `video.renderer` | `"auto"` | `kitty`, `halfblock`, `ascii` or `auto`; or a table of terminal = renderer with an optional `default`, matched case-insensitively on the terminal's name (XTVERSION, else `TERM_PROGRAM`) |
+| `video.filter` | `"sharp"` | How kitty graphics enlarge the [picture](#picture): `"sharp"`, `"nearest"` or `"smooth"` |
+| `video.scale` | `"fill"` | The [picture](#picture)'s size with kitty graphics: `"fill"`, `"auto"`, or `"1x"` to `"9x"` (or a number, 1 to 9) |
 | `video.present_fps` | the core's fps | Draw at most this many frames per second: a number, or a table of system = number (`snes`, `nes`, `gb`, `retropad`) with an optional `default`, such as `{ snes = 60.1, nes = 60.1 }` |
 | `emulation.speed` | `1` | Starting speed: a multiple such as `0.25` or `4`, or `"max"` |
 | `status_line.icons` | `"auto"` | `"nerdfont"` (󰕾/󰖁 for the audio), `"ascii"`, or `"auto"`: Nerd Font icons in Ghostty, Rex, kitty 0.36+ and WezTerm, which ship the symbols |

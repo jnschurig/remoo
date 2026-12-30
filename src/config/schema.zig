@@ -4,6 +4,7 @@ const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const Os = std.Target.Os.Tag;
 const Backend = @import("../term/caps.zig").Backend;
+const scale = @import("../render/scale.zig");
 const statusline = @import("../ui/statusline.zig");
 const path_mod = @import("../fs/path.zig");
 const cores_context = @import("../cores/Context.zig");
@@ -156,6 +157,14 @@ pub const keys = [_]Key{
         .expected = present_fps_expected ++ ", or a table of system = number",
         .text = .number,
         .apply = applyPresentFps,
+    },
+    enumKey("video.filter", scale.Filter, "How kitty graphics enlarge the picture. \"sharp\": hard pixel edges; \"nearest\": hard edges at the exact size, pixel widths differ by one; \"smooth\": the terminal blends", false),
+    .{
+        .path = "video.scale",
+        .doc = "The picture's size with kitty graphics. \"fill\": as large as fits; \"2x\" or 2: two screen pixels per line of the game; \"auto\": the largest such whole number that fits",
+        .expected = "\"fill\", \"auto\" or \"1x\" to \"9x\"",
+        .text = .number,
+        .apply = applyScale,
     },
     .{
         .path = "emulation.speed",
@@ -705,6 +714,13 @@ fn applyPresentFps(ctx: *Ctx, v: Value) Fail!void {
     ctx.cfg.video.present_fps = p;
 }
 
+fn applyScale(ctx: *Ctx, v: Value) Fail!void {
+    ctx.cfg.video.scale = switch (v) {
+        .string => |s| scale.Scale.parse(s) orelse return error.Invalid,
+        else => .{ .times = @intCast(integer(v, 1, 9) orelse return error.Invalid) },
+    };
+}
+
 fn applySpeed(ctx: *Ctx, v: Value) Fail!void {
     if (v == .string and std.mem.eql(u8, v.string, "max")) {
         ctx.cfg.emulation.speed = .max;
@@ -907,6 +923,7 @@ fn writeValue(w: *Writer, v: anytype) Writer.Error!void {
     }
     if (T == ?Backend) return w.print("\"{s}\"", .{if (v) |b| @tagName(b) else "auto"});
     if (T == []const u8) return lua.writeString(w, v);
+    if (T == scale.Scale) return w.print("\"{f}\"", .{v});
     if (T == Config.Renderer) {
         if (v.terminals.len == 0) return writeValue(w, v.default);
         try w.writeAll("{ default = ");
@@ -1050,6 +1067,8 @@ test "every key: its default" {
         .{ "audio.period_ms", "5" },
         .{ "video.renderer", "\"auto\"" },
         .{ "video.present_fps", "nil" },
+        .{ "video.filter", "\"sharp\"" },
+        .{ "video.scale", "\"fill\"" },
         .{ "emulation.speed", "1" },
         .{ "status_line.icons", "\"auto\"" },
         .{ "status_line.game", "{ left = { \"mode\", \"flags\", \"clients\", \"hint\" }, center = { \"game\", \"detailed_stats\" }, right = { \"saving\", \"audio\", \"basic_stats\" } }" },
@@ -1105,6 +1124,14 @@ test "every key: a valid value in the config" {
         .{ "video.present_fps", "{ gb = 30, default = 50, retropad = 20 }", "{ default = 50, gb = 30, retropad = 20 }" },
         .{ "video.present_fps", "{ default = 50 }", "50" },
         .{ "video.present_fps", "{}", "nil" },
+        .{ "video.filter", "'nearest'", "\"nearest\"" },
+        .{ "video.filter", "'smooth'", "\"smooth\"" },
+        .{ "video.scale", "'fill'", "\"fill\"" },
+        .{ "video.scale", "'auto'", "\"auto\"" },
+        .{ "video.scale", "'2x'", "\"2x\"" },
+        .{ "video.scale", "2", "\"2x\"" },
+        .{ "video.scale", "'2'", "\"2x\"" },
+        .{ "video.scale", "18 / 2", "\"9x\"" },
         .{ "emulation.speed", "2", "2" },
         .{ "emulation.speed", "0.25", "0.25" },
         .{ "emulation.speed", "'max'", "\"max\"" },
@@ -1175,6 +1202,13 @@ test "every key: an invalid value in the config" {
         .{ "video.present_fps", "{ snes = 60.1, nes = 'max' }", "video.present_fps.nes: expected a number from 0.001 to 1000000, got \"max\"" },
         .{ "video.present_fps", "{ default = 0 }", "video.present_fps.default: expected a number from 0.001 to 1000000, got 0" },
         .{ "video.present_fps", "'max'", "video.present_fps: expected a number from 0.001 to 1000000, or a table of system = number, got \"max\"" },
+        .{ "video.filter", "'linear'", "video.filter: expected \"sharp\", \"nearest\" or \"smooth\", got \"linear\"" },
+        .{ "video.filter", "true", "video.filter: expected \"sharp\", \"nearest\" or \"smooth\", got true" },
+        .{ "video.scale", "0", "video.scale: expected \"fill\", \"auto\" or \"1x\" to \"9x\", got 0" },
+        .{ "video.scale", "10", "video.scale: expected \"fill\", \"auto\" or \"1x\" to \"9x\", got 10" },
+        .{ "video.scale", "2.5", "video.scale: expected \"fill\", \"auto\" or \"1x\" to \"9x\", got 2.5" },
+        .{ "video.scale", "'10x'", "video.scale: expected \"fill\", \"auto\" or \"1x\" to \"9x\", got \"10x\"" },
+        .{ "video.scale", "{ 2 }", "video.scale: expected \"fill\", \"auto\" or \"1x\" to \"9x\", got a table" },
         .{ "emulation.speed", "'fast'", "emulation.speed: expected a number from 0.001 to 1000000, or \"max\", got \"fast\"" },
         .{ "emulation.speed", "-1", "emulation.speed: expected a number from 0.001 to 1000000, or \"max\", got -1" },
         .{ "emulation.speed", "0/0", "emulation.speed: expected a number from 0.001 to 1000000, or \"max\", got nan" },
@@ -1225,6 +1259,14 @@ test "every flag key: valid and invalid text" {
         .{ "video.renderer", "2", null },
         .{ "video.present_fps", ".5", "0.5" },
         .{ "video.present_fps", "inf", null },
+        .{ "video.filter", "smooth", "\"smooth\"" },
+        .{ "video.filter", "Smooth", null },
+        .{ "video.scale", "fill", "\"fill\"" },
+        .{ "video.scale", "auto", "\"auto\"" },
+        .{ "video.scale", "3x", "\"3x\"" },
+        .{ "video.scale", "3", "\"3x\"" },
+        .{ "video.scale", "0x", null },
+        .{ "video.scale", "10", null },
         .{ "emulation.speed", "max", "\"max\"" },
         .{ "emulation.speed", "4", "4" },
         .{ "emulation.speed", "fast", null },
