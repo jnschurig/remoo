@@ -3,6 +3,7 @@ const time = @import("../time.zig");
 const caps = @import("../term/caps.zig");
 const text = @import("../term/text.zig");
 const Renderer = @import("../render/Renderer.zig");
+const scale = @import("../render/scale.zig");
 const sgr = @import("../render/sgr.zig");
 const Modes = @import("Modes.zig");
 const common = @import("../ui/common.zig");
@@ -122,7 +123,7 @@ const Layers = struct {
 
 const menu_line_len = 48;
 comptime {
-    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.save_items ++ Modes.load_items ++ Modes.session_items) |item| {
+    for (Modes.all_items ++ Modes.framerate_items ++ Modes.audio_items ++ Modes.video_items ++ Modes.save_items ++ Modes.load_items ++ Modes.session_items) |item| {
         std.debug.assert("k  ".len + item.label.len <= menu_line_len);
     }
 }
@@ -138,6 +139,7 @@ status_row: ?u32,
 window_cols: u32,
 cell_px: caps.CellPx,
 cell_px_known: bool,
+look: scale.Look,
 retry_at: ?i96 = null,
 presented_seq: u64 = 0,
 force: bool = true,
@@ -169,6 +171,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time
         .window_cols = undefined,
         .cell_px = choice.cell_px,
         .cell_px_known = choice.cell_px_known,
+        .look = cfg.look,
         .detailed_stats = cfg.detailed_stats,
         .status_layout = cfg.layout,
         .icons = cfg.icons,
@@ -198,12 +201,23 @@ fn menuLines(v: *Viewer, view: Modes.View, src: Source) MenuText {
             .load => "load state",
         };
         n = 1;
+    } else if (view.video_menu) {
+        v.menu_lines[0] = v.lookIgnored() orelse "video";
+        n = 1;
     } else if (view.menu_title) |t| {
         v.menu_lines[0] = t;
         n = 1;
     }
+    const plan = if (view.video_menu) v.renderer.plan(src.frame, v.rect, src.aspect) else null;
     for (items, 0..) |item, i| {
         const buf = &v.menu_text[i];
+        if (view.video_menu) {
+            const change = Modes.lookOf(item);
+            if (v.outOfReach(change, plan)) faint.set(n);
+            v.menu_lines[n] = lookLine(buf, item, change, v.look, plan);
+            n += 1;
+            continue;
+        }
         v.menu_lines[n] = if (view.state_menu != null and item.action == .slot) blk: {
             const slot = src.slots[item.key - '1'];
             if (slot == .empty and view.state_menu == .load) faint.set(n);
@@ -212,6 +226,41 @@ fn menuLines(v: *Viewer, view: Modes.View, src: Source) MenuText {
         n += 1;
     }
     return .{ .lines = v.menu_lines[0..n], .faint = faint };
+}
+
+pub fn lookIgnored(v: *const Viewer) ?[]const u8 {
+    return switch (v.renderer.backend()) {
+        .halfblock => "no effect: half-block graphics",
+        .ascii => "no effect: ASCII graphics",
+        .kitty => if (v.cell_px_known) null else "no effect: the terminal reports no cell size",
+    };
+}
+
+fn outOfReach(v: *const Viewer, change: scale.Change, plan: ?scale.Plan) bool {
+    if (v.lookIgnored() != null) return true;
+    const p = plan orelse return false;
+    return switch (change) {
+        .scale => |s| switch (s) {
+            .fill => false,
+            .auto => p.largest == 0,
+            .times => |n| n > p.largest,
+        },
+        .filter => false,
+    };
+}
+
+fn lookLine(buf: *[menu_line_len]u8, item: Modes.MenuItem, change: scale.Change, look: scale.Look, plan: ?scale.Plan) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    const chosen = std.meta.eql(look, look.with(change));
+    w.print("{c} {s} {s}", .{ item.key, if (chosen) "•" else " ", item.label }) catch unreachable;
+    if (chosen) if (plan) |p| switch (change) {
+        .filter => |f| if (f != p.filter) w.print(" ({t})", .{p.filter}) catch unreachable,
+        .scale => |s| if (s != .fill) {
+            const shown: scale.Scale = if (p.times) |n| .{ .times = @min(n, std.math.maxInt(u8)) } else .fill;
+            if (!std.meta.eql(s, shown)) w.print(" ({f})", .{shown}) catch unreachable;
+        },
+    };
+    return w.buffered();
 }
 
 fn slotLine(buf: *[menu_line_len]u8, key: u8, slot: States.Slot) []const u8 {
@@ -278,6 +327,12 @@ pub fn nextDeadline(v: *const Viewer, src_seq: u64, now: i96) ?i96 {
 }
 
 pub fn forcePresent(v: *Viewer) void {
+    v.force = true;
+}
+
+pub fn setLook(v: *Viewer, look: scale.Look) void {
+    v.look = look;
+    v.renderer.setLook(look);
     v.force = true;
 }
 
@@ -756,7 +811,7 @@ test "detailed stats toggle in the status line" {
     try testing.expectEqual(1, h.stats.totals.presented);
 }
 
-const menu_rows = 16;
+const menu_rows = 17;
 
 test "the menu is drawn, then closed with its cells repainted" {
     var ref: Harness = .{};
@@ -778,12 +833,12 @@ test "the menu is drawn, then closed with its cells repainted" {
     var buf: [512]u8 = undefined;
     try testing.expect(contains(h.row(&buf, m.row + 1), "p  pause / resume"));
     try testing.expect(contains(h.row(&buf, m.row + 3), "f  framerate"));
-    try testing.expect(contains(h.row(&buf, m.row + 6), "c  controls"));
-    try testing.expect(contains(h.row(&buf, m.row + 7), "s  save state"));
-    try testing.expect(contains(h.row(&buf, m.row + 8), "l  load state"));
-    try testing.expect(contains(h.row(&buf, m.row + 9), ":  command"));
-    try testing.expect(contains(h.row(&buf, m.row + 11), "r  reset"));
-    try testing.expect(contains(h.row(&buf, m.row + 12), "q  quit"));
+    try testing.expect(contains(h.row(&buf, m.row + 7), "c  controls"));
+    try testing.expect(contains(h.row(&buf, m.row + 8), "s  save state"));
+    try testing.expect(contains(h.row(&buf, m.row + 9), "l  load state"));
+    try testing.expect(contains(h.row(&buf, m.row + 10), ":  command"));
+    try testing.expect(contains(h.row(&buf, m.row + 12), "r  reset"));
+    try testing.expect(contains(h.row(&buf, m.row + 13), "q  quit"));
 
     try v.update(viewSource(1, tui_view), &h.stats, 2);
     try testing.expectEqual(null, v.drawn.?.menu);
@@ -804,8 +859,8 @@ test "the menu draws the items the view gives: no way back to the game when disa
     var r = m.rect.row + 1;
     while (r < m.rect.row + m.rect.rows - 1) : (r += 1)
         try testing.expect(!contains(h.row(&buf, r), "back to game"));
-    try testing.expect(contains(h.row(&buf, m.rect.row + 10), "r  reset"));
-    try testing.expect(contains(h.row(&buf, m.rect.row + 11), "q  quit"));
+    try testing.expect(contains(h.row(&buf, m.rect.row + 11), "r  reset"));
+    try testing.expect(contains(h.row(&buf, m.rect.row + 12), "q  quit"));
 }
 
 test "the framerate and sync menus have their title as header" {
@@ -859,6 +914,90 @@ test "the audio menu: its header, redrawn when the volume changes; the reason wi
     try testing.expectEqual(Modes.menu_items.len, v.drawn.?.menu.?.lines.len);
 }
 
+const video_view: Modes.View = .{ .mode = .game, .menu = &Modes.video_items, .video_menu = true, .box = null };
+
+fn expectVideo(v: *const Viewer, want: []const []const u8, faint: []const u8) !void {
+    const m = v.drawn.?.menu.?;
+    try testing.expectEqual(Modes.video_items.len + 1, m.lines.len);
+    for (want) |line| {
+        for (m.lines) |l| {
+            if (std.mem.eql(u8, l, line)) break;
+        } else {
+            for (m.lines) |l| std.debug.print("{s}\n", .{l});
+            std.debug.print("no line: {s}\n", .{line});
+            return error.TestExpectedLine;
+        }
+    }
+    try testing.expect(!m.faint.isSet(0));
+    for (Modes.video_items, 1..) |item, i| {
+        errdefer std.debug.print("key {c}\n", .{item.key});
+        try testing.expectEqual(std.mem.findScalar(u8, faint, item.key) != null, m.faint.isSet(i));
+    }
+}
+
+test "the video menu: marks the choice, says what is on screen instead, and draws scales that don't fit faint" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 60, 24);
+    defer v.deinit(&h.stats);
+    const rgb: [80 * 120 * 3]u8 = @splat(90);
+    var src = viewSource(1, video_view);
+    src.frame = .{ .width = 80, .height = 120, .rgb = &rgb };
+    src.status.paused = true;
+
+    try v.update(src, &h.stats, 0);
+    try expectVideo(&v, &.{ "video", "f • fill the window", "a   auto integer", "3   3x", "s • sharp", "n   nearest" }, "456789");
+    const filled = v.image.?;
+    _ = h.take();
+    try v.update(src, &h.stats, 1);
+    try testing.expectEqual(0, h.take().len);
+
+    const Step = struct { look: scale.Look, want: []const []const u8 };
+    for ([_]Step{
+        .{ .look = .{ .scale = .auto }, .want = &.{ "f   fill the window", "a • auto integer (3x)", "3   3x" } },
+        .{ .look = .{ .scale = .{ .times = 2 } }, .want = &.{ "a   auto integer", "2 • 2x" } },
+        .{ .look = .{ .scale = .{ .times = 5 }, .filter = .nearest }, .want = &.{ "5 • 5x (3x)", "3   3x", "s   sharp", "n • nearest (sharp)" } },
+        .{ .look = .{ .scale = .{ .times = 2 }, .filter = .nearest }, .want = &.{ "2 • 2x", "n • nearest" } },
+        .{ .look = .{ .scale = .{ .times = 1 }, .filter = .smooth }, .want = &.{ "1 • 1x", "m • smooth" } },
+    }, 2..) |s, i| {
+        errdefer std.debug.print("step {d}\n", .{i});
+        v.setLook(s.look);
+        try testing.expectEqual(@as(?i96, @intCast(i)), v.nextDeadline(1, @intCast(i)));
+        try v.update(src, &h.stats, @intCast(i));
+        try testing.expect(contains(h.take(), "a=T,"));
+        try expectVideo(&v, s.want, "456789");
+        try testing.expect(v.image.?.rows <= filled.rows);
+    }
+
+    v.setLook(.{ .scale = .{ .times = 5 }, .filter = .nearest });
+    try v.resize(.{ .cols = 60, .rows = 6, .px_w = 0, .px_h = 0 }, &h.stats);
+    try v.update(src, &h.stats, 10);
+    try expectVideo(&v, &.{ "5 • 5x (fill)", "n • nearest (sharp)" }, "a123456789");
+}
+
+test "the video menu says why nothing applies, and still marks the choice" {
+    const all_faint = "fa123456789snm";
+    for ([_]struct { caps.Backend, []const u8 }{
+        .{ .ascii, "no effect: ASCII graphics" },
+        .{ .halfblock, "no effect: half-block graphics" },
+        .{ .kitty, "no effect: the terminal reports no cell size" },
+    }) |c| {
+        errdefer std.debug.print("{t}\n", .{c[0]});
+        var h: Harness = .{};
+        defer h.deinit();
+        var v = try h.viewerOn(c[0], 60, 24);
+        defer v.deinit(&h.stats);
+        if (c[0] == .kitty) {
+            v.cell_px_known = false;
+            v.renderer.resize(v.cell_px, false);
+        }
+        v.setLook(.{ .scale = .{ .times = 2 } });
+        try v.update(viewSource(1, video_view), &h.stats, 0);
+        const marked: []const []const u8 = if (c[0] == .kitty) &.{ c[1], "2 • 2x (fill)", "s • sharp (smooth)" } else &.{ c[1], "2 • 2x", "s • sharp" };
+        try expectVideo(&v, marked, all_faint);
+    }
+}
+
 test "a centered box over the menu; new frames keep clear of both" {
     var ref: Harness = .{};
     defer ref.deinit();
@@ -888,7 +1027,7 @@ test "a centered box over the menu; new frames keep clear of both" {
     try v.update(viewSource(2, menu_view), &h.stats, 18 * ms);
     for (m.row..m.row + m.rows) |r| try testing.expect(h.screen.at(@intCast(r), m.col).bg);
     try testing.expect(contains(h.row(&buf, m.row + 1), "p  pause / resume"));
-    try testing.expect(contains(h.row(&buf, m.row + 6), "c  controls"));
+    try testing.expect(contains(h.row(&buf, m.row + 7), "c  controls"));
 
     try v.update(viewSource(2, tui_view), &h.stats, 19 * ms);
     try TestScreen.expectSame(&ref.screen, &h.screen, 40, menu_rows);
@@ -1093,7 +1232,7 @@ test "the prompt lies across the window, on every backend, and its cells are rep
         view.palette = &p;
         try v.update(viewSource(1, view), &h.stats, 1);
         const all = v.drawn.?.palette.?.rect;
-        try testing.expectEqual(Rect{ .col = 1, .row = 5, .cols = 60, .rows = 11 }, all);
+        try testing.expectEqual(Rect{ .col = 1, .row = menu_rows - 11, .cols = 60, .rows = 11 }, all);
         try h.screen.expectSolid(all);
 
         _ = h.take();
@@ -1102,10 +1241,10 @@ test "the prompt lies across the window, on every backend, and its cells are rep
         for ("spe") |c| _ = try p.handle(.{ .key = .char(c) });
         try v.update(viewSource(1, view), &h.stats, 3);
         var buf: [512]u8 = undefined;
-        try testing.expect(contains(h.row(&buf, 14), ":spe"));
+        try testing.expect(contains(h.row(&buf, menu_rows - 2), ":spe"));
         try testing.expectEqual(4, v.drawn.?.palette.?.rect.rows);
         try v.update(viewSource(2, view), &h.stats, 17 * ms);
-        try testing.expect(contains(h.row(&buf, 14), ":spe"));
+        try testing.expect(contains(h.row(&buf, menu_rows - 2), ":spe"));
 
         try v.update(viewSource(1, tui_view), &h.stats, 34 * ms);
         try TestScreen.expectSame(&ref.screen, &h.screen, 60, menu_rows);

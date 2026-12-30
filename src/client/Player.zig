@@ -16,6 +16,7 @@ const dirs = @import("../fs/dirs.zig");
 const fs_path = @import("../fs/path.zig");
 const common = @import("../ui/common.zig");
 const Modes = @import("../play/Modes.zig");
+const scale = @import("../render/scale.zig");
 const Commands = @import("Commands.zig");
 const Completer = @import("Completer.zig");
 const Link = @import("Link.zig");
@@ -38,6 +39,7 @@ pub const Outcome = struct {
     force_present: bool = false,
     redraw: bool = false,
     audio: ?Modes.AudioCmd = null,
+    look: ?scale.Change = null,
     running: ?common.Running = null,
 };
 
@@ -538,6 +540,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
             .open_sram => |dir| try p.openSram(r, dir, now),
         },
         .audio => |cmd| out.audio = cmd,
+        .look => |change| out.look = change,
         .running => |answer| out.running = answer,
         .sync => |op| p.sync.push(op),
         .open_controls => try p.openControls(r),
@@ -916,7 +919,7 @@ test "reset asks first, writes the SRAM, and shows a paused game's first frame" 
     }
 }
 
-test "the framerate menu stays open: speed, pause and step; the audio menu's keys stay with the client" {
+test "the framerate menu stays open: speed, pause and step; the audio and video menus' keys stay with the client" {
     var f: Rig = undefined;
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
@@ -935,6 +938,10 @@ test "the framerate menu stays open: speed, pause and step; the audio menu's key
     try testing.expectEqual(Modes.AudioCmd.volume_up, (try f.typed(" ak")).audio.?);
     try testing.expectEqual(Modes.AudioCmd.toggle_mute, (try f.typed("m")).audio.?);
     try testing.expect(f.p.modes.view().audio_menu);
+    _ = try f.key(.named(.escape));
+    try testing.expectEqual(scale.Change{ .scale = .auto }, (try f.typed(" va")).look.?);
+    try testing.expectEqual(scale.Change{ .filter = .nearest }, (try f.typed("n")).look.?);
+    try testing.expect(f.p.modes.view().video_menu and !f.p.paused(&f.r));
 }
 
 test "a notice is shown after one that isn't the session's, and replaces one that is" {

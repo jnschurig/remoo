@@ -69,13 +69,18 @@ pub fn setMostLines(r: *Renderer, lines: ?u32) void {
     if (r.impl == .kitty) r.impl.kitty.most_lines = lines;
 }
 
+pub fn plan(r: *const Renderer, frame: Frame, rect: Rect, aspect: ?f32) ?scale.Plan {
+    if (r.impl != .kitty or frame.isEmpty() or rect.isEmpty()) return null;
+    return r.impl.kitty.plan(frame, rect, aspect);
+}
+
 pub const Placed = struct { box: Rect, x: scale.Axis, y: scale.Axis };
 
 pub fn placed(r: *const Renderer, frame: Frame, rect: Rect, aspect: ?f32) ?Placed {
     if (frame.isEmpty() or rect.isEmpty()) return null;
     switch (r.impl) {
-        .kitty => |*k| {
-            const p = k.plan(frame, rect, aspect) orelse return null;
+        .kitty => {
+            const p = r.plan(frame, rect, aspect) orelse return null;
             return .{ .box = p.box, .x = p.x, .y = p.y };
         },
         inline .halfblock, .ascii => |*b| {

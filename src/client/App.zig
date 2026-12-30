@@ -1000,8 +1000,10 @@ fn key(a: *App, in: keys.Input, t: i96) !?Closed {
 fn act(a: *App, o: Player.Outcome, t: i96) !?Closed {
     if (o.recheck_keyboard and !is_windows) a.term.recheckKeyboard(t);
     if (o.running) |answer| return a.answerRunning(answer, t);
+    if (o.look) |change| a.look = a.look.with(change);
     const s = if (a.shown) |*s| s else return if (o.leave != null) .as_asked else null;
     const v = &s.client.picture.viewer;
+    if (o.look != null) v.setLook(a.look);
     if (o.toggle_stats) v.toggleStats();
     if (o.force_present) v.forcePresent();
     if (o.redraw) v.statusChanged();

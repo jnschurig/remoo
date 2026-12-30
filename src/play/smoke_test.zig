@@ -128,6 +128,25 @@ test "play: the quit menu's q quits normally" {
     if (std.mem.find(u8, r.log_text, "--duration reached") != null) return error.QuitByDuration;
 }
 
+test "play: the video menu changes the picture at once, also when paused" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var r = try runPlay(gpa, &.{ "--keyboard", "legacy", "--renderer", "kitty", "--filter", "smooth" }, &.{
+        .{ .bytes = " ", .log = "picture: filter smooth, scale fill: " },
+        .{ .bytes = "p", .log = "info(input): menu opened" },
+        .{ .bytes = " " },
+        .{ .bytes = "v" },
+        .{ .bytes = "2", .log = "info(input): video menu opened" },
+        .{ .bytes = "n", .log = "picture: filter smooth, scale 2x: " },
+        .{ .bytes = " ", .log = "picture: filter nearest, scale 2x: " },
+        .{ .bytes = " " },
+        .{ .bytes = "q" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+}
+
 test "play: game input disabled, `i` rechecks the protocol: refused, then found and entered" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;

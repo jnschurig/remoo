@@ -27,7 +27,19 @@ pub const Scale = union(enum) {
     }
 };
 
-pub const Look = struct { filter: Filter = .sharp, scale: Scale = .fill };
+pub const Look = struct {
+    filter: Filter = .sharp,
+    scale: Scale = .fill,
+
+    pub fn with(l: Look, change: Change) Look {
+        return switch (change) {
+            .filter => |f| .{ .filter = f, .scale = l.scale },
+            .scale => |s| .{ .filter = l.filter, .scale = s },
+        };
+    }
+};
+
+pub const Change = union(enum) { filter: Filter, scale: Scale };
 
 pub const Cap = struct {
     px: u64 = std.math.maxInt(u64),

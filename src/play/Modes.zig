@@ -8,6 +8,7 @@ const Engine = @import("Engine.zig");
 const FixedHold = @import("FixedHold.zig");
 const leader = @import("../ui/leader.zig");
 const keyname = @import("../config/keyname.zig");
+const scale = @import("../render/scale.zig");
 const common = @import("../ui/common.zig");
 const effects = @import("../ui/effects.zig");
 const Sync = @import("../control/Sync.zig");
@@ -67,6 +68,7 @@ pub const Effect = union(enum) {
     open_palette,
     running: common.Running,
     audio: AudioCmd,
+    look: scale.Change,
     state: StateCmd,
     sync: Sync.Op,
 };
@@ -91,9 +93,9 @@ pub const StateCmd = union(enum) {
 
 pub const Effects = effects.Effects(Effect, map.max_controllers + 16);
 
-pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, slot, named_states, sram, command, help };
+pub const Action = enum { toggle_pause, step, faster, slower, reset_speed, toggle_stats, framerate_menu, sync_menu, audio_menu, video_menu, controls, save_menu, load_menu, game, browser, reset, quit_menu, quit, end_session, detach, sessions, mute, volume_up, volume_down, fill, auto, times, sharp, nearest, smooth, slot, named_states, sram, command, help };
 
-const Menu = enum { leader, framerate, sync, audio, save, load, quit };
+const Menu = enum { leader, framerate, sync, audio, video, save, load, quit };
 
 pub const MenuItem = struct {
     key: u8,
@@ -108,6 +110,7 @@ pub const all_items = [_]MenuItem{
     .{ .key = 'f', .label = "framerate", .action = .framerate_menu, .direct = false },
     .{ .key = 'o', .label = "detailed stats", .action = .toggle_stats },
     .{ .key = 'a', .label = "audio", .action = .audio_menu, .direct = false },
+    .{ .key = 'v', .label = "video", .action = .video_menu, .direct = false },
     .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
     .{ .key = 's', .label = "save state", .action = .save_menu, .direct = false },
     .{ .key = 'l', .label = "load state", .action = .load_menu, .direct = false },
@@ -141,7 +144,7 @@ const menu_items_watching = blk: {
     var out: [all_items.len]MenuItem = undefined;
     var n: usize = 0;
     for (all_items) |item| switch (item.action) {
-        .toggle_pause, .step, .framerate_menu, .toggle_stats, .audio_menu, .command, .quit_menu => {
+        .toggle_pause, .step, .framerate_menu, .toggle_stats, .audio_menu, .video_menu, .command, .quit_menu => {
             out[n] = item;
             n += 1;
         },
@@ -177,6 +180,36 @@ pub const audio_items = [_]MenuItem{
     .{ .key = 'k', .label = "volume up (or ↑)", .action = .volume_up, .direct = false },
     .{ .key = 'j', .label = "volume down (or ↓)", .action = .volume_down, .direct = false },
 };
+pub const video_items = blk: {
+    var times: [9]MenuItem = undefined;
+    for (&times, 1..) |*item, n| item.* = .{
+        .key = '0' + n,
+        .label = std.fmt.comptimePrint("{d}x", .{n}),
+        .action = .times,
+        .direct = false,
+    };
+    break :blk [_]MenuItem{
+        .{ .key = 'f', .label = "fill the window", .action = .fill, .direct = false },
+        .{ .key = 'a', .label = "auto integer", .action = .auto, .direct = false },
+    } ++ times ++ [_]MenuItem{
+        .{ .key = 's', .label = "sharp", .action = .sharp, .direct = false },
+        .{ .key = 'n', .label = "nearest", .action = .nearest, .direct = false },
+        .{ .key = 'm', .label = "smooth", .action = .smooth, .direct = false },
+    };
+};
+
+pub fn lookOf(item: MenuItem) scale.Change {
+    return switch (item.action) {
+        .fill => .{ .scale = .fill },
+        .auto => .{ .scale = .auto },
+        .times => .{ .scale = .{ .times = item.key - '0' } },
+        .sharp => .{ .filter = .sharp },
+        .nearest => .{ .filter = .nearest },
+        .smooth => .{ .filter = .smooth },
+        else => unreachable,
+    };
+}
+
 pub const save_items = stateItems("export SRAM…");
 pub const load_items = stateItems("import SRAM…");
 fn stateItems(comptime sram: []const u8) [11]MenuItem {
@@ -200,7 +233,7 @@ pub const session_items = [_]MenuItem{
     .{ .key = 'd', .label = "detach: it keeps running", .action = .detach, .direct = false },
     sessions_item,
 };
-pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, save_items.len, session_items.len);
+pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, video_items.len, save_items.len, session_items.len);
 
 const game_disabled_text = [_][]const u8{
     "Game input needs the kitty keyboard protocol",
@@ -226,6 +259,7 @@ pub const View = struct {
     menu: ?[]const MenuItem,
     menu_title: ?[]const u8 = null,
     audio_menu: bool = false,
+    video_menu: bool = false,
     state_menu: ?StateDir = null,
     box: ?Box,
     leader: leader.Key = .space,
@@ -417,6 +451,7 @@ pub fn view(m: *const Modes) View {
             .framerate => &framerate_items,
             .sync => &sync_items,
             .audio => &audio_items,
+            .video => &video_items,
             .save => &save_items,
             .load => &load_items,
             .quit => m.quitItems(),
@@ -427,6 +462,7 @@ pub fn view(m: *const Modes) View {
             else => null,
         } else null,
         .audio_menu = m.menu_open == .audio,
+        .video_menu = m.menu_open == .video,
         .state_menu = if (m.menu_open) |k| switch (k) {
             .save => .save,
             .load => .load,
@@ -485,6 +521,7 @@ fn handleKey(m: *Modes, e: keys.Event, now: i96, paused: bool, out: *Effects) vo
             .framerate => m.framerateKey(e, paused, out),
             .sync => m.syncKey(e, out),
             .audio => m.audioKey(e, paused, out),
+            .video => m.videoKey(e, out),
             .save => m.stateKey(.save, e, out),
             .load => m.stateKey(.load, e, out),
             .quit => m.listKey(m.quitItems(), e, paused, out),
@@ -679,6 +716,14 @@ fn audioKey(m: *Modes, e: keys.Event, paused: bool, out: *Effects) void {
     m.run(item.action, paused, out);
 }
 
+fn videoKey(m: *Modes, e: keys.Event, out: *Effects) void {
+    const c = m.menuChar(e, out) orelse return;
+    const item = itemFor(&video_items, c) orelse return;
+    log.info("video: {s}", .{item.label});
+    out.push(.{ .look = lookOf(item) });
+    out.push(.layers_changed);
+}
+
 fn stateKey(m: *Modes, dir: StateDir, e: keys.Event, out: *Effects) void {
     const c = m.menuChar(e, out) orelse return;
     const item = itemFor(if (dir == .save) &save_items else &load_items, c) orelse return;
@@ -729,16 +774,16 @@ fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
             m.menu_open = if (a == .sync_menu) .sync else .framerate;
             log.info("{t} opened", .{a});
         },
-        .audio_menu => {
-            m.menu_open = .audio;
-            log.info("audio menu opened", .{});
+        .audio_menu, .video_menu => {
+            m.menu_open = if (a == .audio_menu) .audio else .video;
+            log.info("{t} menu opened", .{m.menu_open.?});
         },
         .save_menu, .load_menu => {
             m.menu_open = if (a == .save_menu) .save else .load;
             log.info("{t} opened", .{a});
             out.push(.{ .state = .read_slots });
         },
-        .slot, .named_states, .sram => unreachable,
+        .slot, .named_states, .sram, .fill, .auto, .times, .sharp, .nearest, .smooth => unreachable,
         .mute => out.push(.{ .audio = .toggle_mute }),
         .volume_up => out.push(.{ .audio = .volume_up }),
         .volume_down => out.push(.{ .audio = .volume_down }),
@@ -1661,7 +1706,7 @@ test "every menu item has a distinct key; only the menus other than the leader's
     for (all_items, 0..) |a, i| {
         for (all_items[0..i]) |b| try testing.expect(a.key != b.key);
         const menu_only = switch (a.action) {
-            .quit_menu, .reset, .framerate_menu, .audio_menu, .controls, .save_menu, .load_menu => true,
+            .quit_menu, .reset, .framerate_menu, .audio_menu, .video_menu, .controls, .save_menu, .load_menu => true,
             else => false,
         };
         try testing.expectEqual(!menu_only, a.direct);
@@ -1672,6 +1717,10 @@ test "every menu item has a distinct key; only the menus other than the leader's
     }
     for (audio_items, 0..) |a, i| {
         for (audio_items[0..i]) |b| try testing.expect(a.key != b.key);
+        try testing.expect(!a.direct);
+    }
+    for (video_items, 0..) |a, i| {
+        for (video_items[0..i]) |b| try testing.expect(a.key != b.key);
         try testing.expect(!a.direct);
     }
     for (save_items, 0..) |a, i| {
@@ -1807,9 +1856,60 @@ test "audio menu: Ctrl-C closes it for the prompt; a modal box closes it" {
     try testing.expect(v.menu == null and v.box.?.modal);
 }
 
-test "audio menu: in every menu variant, and under the browser" {
-    for ([_][]const MenuItem{ &menu_items, &menu_items_disabled, &menu_items_browser, &menu_items_browser_disabled }) |items|
+test "audio and video menus: in every menu variant, watching and under the browser" {
+    for ([_][]const MenuItem{ &menu_items, &menu_items_disabled, &menu_items_browser, &menu_items_browser_disabled, &menu_items_watching }) |items| {
         try testing.expect(menuHas(items, .audio_menu));
+        try testing.expect(menuHas(items, .video_menu));
+    }
+    try testing.expect(!menuHas(&empty_items, .video_menu));
+}
+
+test "video menu: in both modes, watching and under the browser, each key chooses, leaves it open and pauses nothing" {
+    const Case = struct { mode: Mode, path: Path = .kitty, browser: bool = false, watching: bool = false };
+    for ([_]Case{
+        .{ .mode = .game },
+        .{ .mode = .game, .path = .legacy },
+        .{ .mode = .game, .browser = true },
+        .{ .mode = .tui },
+        .{ .mode = .tui, .browser = true },
+        .{ .mode = .tui, .watching = true },
+    }) |case| {
+        errdefer std.debug.print("{any}\n", .{case});
+        for ([_]keys.Event{ named(.escape), press(' ') }) |close| {
+            var h: Harness = .init(.{ .path = case.path, .browser = case.browser });
+            if (case.watching) h.m.watch() else if (case.mode == .tui) toTui(&h);
+            const paused = h.paused;
+            _ = h.key(press(' '), 10);
+            try testing.expect(has(h.key(press('v'), 20), .layers_changed));
+            try testing.expect(h.m.view().video_menu and !h.m.view().audio_menu);
+            try testing.expectEqual(video_items.len, h.m.view().menu.?.len);
+
+            const Choice = struct { u21, scale.Change };
+            for ([_]Choice{
+                .{ 'f', .{ .scale = .fill } },
+                .{ 'a', .{ .scale = .auto } },
+                .{ '1', .{ .scale = .{ .times = 1 } } },
+                .{ '9', .{ .scale = .{ .times = 9 } } },
+                .{ 's', .{ .filter = .sharp } },
+                .{ 'n', .{ .filter = .nearest } },
+                .{ 'M', .{ .filter = .smooth } },
+            }) |choice| {
+                const fx = h.key(press(choice[0]), 30);
+                try testing.expect(has(fx, .{ .look = choice[1] }) and has(fx, .layers_changed));
+                try testing.expectEqual(2, fx.len);
+                try testing.expect(h.m.view().video_menu);
+            }
+            for ([_]u21{ '0', 'p', 'q', 'v', '+', '.' }) |c| try testing.expectEqual(0, h.key(press(c), 40).len);
+            try testing.expectEqual(0, h.key(ctrl('s'), 41).len);
+            try testing.expect(!h.anyDown());
+            try testing.expectEqual(paused, h.paused);
+
+            _ = h.key(close, 50);
+            const v = h.m.view();
+            try testing.expect(v.menu == null and !v.video_menu);
+            try testing.expectEqual(case.mode, v.mode);
+        }
+    }
 }
 
 fn menuHas(items: []const MenuItem, a: Action) bool {
