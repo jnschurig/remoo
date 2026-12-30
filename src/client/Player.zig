@@ -328,6 +328,7 @@ pub fn nextOrder(p: *Player, r: ?*Remote, shown: ?registry.Id, now: i96) Allocat
         .attach => |*t| t.meta.id[0..registry.id_len].*,
         .detach => |id| id,
         .kill => |k| k.id,
+        .look, .tell_look => return order,
     };
     const is_shown = shown != null and std.mem.eql(u8, &shown.?, &id);
     switch (order) {
@@ -346,6 +347,7 @@ pub fn nextOrder(p: *Player, r: ?*Remote, shown: ?registry.Id, now: i96) Allocat
             if (is_shown) return order;
             try p.commands.killUnshown(k, now);
         },
+        .look, .tell_look => unreachable,
     }
     return null;
 }
@@ -1686,6 +1688,47 @@ test "on the empty screen a command needs a session, and works with one" {
     }
     try testing.expect(!f.p.palette.is_open);
     try testing.expectStringEndsWith(f.p.modes.view().notice.?, " (bot): frame 4");
+}
+
+test "scale and filter are handed over, with a session or without; a wrong value stays in the prompt" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--paused", "--name", "bot", "--rom", rom });
+    defer f.deinit();
+    try f.until("paused", true);
+    const id = f.r.session.id[0..registry.id_len].*;
+    for ([_]struct { []const u8, scale.Change }{
+        .{ "scale fill", .{ .scale = .fill } },
+        .{ "scale auto", .{ .scale = .auto } },
+        .{ "scale 2", .{ .scale = .{ .times = 2 } } },
+        .{ "scale 9x", .{ .scale = .{ .times = 9 } } },
+        .{ "filter sharp", .{ .filter = .sharp } },
+        .{ "filter nearest", .{ .filter = .nearest } },
+        .{ "filter smooth", .{ .filter = .smooth } },
+    }) |c| {
+        errdefer std.debug.print("{s}\n", .{c[0]});
+        try f.enter(c[0]);
+        try testing.expect(f.p.palette.running);
+        try testing.expectEqual(c[1], (try f.p.nextOrder(&f.r, id, 0)).?.look);
+        f.p.modes.notice = null;
+        try f.p.conclude(&f.r, true, "done", null, 0);
+        try testing.expect(!f.p.palette.is_open);
+        try testing.expectEqualStrings("done", f.p.modes.view().notice.?);
+    }
+    try f.enter("scale");
+    try testing.expectEqual(scale.Part.scale, (try f.p.nextOrder(&f.r, id, 0)).?.tell_look);
+    try f.p.conclude(&f.r, true, "scale fill", null, 0);
+    try f.enter("filter");
+    try testing.expectEqual(scale.Part.filter, (try f.p.nextOrder(null, null, 0)).?.tell_look);
+    try f.p.conclude(null, true, "filter sharp", null, 0);
+
+    try f.expectRefused("scale 0", "<scale> must be fill, auto or 1x to 9x; got '0'");
+    try f.expectRefused("scale 10x", "<scale> must be fill, auto or 1x to 9x; got '10x'");
+    try f.expectRefused("filter blurry", "<filter> must be sharp, nearest or smooth; got 'blurry'");
+    try f.expectRefused("filter 2x", "<filter> must be ");
+    try f.expectRefused("scale 2 x", "unexpected argument 'x'");
+    try f.expectRefused("scale --json", "'--json' is only for the command line");
+    try f.expectRefused("scale @bot", "'scale' takes no session");
+    try testing.expect(!f.p.commands.hasOrder());
 }
 
 test "attach, detach and kill of the session shown are handed over, and a session shown no longer is killed by itself" {

@@ -24,7 +24,7 @@ const proto = @import("../control/proto.zig");
 const registry = @import("../control/registry.zig");
 const rundir = @import("../control/rundir.zig");
 const common = @import("../ui/common.zig");
-const Look = @import("../render/scale.zig").Look;
+const scale = @import("../render/scale.zig");
 const Events = @import("../play/Events.zig");
 const Terminal = @import("../play/Terminal.zig");
 const stats_line = @import("../play/stats_line.zig");
@@ -75,7 +75,7 @@ roms: ?*Roms = null,
 shown: ?Shown = null,
 next: ?Next = null,
 audio_level: ?state.Audio = null,
-look: Look,
+look: scale.Look,
 to_play: ?ToPlay = null,
 next_log: i96,
 
@@ -650,11 +650,29 @@ fn goesOn(a: *App, closed: Closed) !bool {
 }
 
 fn perform(a: *App, order: Commands.Order, now: i96) !?Closed {
-    return switch (order) {
-        .attach => |t| a.switchTo(t, .detach),
-        .detach => a.startLeaving(.detach, now),
-        .kill => |k| a.startLeaving(if (k.force) .end_for_all else .end, now),
-    };
+    switch (order) {
+        .attach => |t| return a.switchTo(t, .detach),
+        .detach => return a.startLeaving(.detach, now),
+        .kill => |k| return a.startLeaving(if (k.force) .end_for_all else .end, now),
+        .look => |change| {
+            a.setLook(change);
+            try a.tellLook(change, now);
+        },
+        .tell_look => |part| try a.tellLook(part, now),
+    }
+    return null;
+}
+
+fn setLook(a: *App, change: scale.Change) void {
+    a.look = a.look.with(change);
+    if (a.shown) |*s| s.client.picture.viewer.setLook(a.look);
+    if (a.panels.cover()) a.panels.redrawAll();
+}
+
+fn tellLook(a: *App, part: scale.Part, now: i96) !void {
+    const told_look: scale.Told = if (a.shown) |*s| s.client.picture.told(part) else .{ .part = part, .look = a.look };
+    var buf: [256]u8 = undefined;
+    try a.player.conclude(a.remote(), true, try std.mem.print(&buf, "{f}", .{told_look}), null, now);
 }
 
 fn switchTo(a: *App, t: SessionsPanel.Target, how: Player.Leave) !?Closed {
@@ -1000,10 +1018,9 @@ fn key(a: *App, in: keys.Input, t: i96) !?Closed {
 fn act(a: *App, o: Player.Outcome, t: i96) !?Closed {
     if (o.recheck_keyboard and !is_windows) a.term.recheckKeyboard(t);
     if (o.running) |answer| return a.answerRunning(answer, t);
-    if (o.look) |change| a.look = a.look.with(change);
+    if (o.look) |change| a.setLook(change);
     const s = if (a.shown) |*s| s else return if (o.leave != null) .as_asked else null;
     const v = &s.client.picture.viewer;
-    if (o.look != null) v.setLook(a.look);
     if (o.toggle_stats) v.toggleStats();
     if (o.force_present) v.forcePresent();
     if (o.redraw) v.statusChanged();

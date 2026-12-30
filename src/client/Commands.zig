@@ -6,6 +6,7 @@ const command = @import("../control/command.zig");
 const pick = @import("../control/pick.zig");
 const registry = @import("../control/registry.zig");
 const words = @import("../control/words.zig");
+const scale = @import("../render/scale.zig");
 const text = @import("../term/text.zig");
 const Messages = @import("Messages.zig");
 const Palette = @import("Palette.zig");
@@ -64,13 +65,15 @@ pub const Order = union(enum) {
     attach: SessionsPanel.Target,
     detach: registry.Id,
     kill: Kill,
+    look: scale.Change,
+    tell_look: scale.Part,
 
     pub const Kill = struct { id: registry.Id, force: bool };
 
     pub fn deinit(o: *Order) void {
         switch (o.*) {
             .attach => |*t| t.deinit(),
-            .detach, .kill => {},
+            .detach, .kill, .look, .tell_look => {},
         }
         o.* = undefined;
     }
@@ -166,6 +169,23 @@ pub fn start(c: *Commands, m: *Messages, palette: *const Palette, name: Palette.
                     if (given.len == 1) return c.mistake(command.unnamed_session);
                     if (args.len > 1) return c.mistake(extra(args[1].value));
                     break :own .{ .job = .{ .attach = given[1..] } };
+                },
+                inline .scale, .filter => |part| {
+                    const tag = @field(scale.Part, @tagName(part));
+                    if (args.len == 0) break :own .{ .order = .{ .tell_look = tag } };
+                    const given = args[0].value;
+                    if (std.mem.startsWith(u8, given, "-")) return c.mistake(extra(given));
+                    if (args.len > 1) return c.mistake(extra(args[1].value));
+                    const change: ?scale.Change = switch (tag) {
+                        .scale => if (scale.Scale.parse(given)) |s| .{ .scale = s } else null,
+                        .filter => if (std.meta.stringToEnum(scale.Filter, given)) |f| .{ .filter = f } else null,
+                    };
+                    break :own .{ .order = .{ .look = change orelse return c.mistake(.{
+                        .kind = .invalid_value,
+                        .arg = "<" ++ @tagName(tag) ++ ">",
+                        .value = given,
+                        .wants = if (tag == .scale) scale.expected_scale else scale.expected_filter,
+                    }) } };
                 },
                 .detach => {
                     if (args.len > 0) return c.mistake(extra(args[0].value));

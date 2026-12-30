@@ -25,7 +25,7 @@ const max_history = 1000;
 const slider_text = "▐";
 const running_text = "Running… (Esc: don't wait for it)";
 
-pub const Own = enum { spawn, ls, attach, detach, messages };
+pub const Own = enum { spawn, ls, attach, detach, messages, scale, filter };
 
 const own: std.EnumArray(Own, command.About) = .init(.{
     .spawn = .{ .text = "Load a rom in the background, detached", .usage = "--rom <path> [--playable] [run options]" },
@@ -33,6 +33,8 @@ const own: std.EnumArray(Own, command.About) = .init(.{
     .attach = .{ .text = "Attach to a session, rendering it here", .usage = "@<session>" },
     .detach = .{ .text = "Stop rendering a session without stopping it" },
     .messages = .{ .text = "Show log information" },
+    .scale = .{ .text = "Set the picture's size here, or say what it is", .usage = "[fill|auto|1x..9x]", .args = &.{.scale} },
+    .filter = .{ .text = "Set how the picture is enlarged here, or say how it is", .usage = "[sharp|nearest|smooth]", .args = &.{.filter} },
 });
 
 pub const Name = union(enum) {
@@ -791,7 +793,10 @@ test "the palette's commands are the command line's, but for the client's own an
     for (names) |n| {
         const given = [_][:0]const u8{ try testing.allocator.dupeSentinel(u8, n.string(), 0), "--help" };
         defer testing.allocator.free(given[0]);
-        const only_here = n == .own and (n.own == .detach or n.own == .messages);
+        const only_here = n == .own and switch (n.own) {
+            .detach, .messages, .scale, .filter => true,
+            .spawn, .ls, .attach => false,
+        };
         const parsed = cli.parse(&given);
         try testing.expectEqual(only_here, parsed == .err);
         if (!only_here) try testing.expect(parsed.ok.command == .help);

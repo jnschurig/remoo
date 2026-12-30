@@ -40,6 +40,50 @@ pub const Look = struct {
 };
 
 pub const Change = union(enum) { filter: Filter, scale: Scale };
+pub const Part = std.meta.Tag(Change);
+
+pub const expected_scale = "fill, auto or 1x to 9x";
+pub const expected_filter = "sharp, nearest or smooth";
+
+pub const Told = struct {
+    part: Part,
+    look: Look,
+    plan: ?Plan = null,
+    ignored: ?[]const u8 = null,
+
+    pub fn format(t: Told, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        switch (t.part) {
+            .filter => try w.print("filter {t}", .{t.look.filter}),
+            .scale => try w.print("scale {f}", .{t.look.scale}),
+        }
+        if (t.ignored) |why| return w.print("; {s}", .{why});
+        const p = t.plan orelse return;
+        switch (t.part) {
+            .filter => try t.filterShown(p, w),
+            .scale => try t.scaleShown(p, w),
+        }
+    }
+
+    fn filterShown(t: Told, p: Plan, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (p.limits.contains(.cap)) {
+            if (p.filter != t.look.filter) try w.print(", shown as {t}", .{p.filter});
+            return w.print("; capped at {d}x{d}, and the terminal stretches the rest", .{ p.x.size / p.x.src, p.y.size / p.y.src });
+        }
+        if (p.filter != t.look.filter) try w.print(", shown as {t}: the picture is smaller than the game's frame", .{p.filter});
+    }
+
+    fn scaleShown(t: Told, p: Plan, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const n = p.times orelse {
+            if (t.look.scale != .fill) try w.writeAll(", shown as fill: the window is too small for 1x");
+            return;
+        };
+        switch (t.look.scale) {
+            .fill => {},
+            .auto => try w.print(", shown at {d}x", .{n}),
+            .times => |wanted| if (n != wanted) try w.print(", shown at {d}x: the window is too small", .{n}),
+        }
+    }
+};
 
 pub const Cap = struct {
     px: u64 = std.math.maxInt(u64),
@@ -325,6 +369,30 @@ test "what the log says about a plan, a scale and a cap" {
     try testing.expectEqualStrings("fill auto 3x", try print(&buf, "{f} {f} {f}", .{ @as(Scale, .fill), @as(Scale, .auto), Scale{ .times = 3 } }));
     try testing.expectEqualStrings("none", try print(&buf, "{f}", .{Cap{}}));
     try testing.expectEqualStrings("100 px and 2x per axis", try print(&buf, "{f}", .{Cap{ .px = 100, .factor = 2 }}));
+}
+
+test "what is told of a filter and a scale, and why one isn't applied in full" {
+    const small: Cap = .{ .factor = 2 };
+    const Case = struct { look: Look, rows: u32 = 40, width: u32 = 256, cap: Cap = .{}, filter: []const u8, scale: []const u8 };
+    for ([_]Case{
+        .{ .look = .{}, .filter = "filter sharp", .scale = "scale fill" },
+        .{ .look = .{ .filter = .smooth, .scale = .auto }, .cap = small, .filter = "filter smooth", .scale = "scale auto, shown at 4x" },
+        .{ .look = .{ .filter = .nearest, .scale = .{ .times = 3 } }, .filter = "filter nearest", .scale = "scale 3x" },
+        .{ .look = .{ .scale = .{ .times = 9 } }, .cap = small, .filter = "filter sharp; capped at 2x2, and the terminal stretches the rest", .scale = "scale 9x, shown at 4x: the window is too small" },
+        .{ .look = .{ .filter = .nearest }, .cap = small, .filter = "filter nearest, shown as sharp; capped at 2x2, and the terminal stretches the rest", .scale = "scale fill" },
+        .{ .look = .{ .filter = .nearest }, .width = 2048, .filter = "filter nearest, shown as sharp: the picture is smaller than the game's frame", .scale = "scale fill" },
+        .{ .look = .{ .scale = .auto }, .rows = 5, .filter = "filter sharp", .scale = "scale auto, shown as fill: the window is too small for 1x" },
+    }) |c| {
+        errdefer std.debug.print("{any}\n", .{c.look});
+        var in = snes(100, c.rows, c.look);
+        in.width = c.width;
+        in.cap = c.cap;
+        const p = plan(in).?;
+        try testing.expectFmt(c.filter, "{f}", .{Told{ .part = .filter, .look = c.look, .plan = p }});
+        try testing.expectFmt(c.scale, "{f}", .{Told{ .part = .scale, .look = c.look, .plan = p }});
+        try testing.expectFmt("filter sharp; no effect", "{f}", .{Told{ .part = .filter, .look = .{}, .plan = p, .ignored = "no effect" }});
+    }
+    try testing.expectFmt("scale 5x", "{f}", .{Told{ .part = .scale, .look = .{ .scale = .{ .times = 5 } } }});
 }
 
 test "fill: smooth uploads the native frame, nearest the box's own pixels" {

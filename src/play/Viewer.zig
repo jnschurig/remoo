@@ -236,6 +236,10 @@ pub fn lookIgnored(v: *const Viewer) ?[]const u8 {
     };
 }
 
+pub fn told(v: *const Viewer, part: scale.Part, frame: Renderer.Frame, aspect: ?f32) scale.Told {
+    return .{ .part = part, .look = v.look, .plan = v.renderer.plan(frame, v.rect, aspect), .ignored = v.lookIgnored() };
+}
+
 fn outOfReach(v: *const Viewer, change: scale.Change, plan: ?scale.Plan) bool {
     if (v.lookIgnored() != null) return true;
     const p = plan orelse return false;
@@ -973,6 +977,7 @@ test "the video menu: marks the choice, says what is on screen instead, and draw
     try v.resize(.{ .cols = 60, .rows = 6, .px_w = 0, .px_h = 0 }, &h.stats);
     try v.update(src, &h.stats, 10);
     try expectVideo(&v, &.{ "5 • 5x (fill)", "n • nearest (sharp)" }, "a123456789");
+    try testing.expectFmt("scale 5x, shown as fill: the window is too small for 1x", "{f}", .{v.told(.scale, src.frame, src.aspect)});
 }
 
 test "the video menu says why nothing applies, and still marks the choice" {
@@ -995,6 +1000,9 @@ test "the video menu says why nothing applies, and still marks the choice" {
         try v.update(viewSource(1, video_view), &h.stats, 0);
         const marked: []const []const u8 = if (c[0] == .kitty) &.{ c[1], "2 • 2x (fill)", "s • sharp (smooth)" } else &.{ c[1], "2 • 2x", "s • sharp" };
         try expectVideo(&v, marked, all_faint);
+        var buf: [128]u8 = undefined;
+        for ([_]struct { scale.Part, []const u8 }{ .{ .scale, "scale 2x" }, .{ .filter, "filter sharp" } }) |t|
+            try testing.expectFmt(try std.mem.print(&buf, "{s}; {s}", .{ t[1], c[1] }), "{f}", .{v.told(t[0], viewSource(1, video_view).frame, null)});
     }
 }
 

@@ -52,7 +52,7 @@ pub const Name = enum {
     raw,
 };
 
-pub const Arg = enum { number, speed, button, state, state_or_resume, file, space, hex };
+pub const Arg = enum { number, speed, button, state, state_or_resume, file, space, hex, scale, filter };
 
 pub const Option = struct {
     name: []const u8,
