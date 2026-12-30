@@ -106,7 +106,7 @@ pub const Order = struct {
         o.len += 1;
     }
 
-    fn contains(o: Order, t: Transport) bool {
+    pub fn contains(o: Order, t: Transport) bool {
         return std.mem.findScalar(Transport, o.buf[0..o.len], t) != null;
     }
 };

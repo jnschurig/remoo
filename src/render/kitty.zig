@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const layout = @import("layout.zig");
 const scale = @import("scale.zig");
 const enlarge = @import("enlarge.zig");
+const block_zlib = @import("block_zlib.zig");
 const time = @import("../time.zig");
 const sgr = @import("sgr.zig");
 const caps = @import("../term/caps.zig");
@@ -32,9 +33,10 @@ pub const max_unread = 256_000_000;
 
 const provisional_cap_px = 2816 * 2016;
 
-fn capOf(t: Transport) scale.Cap {
+fn capOf(t: Transport, local: bool) scale.Cap {
     return switch (t) {
-        .shm, .zlib => .{ .px = provisional_cap_px },
+        .shm => .{ .px = provisional_cap_px },
+        .zlib => if (local) .{ .px = provisional_cap_px } else .{ .factor = 2 },
         .file => .{ .factor = 2 },
     };
 }
@@ -51,6 +53,16 @@ pub const Options = struct {
     cell_px_known: bool = true,
     clock: ?time.Clock = null,
     max_unread: u64 = max_unread,
+};
+
+const Logged = struct {
+    look: scale.Look,
+    transport: Transport,
+    x: scale.Axis,
+    y: scale.Axis,
+    filter: scale.Filter,
+    times: ?u32,
+    limits: std.EnumSet(scale.Limit),
 };
 
 const Object = struct { transport: Transport, serial: u64, created_ns: i96, len: u64, gone: bool = false };
@@ -80,10 +92,12 @@ pub const Kitty = struct {
     max_unread: u64,
     stuck_since_ns: ?i96 = null,
     terminal_deletes: bool = true,
-    enlarged: std.ArrayList(u8) = .empty,
+    upload: std.ArrayList(u8) = .empty,
     compressed: Io.Writer.Allocating,
     window: []u8 = &.{},
     last: ?struct { rect: Rect, box: Rect } = null,
+    logged: ?Logged = null,
+    logged_assumed_cell: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, io: Io, cell_px: CellPx, transports: caps.Order, opts: Options) !Kitty {
         var order: caps.Order = .{};
@@ -118,7 +132,7 @@ pub const Kitty = struct {
     pub fn deinit(k: *Kitty) void {
         k.reap(std.math.maxInt(i96));
         k.objects.deinit(k.gpa);
-        k.enlarged.deinit(k.gpa);
+        k.upload.deinit(k.gpa);
         k.compressed.deinit();
         k.gpa.free(k.window);
         k.gpa.free(k.tmp_dir);
@@ -157,12 +171,39 @@ pub const Kitty = struct {
             .usual_lines = if (k.most_lines) |most| (if (height > most) height / 2 else height) else height,
             .aspect = aspect orelse frame.aspect(),
             .look = k.look,
-            .cap = capOf(k.transport()),
+            .cap = k.cap(),
         });
     }
 
     pub fn transport(k: *const Kitty) Transport {
         return k.transports.slice()[k.current];
+    }
+
+    fn isLocal(k: *const Kitty) bool {
+        return k.transports.contains(.shm) or k.transports.contains(.file);
+    }
+
+    fn cap(k: *const Kitty) scale.Cap {
+        return capOf(k.transport(), k.isLocal());
+    }
+
+    fn logPlan(k: *Kitty, p: scale.Plan) void {
+        const now: Logged = .{
+            .look = k.look,
+            .transport = k.transport(),
+            .x = p.x,
+            .y = p.y,
+            .filter = p.filter,
+            .times = p.times,
+            .limits = p.limits,
+        };
+        if (k.logged) |l| if (std.meta.eql(l, now)) return;
+        k.logged = now;
+        log.info("picture: filter {t}, scale {f}: {f}; over {t}, cap {f}", .{ k.look.filter, k.look.scale, p, k.transport(), k.cap() });
+        const plain = k.look.filter == .smooth and k.look.scale == .fill;
+        if (plain or k.logged_assumed_cell or !p.limits.contains(.assumed_cell)) return;
+        k.logged_assumed_cell = true;
+        log.info("the terminal doesn't report its cell size, so the picture fills the window and the terminal scales it", .{});
     }
 
     pub fn present(k: *Kitty, w: *Io.Writer, frame: Frame, rect: Rect, aspect: ?f32) !Presented {
@@ -181,6 +222,8 @@ pub const Kitty = struct {
                 log.warn("kitty {t} transport failed ({t}); using {t} from now on", .{ failed, err, k.transport() });
             }
         };
+
+        k.logPlan(p);
 
         const box = p.box;
         const full = if (k.last) |l| !std.meta.eql(l.rect, rect) or !std.meta.eql(l.box, box) else true;
@@ -221,6 +264,10 @@ pub const Kitty = struct {
         const t = k.transport();
         if (t == .zlib) {
             if (p.x.total() == p.x.src and p.y.total() == p.y.src) return .{ .zlib = try k.compress(frame.rgb) };
+            if (k.isLocal()) {
+                try k.upload.resize(k.gpa, block_zlib.maxLen(p.x, p.y));
+                return .{ .zlib = block_zlib.encode(frame.rgb, p.x, p.y, k.upload.items) };
+            }
             return .{ .zlib = try k.compress(if (p.padded()) try k.enlargeToBuffer(4, frame, p) else try k.enlargeToBuffer(3, frame, p)) };
         }
         if (comptime !posix) unreachable;
@@ -248,9 +295,9 @@ pub const Kitty = struct {
     }
 
     fn enlargeToBuffer(k: *Kitty, comptime bpp: u32, frame: Frame, p: scale.Plan) ![]const u8 {
-        try k.enlarged.resize(k.gpa, @intCast(p.pixels() * bpp));
-        enlarge.write(bpp, frame.rgb, p.x, p.y, k.enlarged.items);
-        return k.enlarged.items;
+        try k.upload.resize(k.gpa, @intCast(p.pixels() * bpp));
+        enlarge.write(bpp, frame.rgb, p.x, p.y, k.upload.items);
+        return k.upload.items;
     }
 
     fn makeRoom(k: *Kitty, len: u64, now: i96) bool {
@@ -588,7 +635,29 @@ fn readObject(gpa: std.mem.Allocator, t: Transport, name: []const u8, len: usize
     return gpa.dupe(u8, mem[0..len]);
 }
 
-test "shm and file upload the plan's pixels, the same ones" {
+fn uploaded(gpa: std.mem.Allocator, cs: []const Command, p: scale.Plan) ![]u8 {
+    const data = try payloadOf(gpa, cs);
+    const keys = cs[0].keys;
+    if (std.mem.find(u8, keys, ",o=z") != null) {
+        defer gpa.free(data);
+        return inflate(gpa, data);
+    }
+    if (comptime !posix) return error.UnexpectedTransport;
+    defer gpa.free(data);
+    const t: Transport = if (std.mem.find(u8, keys, ",t=t") != null) .file else .shm;
+    return readObject(gpa, t, data, @intCast(p.pixels() * 4));
+}
+
+fn asRgba(gpa: std.mem.Allocator, pixels: []u8, p: scale.Plan) ![]u8 {
+    if (pixels.len == p.pixels() * 4) return pixels;
+    defer gpa.free(pixels);
+    try testing.expectEqual(p.pixels() * 3, pixels.len);
+    const out = try gpa.alloc(u8, pixels.len / 3 * 4);
+    for (0..pixels.len / 3) |i| out[i * 4 ..][0..4].* = pixels[i * 3 ..][0..3].* ++ [1]u8{255};
+    return out;
+}
+
+test "every transport uploads the plan's pixels, the same ones" {
     if (comptime !posix) return error.SkipZigTest;
     const gpa = testing.allocator;
     const frame = try golden.loadFrame60(gpa);
@@ -597,51 +666,133 @@ test "shm and file upload the plan's pixels, the same ones" {
     defer tmp.cleanup();
     var pb: tmp_path.PathBuf = undefined;
     const dir = tmp_path.tmpPath(&pb, &tmp, "");
-    const looks = [_]struct { look: scale.Look, keys: []const u8 }{
-        .{ .look = .{ .filter = .smooth }, .keys = "c=55,r=24,f=32,s=256,v=224" },
-        .{ .look = .{ .filter = .sharp }, .keys = "c=55,r=24,f=32,s=512,v=448" },
-        .{ .look = .{ .filter = .nearest, .scale = .{ .times = 1 } }, .keys = "c=26,r=12,f=32,s=260,v=240" },
-        .{ .look = .{ .filter = .sharp, .scale = .{ .times = 2 } }, .keys = "c=52,r=24,f=32,s=520,v=480" },
+    const looks = [_]struct { look: scale.Look, size: []const u8, padded: bool }{
+        .{ .look = .{ .filter = .smooth }, .size = "s=256,v=224", .padded = false },
+        .{ .look = .{ .filter = .sharp }, .size = "s=512,v=448", .padded = false },
+        .{ .look = .{ .filter = .nearest, .scale = .{ .times = 1 } }, .size = "s=260,v=240", .padded = true },
+        .{ .look = .{ .filter = .sharp, .scale = .{ .times = 2 } }, .size = "s=520,v=480", .padded = true },
     };
-    for (looks) |l| {
-        var pixels: [2][]u8 = undefined;
-        for ([_]Transport{ .shm, .file }, &pixels, 0..) |t, *got, i| {
-            errdefer if (i == 1) gpa.free(pixels[0]);
-            var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ t, .zlib }), .{ .tmp_dir = dir, .prefix = "tp", .pair = 9 });
-            defer k.deinit();
-            k.look = l.look;
-            const out = try render(&k, frame, golden.rect);
-            defer gpa.free(out);
-            var buf: [4]Command = undefined;
-            const cs = try commands(out, &buf);
-            errdefer std.debug.print("{s}\n", .{cs[0].keys});
-            try testing.expect(std.mem.find(u8, cs[0].keys, l.keys) != null);
-            const name = try payloadOf(gpa, cs);
-            defer gpa.free(name);
-            const p = k.plan(frame, golden.rect, null).?;
-            const len: usize = @intCast(p.pixels() * 4);
-            got.* = try readObject(gpa, t, name, len);
-            errdefer gpa.free(got.*);
-            const want = try gpa.alloc(u8, len);
-            defer gpa.free(want);
-            enlarge.write(4, frame.rgb, p.x, p.y, want);
-            try testing.expectEqualSlices(u8, want, got.*);
+    const orders = [_]caps.Order{ .init(&.{ .shm, .zlib }), .init(&.{ .file, .zlib }), .init(&.{ .zlib, .shm }), zlib_only };
+    for (looks) |l| for (orders) |order| {
+        var k: Kitty = try .init(gpa, testing.io, golden.cell_px, order, .{ .tmp_dir = dir, .prefix = "tp", .pair = 9 });
+        defer k.deinit();
+        k.look = l.look;
+        const out = try render(&k, frame, golden.rect);
+        defer gpa.free(out);
+        const buf = try gpa.alloc(Command, 4096);
+        defer gpa.free(buf);
+        const cs = try commands(out, buf);
+        errdefer std.debug.print("{s}\n", .{cs[0].keys});
+        try testing.expect(std.mem.find(u8, cs[0].keys, l.size) != null);
+        const rgb = k.transport() == .zlib and !l.padded;
+        try testing.expect(std.mem.find(u8, cs[0].keys, if (rgb) ",f=24," else ",f=32,") != null);
+
+        const p = k.plan(frame, golden.rect, null).?;
+        const got = try asRgba(gpa, try uploaded(gpa, cs, p), p);
+        defer gpa.free(got);
+        const want = try gpa.alloc(u8, @intCast(p.pixels() * 4));
+        defer gpa.free(want);
+        enlarge.write(4, frame.rgb, p.x, p.y, want);
+        try testing.expect(std.mem.eql(u8, want, got));
+    };
+}
+
+test "golden: escape, geometry and pixels of the test-core frame, enlarged" {
+    if (comptime !posix) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const frame = try golden.loadFrame60(gpa);
+    defer gpa.free(frame.rgb);
+    const Window = struct { cols: u32, rows: u32, cell: CellPx };
+    const small: Window = .{ .cols = 80, .rows = 24, .cell = golden.cell_px };
+    const rex: Window = .{ .cols = 100, .rows = 40, .cell = .{ .w = 15, .h = 29 } };
+    const fullscreen: Window = .{ .cols = 246, .rows = 65, .cell = .{ .w = 14, .h = 32 } };
+    const cases = [_]struct { window: Window, look: scale.Look }{
+        .{ .window = small, .look = .{ .filter = .sharp } },
+        .{ .window = small, .look = .{ .filter = .nearest } },
+        .{ .window = small, .look = .{ .filter = .smooth, .scale = .auto } },
+        .{ .window = small, .look = .{ .filter = .sharp, .scale = .{ .times = 1 } } },
+        .{ .window = rex, .look = .{ .filter = .smooth } },
+        .{ .window = rex, .look = .{ .filter = .sharp } },
+        .{ .window = rex, .look = .{ .filter = .nearest } },
+        .{ .window = rex, .look = .{ .filter = .sharp, .scale = .auto } },
+        .{ .window = rex, .look = .{ .filter = .nearest, .scale = .{ .times = 3 } } },
+        .{ .window = fullscreen, .look = .{ .filter = .sharp } },
+        .{ .window = fullscreen, .look = .{ .filter = .nearest, .scale = .auto } },
+    };
+    var text: Io.Writer.Allocating = .init(gpa);
+    defer text.deinit();
+    for (cases) |case| {
+        const win = case.window;
+        const rect: Rect = .{ .col = 1, .row = 1, .cols = win.cols, .rows = win.rows };
+        var k: Kitty = try .init(gpa, testing.io, win.cell, .init(&.{ .zlib, .shm }), .{ .pair = 0, .z = caps.default_overlay_z });
+        defer k.deinit();
+        k.look = case.look;
+        const out = try render(&k, frame, rect);
+        defer gpa.free(out);
+        const p = k.plan(frame, rect, null).?;
+        try text.writer.print("{d}x{d} cells of {d}x{d} px, {t}, {f}\n{f}\n", .{ win.cols, win.rows, win.cell.w, win.cell.h, case.look.filter, case.look.scale, p });
+        const escapes = try describe(gpa, out);
+        defer gpa.free(escapes);
+        const from = std.mem.findLast(u8, escapes, "CSI ").?;
+        try text.writer.writeAll(escapes[from..]);
+
+        const buf = try gpa.alloc(Command, 4096);
+        defer gpa.free(buf);
+        const pixels = try uploaded(gpa, try commands(out, buf), p);
+        defer gpa.free(pixels);
+        try text.writer.print("crc32 {x:0>8}\n\n", .{std.hash.Crc32.hash(pixels)});
+    }
+    try golden.check("render-kitty-scaled.txt", text.written());
+}
+
+test "steady play allocates nothing" {
+    if (comptime !posix) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var pb: tmp_path.PathBuf = undefined;
+    const dir = tmp_path.tmpPath(&pb, &tmp, "");
+    const frame: Frame = .{ .width = 8, .height = 8, .rgb = &@as([8 * 8 * 3]u8, @splat(1)) };
+    const orders = [_]caps.Order{ .init(&.{ .shm, .zlib }), .init(&.{ .file, .zlib }), .init(&.{ .zlib, .shm }), zlib_only };
+    for (orders) |order| {
+        var fa: testing.FailingAllocator = .init(testing.allocator, .{});
+        var clock: time.FakeClock = .{ .t = 1000 };
+        var k: Kitty = try .init(fa.allocator(), testing.io, golden.cell_px, order, .{ .tmp_dir = dir, .prefix = "ts", .clock = clock.clock() });
+        defer k.deinit();
+        k.look = .{};
+        const first = k.transport();
+        const objects_settle = 2 * 256;
+        for (0..2 * objects_settle) |i| {
+            if (i == objects_settle) {
+                fa.fail_index = fa.alloc_index;
+                fa.resize_fail_index = fa.resize_index;
+            }
+            var out: [4096]u8 = undefined;
+            var w: Io.Writer = .fixed(&out);
+            try testing.expectEqual(.drawn, try k.present(&w, frame, .{ .cols = 6, .rows = 3 }, null));
+            clock.t += object_ttl_ns / 50;
         }
-        defer for (pixels) |p| gpa.free(p);
-        try testing.expectEqualSlices(u8, pixels[0], pixels[1]);
+        try testing.expect(!fa.has_induced_failure);
+        try testing.expectEqual(first, k.transport());
     }
 }
 
-test "files are capped at twice the frame per axis, shared memory isn't" {
+test "files and inline-only sessions are capped at twice the frame per axis, the others aren't" {
     const frame: Frame = .{ .width = 8, .height = 8, .rgb = &@as([8 * 8 * 3]u8, @splat(1)) };
-    for ([_]Transport{ .shm, .file }, [_]u32{ 60, 16 }) |t, want| {
+    const cases = [_]struct { order: caps.Order, capped: bool }{
+        .{ .order = .init(&.{ .shm, .zlib }), .capped = false },
+        .{ .order = .init(&.{ .file, .zlib }), .capped = true },
+        .{ .order = .init(&.{ .zlib, .shm }), .capped = false },
+        .{ .order = .init(&.{ .zlib, .file }), .capped = false },
+        .{ .order = zlib_only, .capped = true },
+    };
+    for (cases) |case| {
         if (comptime !posix) return error.SkipZigTest;
-        var k: Kitty = try .init(testing.allocator, testing.io, golden.cell_px, .init(&.{ t, .zlib }), .{});
+        var k: Kitty = try .init(testing.allocator, testing.io, golden.cell_px, case.order, .{});
         defer k.deinit();
         k.look = .{};
         const p = k.plan(frame, .{ .cols = 6, .rows = 3 }, null).?;
-        try testing.expectEqual(want / 8 * 8, p.y.size);
-        try testing.expectEqual(t == .file, p.limits.contains(.cap));
+        try testing.expectEqual(@as(u32, if (case.capped) 16 else 56), p.y.size);
+        try testing.expectEqual(case.capped, p.limits.contains(.cap));
     }
 }
 
@@ -779,6 +930,24 @@ test "runtime fallback: failed shm and file move on to zlib for good" {
     }
     try testing.expectEqual(Transport.zlib, k.transport());
     try testing.expectEqual(@as(usize, 0), k.outstanding());
+}
+
+test "runtime fallback: the next transport draws with its own cap" {
+    if (comptime !posix) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .file, .zlib }), .{ .tmp_dir = "/nonexistent-temui-test-dir" });
+    defer k.deinit();
+    k.look = .{};
+    const frame: Frame = .{ .width = 8, .height = 8, .rgb = &@as([8 * 8 * 3]u8, @splat(1)) };
+    const rect: Rect = .{ .cols = 6, .rows = 3 };
+    try testing.expectEqual(16, k.plan(frame, rect, null).?.y.size);
+    const out = try render(&k, frame, rect);
+    defer gpa.free(out);
+    try testing.expect(std.mem.find(u8, out, ",f=24,s=56,v=56,o=z") != null);
+    try testing.expectEqual(Transport.zlib, k.logged.?.transport);
+    try testing.expectEqual(56, k.logged.?.y.size);
 }
 
 test "zlib: frames that don't compress still fit" {

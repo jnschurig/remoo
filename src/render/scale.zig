@@ -6,13 +6,32 @@ const Rect = layout.Rect;
 
 pub const Filter = enum { sharp, nearest, smooth };
 
-pub const Scale = union(enum) { fill, auto, times: u8 };
+pub const Scale = union(enum) {
+    fill,
+    auto,
+    times: u8,
+
+    pub fn format(s: Scale, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        switch (s) {
+            .fill, .auto => try w.writeAll(@tagName(s)),
+            .times => |n| try w.print("{d}x", .{n}),
+        }
+    }
+};
 
 pub const Look = struct { filter: Filter = .sharp, scale: Scale = .fill };
 
 pub const Cap = struct {
     px: u64 = std.math.maxInt(u64),
     factor: u32 = std.math.maxInt(u32),
+
+    pub fn format(cap: Cap, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const none: Cap = .{};
+        if (cap.px == none.px and cap.factor == none.factor) return w.writeAll("none");
+        if (cap.px != none.px) try w.print("{d} px", .{cap.px});
+        if (cap.px != none.px and cap.factor != none.factor) try w.writeAll(" and ");
+        if (cap.factor != none.factor) try w.print("{d}x per axis", .{cap.factor});
+    }
 };
 
 pub const max_side_px = 10_000;
@@ -81,6 +100,26 @@ pub const Plan = struct {
 
     pub fn pixels(p: Plan) u64 {
         return @as(u64, p.x.total()) * p.y.total();
+    }
+
+    pub fn format(p: Plan, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("{t} {d:.2}x{d:.2}, {d}x{d} to {d}x{d} px", .{ p.filter, ratio(p.x), ratio(p.y), p.x.src, p.y.src, p.x.size, p.y.size });
+        if (p.padded()) try w.print(" in {d}x{d}", .{ p.x.total(), p.y.total() });
+        if (p.times) |n| try w.print(", shown at {d}x", .{n});
+        var it = p.limits.iterator();
+        var before: []const u8 = ", limited by ";
+        while (it.next()) |limit| {
+            try w.print("{s}{s}", .{ before, switch (limit) {
+                .cap => "cap",
+                .window => "window",
+                .assumed_cell => "assumed cell size",
+            } });
+            before = " and ";
+        }
+    }
+
+    fn ratio(a: Axis) f64 {
+        return @as(f64, @floatFromInt(a.size)) / @as(f64, @floatFromInt(a.src));
     }
 
     fn rowTooLong(p: Plan) bool {
@@ -240,6 +279,23 @@ test "fill: the box of layout.fit, whole factors per axis, no padding" {
         try testing.expectEqual(null, p.times);
         try testing.expect(p.limits.eql(.empty));
     }
+}
+
+test "what the log says about a plan, a scale and a cap" {
+    var buf: [256]u8 = undefined;
+    const print = std.mem.print;
+    try testing.expectEqualStrings("sharp 5.00x4.00, 256x224 to 1280x896 px", try print(&buf, "{f}", .{plan(snes(100, 32, .{})).?}));
+    var in = snes(100, 40, .{ .scale = .{ .times = 9 } });
+    in.cap = .{ .factor = 2 };
+    try testing.expectEqualStrings(
+        "sharp 2.00x2.00, 256x224 to 512x448 px in 515x448, shown at 4x, limited by cap and window",
+        try print(&buf, "{f}", .{plan(in).?}),
+    );
+    in.cell_known = false;
+    try testing.expectEqualStrings("smooth 1.00x1.00, 256x224 to 256x224 px, limited by assumed cell size", try print(&buf, "{f}", .{plan(in).?}));
+    try testing.expectEqualStrings("fill auto 3x", try print(&buf, "{f} {f} {f}", .{ @as(Scale, .fill), @as(Scale, .auto), Scale{ .times = 3 } }));
+    try testing.expectEqualStrings("none", try print(&buf, "{f}", .{Cap{}}));
+    try testing.expectEqualStrings("100 px and 2x per axis", try print(&buf, "{f}", .{Cap{ .px = 100, .factor = 2 }}));
 }
 
 test "fill: smooth uploads the native frame, nearest the box's own pixels" {
