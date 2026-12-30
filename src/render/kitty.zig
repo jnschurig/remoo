@@ -54,6 +54,7 @@ pub const Options = struct {
     clock: ?time.Clock = null,
     max_unread: u64 = max_unread,
     factors: ?[2]u32 = null,
+    look: scale.Look = .{},
 };
 
 const Logged = struct {
@@ -73,7 +74,7 @@ pub const Kitty = struct {
     clock: time.Clock,
     cell_px: CellPx,
     cell_px_known: bool,
-    look: scale.Look = .{ .filter = .smooth },
+    look: scale.Look,
     most_lines: ?u32 = null,
     factors: ?[2]u32 = null,
     z: i32,
@@ -123,6 +124,7 @@ pub const Kitty = struct {
             .z = opts.z,
             .max_unread = opts.max_unread,
             .factors = opts.factors,
+            .look = opts.look,
             .pair = pair,
             .ids = .{ 2 * pair + 1, 2 * pair + 2 },
             .transports = order,
@@ -416,6 +418,7 @@ const golden = @import("golden.zig");
 const tmp_path = @import("../testing/tmp.zig");
 
 const zlib_only: caps.Order = .init(&.{.zlib});
+const native: scale.Look = .{ .filter = .smooth };
 
 fn render(k: *Kitty, frame: Frame, rect: Rect) ![]u8 {
     var aw: Io.Writer.Allocating = .init(testing.allocator);
@@ -493,7 +496,7 @@ test "golden: zlib, test-core frame 60, 80×24 at 10×20 px cells" {
     const gpa = testing.allocator;
     const frame = try golden.loadFrame60(gpa);
     defer gpa.free(frame.rgb);
-    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, zlib_only, .{ .pair = 0, .z = caps.default_overlay_z });
+    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, zlib_only, .{ .pair = 0, .z = caps.default_overlay_z, .look = native });
     defer k.deinit();
     const out = try render(&k, frame, golden.rect);
     defer gpa.free(out);
@@ -515,7 +518,7 @@ test "golden: zlib, test-core frame 60, 80×24 at 10×20 px cells" {
 
 test "double buffering: ids alternate and the other placement is deleted" {
     const gpa = testing.allocator;
-    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, zlib_only, .{ .pair = 7 });
+    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, zlib_only, .{ .pair = 7, .look = native });
     defer k.deinit();
     const px = [_]u8{ 1, 2, 3 };
     const frame: Frame = .{ .width = 1, .height = 1, .rgb = &px };
@@ -561,7 +564,7 @@ test "file transport: escape, file contents, reap and deinit unlink" {
     defer tmp.cleanup();
     var pb: tmp_path.PathBuf = undefined;
     const dir = tmp_path.tmpPath(&pb, &tmp, "");
-    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .file, .zlib }), .{ .tmp_dir = dir, .prefix = "t", .pair = 3 });
+    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .file, .zlib }), .{ .tmp_dir = dir, .prefix = "t", .pair = 3, .look = native });
     defer k.deinit();
     const frame: Frame = .{ .width = 2, .height = 1, .rgb = &two_px };
 
@@ -600,7 +603,7 @@ test "file transport: escape, file contents, reap and deinit unlink" {
 test "shm transport: escape, object contents, deinit unlinks" {
     if (comptime !posix) return error.SkipZigTest;
     const gpa = testing.allocator;
-    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .shm, .zlib }), .{ .prefix = "tt", .pair = 5 });
+    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .shm, .zlib }), .{ .prefix = "tt", .pair = 5, .look = native });
     defer k.deinit();
     const out = try render(&k, .{ .width = 2, .height = 1, .rgb = &two_px }, .{ .cols = 2, .rows = 1 });
     defer gpa.free(out);
@@ -766,7 +769,6 @@ test "steady play allocates nothing" {
         var clock: time.FakeClock = .{ .t = 1000 };
         var k: Kitty = try .init(fa.allocator(), testing.io, golden.cell_px, order, .{ .tmp_dir = dir, .prefix = "ts", .clock = clock.clock() });
         defer k.deinit();
-        k.look = .{};
         const first = k.transport();
         const objects_settle = 2 * 256;
         for (0..2 * objects_settle) |i| {
@@ -800,7 +802,6 @@ test "caps: 2816x2016 px over shm and local zlib, twice the frame per axis over 
     for (cases) |case| {
         var k: Kitty = try .init(testing.allocator, testing.io, .{ .w = 10, .h = 20 }, case.order, .{});
         defer k.deinit();
-        k.look = .{};
         for (case.sides, [_]bool{ false, true }) |side, capped| {
             errdefer std.debug.print("{any} at {d} rows\n", .{ case.order.slice(), side.rows });
             const p = k.plan(frame, .{ .cols = 400, .rows = side.rows }, 1.306).?;
@@ -837,6 +838,7 @@ const Unread = struct {
             .pair = pair,
             .clock = u.clock.clock(),
             .max_unread = frames * two_px_rgba.len,
+            .look = native,
         });
     }
 
@@ -928,6 +930,7 @@ test "runtime fallback: failed shm and file move on to zlib for good" {
     var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .shm, .file, .zlib }), .{
         .tmp_dir = "/nonexistent-temui-test-dir",
         .prefix = "a-prefix-far-too-long-for-shm-names",
+        .look = native,
     });
     defer k.deinit();
     const frame: Frame = .{ .width = 2, .height = 1, .rgb = &two_px };
@@ -954,7 +957,6 @@ test "runtime fallback: the next transport draws with its own cap" {
     defer logs.restore(lv);
     var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .file, .zlib }), .{ .tmp_dir = "/nonexistent-temui-test-dir" });
     defer k.deinit();
-    k.look = .{};
     const frame: Frame = .{ .width = 8, .height = 8, .rgb = &@as([8 * 8 * 3]u8, @splat(1)) };
     const rect: Rect = .{ .cols = 6, .rows = 3 };
     try testing.expectEqual(16, k.plan(frame, rect, null).?.y.size);

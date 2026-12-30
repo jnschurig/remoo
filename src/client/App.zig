@@ -24,6 +24,7 @@ const proto = @import("../control/proto.zig");
 const registry = @import("../control/registry.zig");
 const rundir = @import("../control/rundir.zig");
 const common = @import("../ui/common.zig");
+const Look = @import("../render/scale.zig").Look;
 const Events = @import("../play/Events.zig");
 const Terminal = @import("../play/Terminal.zig");
 const stats_line = @import("../play/stats_line.zig");
@@ -74,6 +75,7 @@ roms: ?*Roms = null,
 shown: ?Shown = null,
 next: ?Next = null,
 audio_level: ?state.Audio = null,
+look: Look,
 to_play: ?ToPlay = null,
 next_log: i96,
 
@@ -380,6 +382,7 @@ fn init(
         .panels = undefined,
         .player = undefined,
         .roms = roms,
+        .look = opts.look,
         .next_log = clock.now(),
     };
     const reserved = face.tuning.keys;
@@ -472,6 +475,7 @@ fn show(a: *App, arena: ?std.heap.ArenaAllocator, meta: registry.Metadata, held:
             .window = a.term.window(),
             .layout = a.opts.status_line.game,
             .icons = a.term.icons,
+            .look = a.look,
         },
         .sound = .{
             .on = a.face.audio,

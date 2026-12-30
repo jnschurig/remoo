@@ -4,6 +4,7 @@ const ArenaAllocator = std.heap.ArenaAllocator;
 const Backend = @import("../term/caps.zig").Backend;
 const Speed = @import("../play/Pacer.zig").Speed;
 const pace = @import("../audio/pace.zig");
+const scale = @import("../render/scale.zig");
 const statusline = @import("../ui/statusline.zig");
 const keyname = @import("keyname.zig");
 const map = @import("../controls/map.zig");
@@ -49,6 +50,14 @@ pub const Volume = union(enum) {
 pub const Video = struct {
     renderer: Renderer = .{},
     present_fps: PresentFps = .{},
+    filter: scale.Filter = default_look.filter,
+    scale: scale.Scale = default_look.scale,
+
+    const default_look: scale.Look = .{};
+
+    pub fn look(v: Video) scale.Look {
+        return .{ .filter = v.filter, .scale = v.scale };
+    }
 };
 
 pub const PresentFps = struct {
@@ -192,6 +201,7 @@ test "the defaults are today's behavior" {
     try std.testing.expect(c.emulation.speed.eql(.normal));
     for (std.enums.values(map.System)) |s| try std.testing.expectEqual(null, c.video.present_fps.of(s));
     try std.testing.expectEqual(null, c.video.renderer.default);
+    try std.testing.expectEqual(scale.Look{ .filter = .sharp, .scale = .fill }, c.video.look());
     try std.testing.expectEqual(std.log.Level.info, c.log.level);
     try std.testing.expectEqual(@as(u8, 20), c.audio.step);
     try std.testing.expectEqual(Volume.last, c.audio.volume);

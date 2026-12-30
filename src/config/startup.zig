@@ -12,6 +12,7 @@ const schema = @import("schema.zig");
 const keyname = @import("keyname.zig");
 const load = @import("load.zig");
 const caps = @import("../term/caps.zig");
+const scale = @import("../render/scale.zig");
 const leader = @import("../ui/leader.zig");
 const conflicts = @import("conflicts.zig");
 const map = @import("../controls/map.zig");
@@ -150,6 +151,7 @@ pub fn applyTo(s: *const Startup, opts: *cli.Options) void {
     const cfg = &s.cfg;
     opts.video_renderer = cfg.video.renderer;
     opts.renderer_flag = cfg.source[comptime schema.find("video.renderer").?] == .flag;
+    opts.look = cfg.video.look();
     opts.status_line = cfg.status_line;
     opts.controls = .init(cfg, s.controls_path);
     const tuning: cli.Tuning = .{
@@ -546,6 +548,34 @@ test "a renderer flag replaces the config's whole table" {
         const p = opts.video_renderer.pick("WezTerm", "WezTerm");
         try testing.expectEqual(@as(?caps.Backend, .kitty), p.backend);
         try testing.expect(p.why == .default);
+    }
+}
+
+test "applyTo: the filter and the scale, from the config and from either flag" {
+    var f: Fixture = try .init();
+    defer f.deinit();
+    try f.d.write("temui/config.lua", "return { video = { filter = 'nearest', scale = 2 } }");
+    const cases = [_]struct { flags: []const [:0]const u8, want: scale.Look }{
+        .{ .flags = &.{}, .want = .{ .filter = .nearest, .scale = .{ .times = 2 } } },
+        .{ .flags = &.{ "--filter", "smooth" }, .want = .{ .filter = .smooth, .scale = .{ .times = 2 } } },
+        .{ .flags = &.{"--scale=auto"}, .want = .{ .filter = .nearest, .scale = .auto } },
+        .{ .flags = &.{ "--video.filter=sharp", "--video.scale", "3" }, .want = .{ .filter = .sharp, .scale = .{ .times = 3 } } },
+        .{ .flags = &.{ "--no-config", "--scale", "5x" }, .want = .{ .filter = .sharp, .scale = .{ .times = 5 } } },
+    };
+    for ([_][]const [:0]const u8{ &.{ "play", "g" }, &.{ "attach", "s" }, &.{} }) |command| for (cases) |c| {
+        const args = try std.mem.concat(f.d.a(), [:0]const u8, &.{ command, c.flags });
+        var r = (try f.run(args)).ok;
+        defer r.deinit();
+        var opts = cli.parse(args).ok;
+        applyTo(&r, &opts);
+        try testing.expectEqual(c.want, opts.look);
+    };
+    for ([_][]const [:0]const u8{ &.{ "--filter", "blurry", "--scale", "12" }, &.{ "--video.filter", "blurry", "--video.scale=12" } }) |args| {
+        const m = (try f.run(args)).err;
+        try testing.expectEqual(Failure.Kind.flags, m.kind);
+        try testing.expectEqual(2, m.messages.len);
+        try testing.expect(std.mem.endsWith(u8, m.messages[0], "filter: expected \"sharp\", \"nearest\" or \"smooth\", got \"blurry\""));
+        try testing.expect(std.mem.endsWith(u8, m.messages[1], "scale: expected \"fill\", \"auto\" or \"1x\" to \"9x\", got 12"));
     }
 }
 

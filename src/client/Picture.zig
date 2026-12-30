@@ -33,6 +33,7 @@ pub const Config = struct {
     window: caps.WinSize,
     layout: statusline.Layout = statusline.default_layout,
     icons: statusline.Icons = .ascii,
+    look: Renderer.Look = .{},
 };
 
 pub const Around = struct {
@@ -80,6 +81,7 @@ pub fn init(gpa: Allocator, io: Io, choice: caps.Choice, clock: time.Clock, outp
             .window = cfg.window,
             .layout = cfg.layout,
             .icons = cfg.icons,
+            .look = cfg.look,
         }),
         .stats = .init(clock.now()),
     };

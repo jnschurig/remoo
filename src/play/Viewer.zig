@@ -40,6 +40,7 @@ pub const Config = struct {
     window: caps.WinSize,
     layout: statusline.Layout = statusline.default_layout,
     icons: statusline.Icons = .ascii,
+    look: Renderer.Look = .{},
 };
 
 pub const Source = struct {
@@ -158,7 +159,7 @@ buf: std.Io.Writer.Allocating,
 pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time.Clock, output: Output, cfg: Config) !Viewer {
     var v: Viewer = .{
         .gpa = gpa,
-        .renderer = try .init(gpa, io, choice, .{ .kitty = .{ .clock = clock } }),
+        .renderer = try .init(gpa, io, choice, .{ .kitty = .{ .clock = clock, .look = cfg.look } }),
         .clock = clock,
         .output = output,
         .basic_color = choice.backend == .ascii and choice.ascii_color == .none,
@@ -890,6 +891,7 @@ test "a skipped frame leaves the picture alone and is retried, also while paused
     defer h.deinit();
     var v = try h.viewerOn(.kitty, 40, 12);
     defer v.deinit(&h.stats);
+    v.renderer.setLook(.{ .filter = .smooth });
     const k = &v.renderer.impl.kitty;
     k.transports = .init(&.{ .shm, .zlib });
     k.max_unread = 8 * 6 * 4;
@@ -926,7 +928,6 @@ test "a resize that reports pixels makes the cell size known, and leftover pixel
     defer v.deinit(&h.stats);
     v.cell_px_known = false;
     v.renderer.resize(v.cell_px, false);
-    v.renderer.setLook(.{});
     const small = v.renderer.impl.kitty.plan(testSource(1).frame, v.rect, null).?;
     try testing.expect(small.limits.contains(.assumed_cell));
     try v.resize(.{ .cols = 40, .rows = 12, .px_w = 0, .px_h = 0 }, &h.stats);
