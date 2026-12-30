@@ -50,6 +50,8 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 31 | [Saves on slow disks](roadmap/31-saves-on-slow-disks.md) | next | 12, 25 | ☐ |
 | 32 | [Memory view](roadmap/32-memory-view.md) | next | 12, 13, 14, 29 | ☐ |
 | 33 | [Memory editor](roadmap/33-memory-editor.md) | later | 29, 32 | ☐ |
+| 34 | [Core explorer](roadmap/34-core-explorer.md) | next | 07, 08, 14 | ☐ |
+| 35 | [Desktop app](roadmap/35-desktop-app.md) | later | 08, 13, 15, 16, 20 | ☐ |
 
 ---
 
@@ -251,3 +253,17 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Decisions:** D5, D6.
 - **Acceptance sketch:** a byte typed in the hex view is what the game reads in the next frame; a frozen value stays the same at any speed until released; read-only places refuse edits with the reason.
 - **Seed:** [roadmap/33-memory-editor.md](roadmap/33-memory-editor.md)
+
+### 34 · Core explorer
+- **Goal:** see, console by console, which cores are available, which are downloaded and which one is active, and manage them without leaving temui.
+- **Scope:** a panel with a tree like the controls screen's, from the consoles to each one's cores and their details; exactly one active core per console, remembered and used by every launch without `--core`; download, check for updates, update and remove from the panel; the active core in `temui core list`, and a command to set it.
+- **Decisions:** D4, D11, D15.
+- **Acceptance sketch:** making nestopia active starts the next NES game in it, also after a restart; `--core fceumm` runs fceumm once and leaves nestopia active; the explorer works offline for what is downloaded.
+- **Seed:** [roadmap/34-core-explorer.md](roadmap/34-core-explorer.md)
+
+### 35 · Desktop app
+- **Goal:** start temui from a desktop icon, in a window of its own, without a terminal. The terminal application and the command line stay as they are.
+- **Scope:** a spike of a window built on `libghostty-vt`, which leaves the window, drawing and fonts to us; the same interface as in a terminal; packages with an icon for macOS, Windows and Linux.
+- **Decisions:** D1, D5, D7, D9, D12, D15.
+- **Acceptance sketch:** on a clean machine the icon opens the ROM explorer and a game plays at 60 fps with sound and held keys; `temui ls` lists that game, and a terminal can attach to it; the command line still works without a display.
+- **Seed:** [roadmap/35-desktop-app.md](roadmap/35-desktop-app.md)
