@@ -20,6 +20,8 @@ const log = std.log.scoped(.play);
 
 const status_period_ns: i96 = 250 * std.time.ns_per_ms;
 
+const skipped_retry_ns: i96 = 4 * std.time.ns_per_ms;
+
 const dim_level = 102;
 
 const panel_dim_level = 92;
@@ -134,6 +136,8 @@ rect: Rect,
 status_row: ?u32,
 window_cols: u32,
 cell_px: caps.CellPx,
+cell_px_known: bool,
+retry_at: ?i96 = null,
 presented_seq: u64 = 0,
 force: bool = true,
 detailed_stats: bool,
@@ -154,7 +158,7 @@ buf: std.Io.Writer.Allocating,
 pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time.Clock, output: Output, cfg: Config) !Viewer {
     var v: Viewer = .{
         .gpa = gpa,
-        .renderer = try .init(gpa, io, choice, .{}),
+        .renderer = try .init(gpa, io, choice, .{ .kitty = .{ .clock = clock } }),
         .clock = clock,
         .output = output,
         .basic_color = choice.backend == .ascii and choice.ascii_color == .none,
@@ -162,6 +166,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, clock: time
         .status_row = undefined,
         .window_cols = undefined,
         .cell_px = choice.cell_px,
+        .cell_px_known = choice.cell_px_known,
         .detailed_stats = cfg.detailed_stats,
         .status_layout = cfg.layout,
         .icons = cfg.icons,
@@ -262,9 +267,10 @@ fn setWindow(v: *Viewer, ws: caps.WinSize) void {
 }
 
 pub fn nextDeadline(v: *const Viewer, src_seq: u64, now: i96) ?i96 {
-    if (v.force) return now;
+    const present_at = @max(now, v.retry_at orelse now);
+    if (v.force) return present_at;
     return time.earliest(
-        if (src_seq == v.presented_seq) null else now,
+        if (src_seq == v.presented_seq) null else present_at,
         if (v.status_row != null) v.next_status_ns else null,
     );
 }
@@ -293,11 +299,13 @@ pub fn resize(v: *Viewer, ws: ?caps.WinSize, stats: *Stats) !void {
     try w.writeAll("\x1b[0m\x1b[2J");
     if (ws) |s| {
         v.setWindow(s);
-        if (s.cols > 0 and s.rows > 0 and s.px_w >= s.cols and s.px_h >= s.rows)
-            v.cell_px = .{ .w = s.px_w / s.cols, .h = s.px_h / s.rows };
+        if (s.cellPxFrom(if (v.cell_px_known) v.cell_px else null)) |px| {
+            v.cell_px = px;
+            v.cell_px_known = true;
+        }
         log.debug("resized to {d}x{d} cells, cell {d}x{d} px", .{ s.cols, s.rows, v.cell_px.w, v.cell_px.h });
     }
-    v.renderer.resize(v.cell_px);
+    v.renderer.resize(v.cell_px, v.cell_px_known);
     v.drawn = null;
     v.status_stale = true;
     v.next_status_ns = 0;
@@ -352,15 +360,23 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     const t0 = v.clock.now();
     if (present) {
         const frame = if (dim_wanted) try v.dimmedFrame(src.frame) else src.frame;
-        try v.renderer.present(w, frame, v.rect, .{ .aspect = src.aspect, .occlude = want_rects });
-        v.dimmed = dim_wanted;
-        if (!image.isEmpty()) {
-            const t1 = v.clock.now();
-            stats.encoded(t1, @intCast(@max(t1 - t0, 0)));
-            stats.presented(now);
+        switch (try v.renderer.present(w, frame, v.rect, .{ .aspect = src.aspect, .occlude = want_rects })) {
+            .skipped => {
+                v.retry_at = now + skipped_retry_ns;
+                v.force = true;
+            },
+            .drawn => {
+                v.retry_at = null;
+                v.dimmed = dim_wanted;
+                if (!image.isEmpty()) {
+                    const t1 = v.clock.now();
+                    stats.encoded(t1, @intCast(@max(t1 - t0, 0)));
+                    stats.presented(now);
+                }
+                v.presented_seq = src.seq;
+                v.force = false;
+            },
         }
-        v.presented_seq = src.seq;
-        v.force = false;
     }
     if (layers_changed) {
         if (want.menu) |m| try boxes.drawDimmed(w, m.rect, m.lines, v.basic_color, m.faint);
@@ -387,7 +403,8 @@ pub fn backdrop(v: *Viewer, frame: Renderer.Frame, aspect: ?f32, panel: Rect, ws
     const image = v.renderer.fitted(frame, v.rect, aspect);
     const f = try v.dimmedFrame(frame);
     darkenUnder(v.dim_buf.items, frame.width, frame.height, image, panel);
-    try v.renderer.present(&v.buf.writer, f, v.rect, .{ .aspect = aspect, .occlude = &.{panel} });
+    const presented = try v.renderer.present(&v.buf.writer, f, v.rect, .{ .aspect = aspect, .occlude = &.{panel} });
+    std.debug.assert(presented == .drawn);
     v.dimmed = true;
     try v.flush(stats);
 }
@@ -864,6 +881,62 @@ test "a centered box over the menu; new frames keep clear of both" {
 
     try v.update(viewSource(2, tui_view), &h.stats, 19 * ms);
     try TestScreen.expectSame(&ref.screen, &h.screen, 40, menu_rows);
+}
+
+test "a skipped frame leaves the picture alone and is retried, also while paused; the newest one follows" {
+    if (comptime !@import("../render/kitty.zig").posix) return error.SkipZigTest;
+    const kitty_objects = @import("../term/kitty_objects.zig");
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 40, 12);
+    defer v.deinit(&h.stats);
+    const k = &v.renderer.impl.kitty;
+    k.transports = .init(&.{ .shm, .zlib });
+    k.max_unread = 8 * 6 * 4;
+    var name: [64]u8 = undefined;
+    const first = try std.mem.printSentinel(&name, "/{s}-{d}-{d}-0", .{ k.prefix, k.pid, k.pair }, 0);
+
+    var src = testSource(1);
+    src.status.paused = true;
+    try v.update(src, &h.stats, 0);
+    try testing.expect(contains(h.take(), "a=T,"));
+    src.seq = 2;
+    try v.update(src, &h.stats, 1);
+    try testing.expectEqual(0, h.take().len);
+    try testing.expectEqual(1, h.stats.totals.presented);
+    try testing.expectEqual(1 + skipped_retry_ns, v.nextDeadline(2, 1));
+
+    src.seq = 3;
+    try v.update(src, &h.stats, 1 + skipped_retry_ns);
+    try testing.expectEqual(0, h.take().len);
+    try testing.expectEqual(1 + 2 * skipped_retry_ns, v.nextDeadline(3, 1 + skipped_retry_ns));
+
+    kitty_objects.unlink(.shm, first);
+    try v.update(src, &h.stats, 1 + 2 * skipped_retry_ns);
+    try testing.expect(contains(h.take(), "a=T,"));
+    try testing.expectEqual(2, h.stats.totals.presented);
+    try testing.expectEqual(3, v.presented_seq);
+    try testing.expectEqual(status_period_ns, v.nextDeadline(3, 1 + 2 * skipped_retry_ns));
+}
+
+test "a resize that reports pixels makes the cell size known, and leftover pixels don't change it" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 40, 12);
+    defer v.deinit(&h.stats);
+    v.cell_px_known = false;
+    v.renderer.resize(v.cell_px, false);
+    v.renderer.setLook(.{});
+    const small = v.renderer.impl.kitty.plan(testSource(1).frame, v.rect, null).?;
+    try testing.expect(small.limits.contains(.assumed_cell));
+    try v.resize(.{ .cols = 40, .rows = 12, .px_w = 0, .px_h = 0 }, &h.stats);
+    try testing.expect(!v.cell_px_known);
+    try v.resize(.{ .cols = 100, .rows = 40, .px_w = 1400, .px_h = 1280 }, &h.stats);
+    try testing.expect(v.cell_px_known);
+    try testing.expectEqual(caps.CellPx{ .w = 14, .h = 32 }, v.cell_px);
+    try testing.expect(!v.renderer.impl.kitty.plan(testSource(1).frame, v.rect, null).?.limits.contains(.assumed_cell));
+    try v.resize(.{ .cols = 38, .rows = 6, .px_w = 542, .px_h = 200 }, &h.stats);
+    try testing.expectEqual(caps.CellPx{ .w = 14, .h = 32 }, v.cell_px);
 }
 
 test "resize re-centers and redraws an open box" {

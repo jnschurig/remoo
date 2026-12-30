@@ -297,7 +297,11 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
         }
 
         aw.clearRetainingCapacity();
-        try r.present(&aw.writer, cfg.loop.frame(sent), rect, .{});
+        if (try r.present(&aw.writer, cfg.loop.frame(sent), rect, .{}) == .skipped) {
+            dropped += 1;
+            if (period_ns == 0) sleepNs(std.time.ns_per_ms);
+            continue;
+        }
         try aw.writer.writeAll("\x1b[5n");
         writeAll(1, aw.written()) catch {
             status = .failed;

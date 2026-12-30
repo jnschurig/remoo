@@ -1,6 +1,7 @@
 const std = @import("std");
 const caps = @import("../term/caps.zig");
 const layout = @import("layout.zig");
+const scale = @import("scale.zig");
 const sgr = @import("sgr.zig");
 const kitty = @import("kitty.zig");
 const HalfBlock = @import("halfblock.zig").HalfBlock;
@@ -12,6 +13,8 @@ pub const Frame = layout.Frame;
 pub const Rect = layout.Rect;
 pub const Backend = caps.Backend;
 pub const CellPx = caps.CellPx;
+pub const Look = scale.Look;
+pub const Presented = kitty.Presented;
 
 pub const Options = struct {
     kitty: kitty.Options = .{},
@@ -31,6 +34,7 @@ impl: union(Backend) {
 pub fn init(gpa: std.mem.Allocator, io: std.Io, choice: caps.Choice, opts: Options) !Renderer {
     var kitty_opts = opts.kitty;
     kitty_opts.z = choice.kitty_z;
+    kitty_opts.cell_px_known = choice.cell_px_known;
     return .{ .impl = switch (choice.backend) {
         .kitty => .{ .kitty = try .init(gpa, io, choice.cell_px, choice.transports, kitty_opts) },
         .halfblock => .{ .halfblock = .init(gpa, choice.cell_px) },
@@ -49,24 +53,35 @@ pub fn backend(r: *const Renderer) Backend {
     return r.impl;
 }
 
-pub fn present(r: *Renderer, w: *std.Io.Writer, frame: Frame, rect: Rect, opts: PresentOptions) !void {
+pub fn present(r: *Renderer, w: *std.Io.Writer, frame: Frame, rect: Rect, opts: PresentOptions) !Presented {
     switch (r.impl) {
-        .kitty => |*k| try k.present(w, frame, rect, opts.aspect),
+        .kitty => |*k| return k.present(w, frame, rect, opts.aspect),
         inline .halfblock, .ascii => |*b| try b.present(w, frame, rect, opts.aspect, opts.occlude),
     }
+    return .drawn;
+}
+
+pub fn setLook(r: *Renderer, look: Look) void {
+    if (r.impl == .kitty) r.impl.kitty.look = look;
+}
+
+pub fn setMostLines(r: *Renderer, lines: ?u32) void {
+    if (r.impl == .kitty) r.impl.kitty.most_lines = lines;
 }
 
 pub fn fitted(r: *const Renderer, frame: Frame, rect: Rect, aspect: ?f32) Rect {
-    if (frame.isEmpty() or rect.isEmpty()) return .{ .col = rect.col, .row = rect.row };
-    const cell = switch (r.impl) {
-        inline else => |*b| b.cell_px,
+    const none: Rect = .{ .col = rect.col, .row = rect.row };
+    if (frame.isEmpty() or rect.isEmpty()) return none;
+    return switch (r.impl) {
+        .kitty => |*k| if (k.plan(frame, rect, aspect)) |p| p.box else none,
+        inline .halfblock, .ascii => |*b| layout.fit(rect, b.cell_px, aspect orelse frame.aspect()),
     };
-    return layout.fit(rect, cell, aspect orelse frame.aspect());
 }
 
-pub fn resize(r: *Renderer, cell_px: CellPx) void {
+pub fn resize(r: *Renderer, cell_px: CellPx, known: bool) void {
     switch (r.impl) {
-        inline else => |*b| b.setCellPx(cell_px),
+        .kitty => |*k| k.setCellPx(cell_px, known),
+        inline .halfblock, .ascii => |*b| b.setCellPx(cell_px),
     }
 }
 
@@ -99,7 +114,7 @@ fn testChoice(b: Backend) caps.Choice {
 fn draw(r: *Renderer, frame: Frame, rect: Rect) ![]u8 {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     errdefer aw.deinit();
-    try r.present(&aw.writer, frame, rect, .{});
+    try testing.expectEqual(.drawn, try r.present(&aw.writer, frame, rect, .{}));
     return aw.toOwnedSlice();
 }
 
@@ -184,15 +199,15 @@ test "rect change, aspect change and resize force a full redraw with margin clea
         {
             var aw: std.Io.Writer.Allocating = .init(gpa);
             errdefer aw.deinit();
-            try r.present(&aw.writer, frame, moved, .{ .aspect = 4.0 / 3.0 });
+            _ = try r.present(&aw.writer, frame, moved, .{ .aspect = 4.0 / 3.0 });
             outs[1] = try aw.toOwnedSlice();
         }
         defer gpa.free(outs[1]);
-        r.resize(golden.cell_px);
+        r.resize(golden.cell_px, true);
         {
             var aw: std.Io.Writer.Allocating = .init(gpa);
             errdefer aw.deinit();
-            try r.present(&aw.writer, frame, moved, .{ .aspect = 4.0 / 3.0 });
+            _ = try r.present(&aw.writer, frame, moved, .{ .aspect = 4.0 / 3.0 });
             outs[2] = try aw.toOwnedSlice();
         }
         defer gpa.free(outs[2]);
@@ -283,7 +298,7 @@ fn countCells(cells: [24][80]bool, in: ?Rect) usize {
 fn drawWith(r: *Renderer, frame: Frame, rect: Rect, occlude: []const Rect) ![24][80]bool {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    try r.present(&aw.writer, frame, rect, .{ .occlude = occlude });
+    try testing.expectEqual(.drawn, try r.present(&aw.writer, frame, rect, .{ .occlude = occlude }));
     return golden.cells(aw.written());
 }
 

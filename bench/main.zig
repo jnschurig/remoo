@@ -425,7 +425,7 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
         defer r.deinit();
 
         aw.clearRetainingCapacity();
-        try r.present(&aw.writer, loop.frame(0), rect, .{});
+        _ = try r.present(&aw.writer, loop.frame(0), rect, .{});
         reapAll(&r);
 
         var total_ns: i96 = 0;
@@ -434,7 +434,7 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
         for (1..frames + 1) |i| {
             aw.clearRetainingCapacity();
             const t0 = nowNs(io);
-            try r.present(&aw.writer, loop.frame(i), rect, .{});
+            _ = try r.present(&aw.writer, loop.frame(i), rect, .{});
             const dt = nowNs(io) - t0;
             total_ns += dt;
             max_ns = @max(max_ns, dt);

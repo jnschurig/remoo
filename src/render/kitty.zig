@@ -1,6 +1,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const layout = @import("layout.zig");
+const scale = @import("scale.zig");
+const enlarge = @import("enlarge.zig");
+const time = @import("../time.zig");
 const sgr = @import("sgr.zig");
 const caps = @import("../term/caps.zig");
 const kitty_objects = @import("../term/kitty_objects.zig");
@@ -23,6 +26,21 @@ const b64 = std.base64.standard.Encoder;
 
 const object_ttl_ns: i96 = 5 * std.time.ns_per_s;
 
+const stuck_after_ns: i96 = std.time.ns_per_s;
+
+pub const max_unread = 256_000_000;
+
+const provisional_cap_px = 2816 * 2016;
+
+fn capOf(t: Transport) scale.Cap {
+    return switch (t) {
+        .shm, .zlib => .{ .px = provisional_cap_px },
+        .file => .{ .factor = 2 },
+    };
+}
+
+pub const Presented = enum { drawn, skipped };
+
 var next_pair: std.atomic.Value(u32) = .init(0);
 
 pub const Options = struct {
@@ -30,14 +48,20 @@ pub const Options = struct {
     prefix: []const u8 = "temui",
     pair: ?u32 = null,
     z: i32 = 0,
+    cell_px_known: bool = true,
+    clock: ?time.Clock = null,
+    max_unread: u64 = max_unread,
 };
 
-const Object = struct { transport: Transport, serial: u64, created_ns: i96 };
+const Object = struct { transport: Transport, serial: u64, created_ns: i96, len: u64, gone: bool = false };
 
 pub const Kitty = struct {
     gpa: std.mem.Allocator,
-    io: Io,
+    clock: time.Clock,
     cell_px: CellPx,
+    cell_px_known: bool,
+    look: scale.Look = .{ .filter = .smooth },
+    most_lines: ?u32 = null,
     z: i32,
     pair: u32,
     ids: [2]u32,
@@ -52,7 +76,11 @@ pub const Kitty = struct {
     serial: u64 = 0,
     objects: std.ArrayList(Object) = .empty,
     obj_head: usize = 0,
-    rgba: []u8 = &.{},
+    unread: u64 = 0,
+    max_unread: u64,
+    stuck_since_ns: ?i96 = null,
+    terminal_deletes: bool = true,
+    enlarged: std.ArrayList(u8) = .empty,
     compressed: Io.Writer.Allocating,
     window: []u8 = &.{},
     last: ?struct { rect: Rect, box: Rect } = null,
@@ -72,9 +100,11 @@ pub const Kitty = struct {
         const pair = opts.pair orelse next_pair.fetchAdd(1, .monotonic);
         return .{
             .gpa = gpa,
-            .io = io,
+            .clock = opts.clock orelse time.awake(io),
             .cell_px = cell_px,
+            .cell_px_known = opts.cell_px_known,
             .z = opts.z,
+            .max_unread = opts.max_unread,
             .pair = pair,
             .ids = .{ 2 * pair + 1, 2 * pair + 2 },
             .transports = order,
@@ -88,7 +118,7 @@ pub const Kitty = struct {
     pub fn deinit(k: *Kitty) void {
         k.reap(std.math.maxInt(i96));
         k.objects.deinit(k.gpa);
-        k.gpa.free(k.rgba);
+        k.enlarged.deinit(k.gpa);
         k.compressed.deinit();
         k.gpa.free(k.window);
         k.gpa.free(k.tmp_dir);
@@ -110,24 +140,41 @@ pub const Kitty = struct {
         k.last = null;
     }
 
-    pub fn setCellPx(k: *Kitty, cell_px: CellPx) void {
+    pub fn setCellPx(k: *Kitty, cell_px: CellPx, known: bool) void {
         k.cell_px = cell_px;
+        k.cell_px_known = known;
         k.invalidate();
+    }
+
+    pub fn plan(k: *const Kitty, frame: Frame, rect: Rect, aspect: ?f32) ?scale.Plan {
+        const height: u32 = @intCast(frame.height);
+        return scale.plan(.{
+            .rect = rect,
+            .cell = k.cell_px,
+            .cell_known = k.cell_px_known,
+            .width = @intCast(frame.width),
+            .height = height,
+            .usual_lines = if (k.most_lines) |most| (if (height > most) height / 2 else height) else height,
+            .aspect = aspect orelse frame.aspect(),
+            .look = k.look,
+            .cap = capOf(k.transport()),
+        });
     }
 
     pub fn transport(k: *const Kitty) Transport {
         return k.transports.slice()[k.current];
     }
 
-    pub fn present(k: *Kitty, w: *Io.Writer, frame: Frame, rect: Rect, aspect: ?f32) !void {
-        if (frame.isEmpty() or rect.isEmpty()) return;
-        const box = layout.fit(rect, k.cell_px, aspect orelse frame.aspect());
-        if (box.isEmpty()) return;
-        if (posix) k.reap(Io.Clock.awake.now(k.io).nanoseconds);
+    pub fn present(k: *Kitty, w: *Io.Writer, frame: Frame, rect: Rect, aspect: ?f32) !Presented {
+        if (frame.isEmpty() or rect.isEmpty()) return .drawn;
+        const now = k.clock.now();
+        k.reap(now);
 
         var name_buf: [Io.Dir.max_path_bytes]u8 = undefined;
-        const payload: Payload = while (true) {
-            if (k.prepare(&name_buf, frame)) |p| break p else |err| {
+        const p, const payload: Payload = while (true) {
+            const p = k.plan(frame, rect, aspect) orelse return .drawn;
+            if (k.transport() != .zlib and !k.makeRoom(p.pixels() * 4, now)) return .skipped;
+            if (k.prepare(&name_buf, frame, p, now)) |payload| break .{ p, payload } else |err| {
                 if (k.transport() == .zlib) return err;
                 const failed = k.transport();
                 k.current += 1;
@@ -135,6 +182,7 @@ pub const Kitty = struct {
             }
         };
 
+        const box = p.box;
         const full = if (k.last) |l| !std.meta.eql(l.rect, rect) or !std.meta.eql(l.box, box) else true;
         if (full) try sgr.clearMargin(w, rect, box);
 
@@ -142,7 +190,7 @@ pub const Kitty = struct {
         try sgr.cup(w, box.row, box.col);
         try w.print("\x1b_Ga=T,i={d},p=1,q=2,C=1,c={d},r={d}", .{ k.ids[i], box.cols, box.rows });
         if (k.z != 0) try w.print(",z={d}", .{k.z});
-        try w.print(",f={d},s={d},v={d}", .{ @as(u32, if (payload == .zlib) 24 else 32), frame.width, frame.height });
+        try w.print(",f={d},s={d},v={d}", .{ @as(u32, if (payload == .zlib and !p.padded()) 24 else 32), p.x.total(), p.y.total() });
         switch (payload) {
             .zlib => |z| {
                 try w.writeAll(",o=z");
@@ -153,7 +201,7 @@ pub const Kitty = struct {
                 try writeChunked(w, path);
             },
             .shm => |name| {
-                try w.print(",t=s,S={d}", .{k.rgba.len});
+                try w.print(",t=s,S={d}", .{p.pixels() * 4});
                 try writeChunked(w, name);
             },
         }
@@ -164,33 +212,33 @@ pub const Kitty = struct {
         k.used[i] = true;
         k.next = o;
         k.last = .{ .rect = rect, .box = box };
+        return .drawn;
     }
 
     const Payload = union(enum) { zlib: []const u8, file: []const u8, shm: []const u8 };
 
-    fn prepare(k: *Kitty, name_buf: []u8, frame: Frame) !Payload {
+    fn prepare(k: *Kitty, name_buf: []u8, frame: Frame, p: scale.Plan, now: i96) !Payload {
         const t = k.transport();
-        if (t == .zlib) return .{ .zlib = try k.compress(frame.rgb) };
+        if (t == .zlib) {
+            if (p.x.total() == p.x.src and p.y.total() == p.y.src) return .{ .zlib = try k.compress(frame.rgb) };
+            return .{ .zlib = try k.compress(if (p.padded()) try k.enlargeToBuffer(4, frame, p) else try k.enlargeToBuffer(3, frame, p)) };
+        }
         if (comptime !posix) unreachable;
 
-        const n = frame.width * frame.height * 4;
-        if (k.rgba.len != n) {
-            k.gpa.free(k.rgba);
-            k.rgba = &.{};
-            k.rgba = try k.gpa.alloc(u8, n);
-        }
-        for (0..frame.width * frame.height) |p| {
-            k.rgba[p * 4 ..][0..4].* = frame.rgb[p * 3 ..][0..3].* ++ [1]u8{255};
-        }
-        const obj: Object = .{ .transport = t, .serial = k.serial, .created_ns = Io.Clock.awake.now(k.io).nanoseconds };
+        const obj: Object = .{ .transport = t, .serial = k.serial, .created_ns = now, .len = p.pixels() * 4 };
         try k.objects.ensureUnusedCapacity(k.gpa, 1);
         const name = try k.objectName(name_buf, obj);
         switch (t) {
-            .file => try kitty_objects.writeFile(name, k.rgba),
-            .shm => try kitty_objects.writeShm(name, k.rgba),
+            .file => try kitty_objects.writeFile(name, try k.enlargeToBuffer(4, frame, p)),
+            .shm => {
+                const shm: kitty_objects.Shm = try .create(name, @intCast(obj.len));
+                defer shm.unmap();
+                enlarge.write(4, frame.rgb, p.x, p.y, shm.mem);
+            },
             .zlib => unreachable,
         }
         k.serial += 1;
+        k.unread += obj.len;
         k.objects.appendAssumeCapacity(obj);
         return switch (t) {
             .file => .{ .file = name },
@@ -199,14 +247,62 @@ pub const Kitty = struct {
         };
     }
 
+    fn enlargeToBuffer(k: *Kitty, comptime bpp: u32, frame: Frame, p: scale.Plan) ![]const u8 {
+        try k.enlarged.resize(k.gpa, @intCast(p.pixels() * bpp));
+        enlarge.write(bpp, frame.rgb, p.x, p.y, k.enlarged.items);
+        return k.enlarged.items;
+    }
+
+    fn makeRoom(k: *Kitty, len: u64, now: i96) bool {
+        if (comptime !posix) return true;
+        const on_screen = k.placed[0] or k.placed[1];
+        if (k.unread + len > k.max_unread and k.terminal_deletes) k.forgetRead(len, now);
+        if (k.unread + len <= k.max_unread or k.outstanding() == 0) {
+            k.stuck_since_ns = null;
+            return true;
+        }
+        if (on_screen and k.terminal_deletes) {
+            const since = k.stuck_since_ns orelse now;
+            k.stuck_since_ns = since;
+            if (now - since < stuck_after_ns) return false;
+            k.terminal_deletes = false;
+            log.warn("the terminal doesn't delete the frames it has read; temui deletes the oldest from now on", .{});
+        }
+        k.stuck_since_ns = null;
+        while (k.unread + len > k.max_unread and k.outstanding() > 0) {
+            k.remove(&k.objects.items[k.obj_head]);
+            k.obj_head += 1;
+        }
+        return true;
+    }
+
+    fn forgetRead(k: *Kitty, len: u64, now: i96) void {
+        var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+        for (k.objects.items[k.obj_head..]) |*obj| {
+            if (k.unread + len <= k.max_unread) break;
+            if (obj.gone or kitty_objects.exists(obj.transport, k.objectName(&buf, obj.*) catch unreachable)) continue;
+            k.forget(obj);
+            k.stuck_since_ns = now;
+        }
+    }
+
+    fn forget(k: *Kitty, obj: *Object) void {
+        obj.gone = true;
+        k.unread -= obj.len;
+    }
+
+    fn remove(k: *Kitty, obj: *Object) void {
+        if (obj.gone) return;
+        var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+        kitty_objects.unlink(obj.transport, k.objectName(&buf, obj.*) catch unreachable);
+        k.forget(obj);
+    }
+
     pub fn reap(k: *Kitty, now_ns: i96) void {
         if (comptime !posix) return;
-        var buf: [Io.Dir.max_path_bytes]u8 = undefined;
         const items = k.objects.items;
-        while (k.obj_head < items.len and now_ns -| items[k.obj_head].created_ns >= object_ttl_ns) : (k.obj_head += 1) {
-            const obj = items[k.obj_head];
-            const name = k.objectName(&buf, obj) catch unreachable;
-            _ = if (obj.transport == .file) c.unlink(name) else c.shm_unlink(name);
+        while (k.obj_head < items.len and (items[k.obj_head].gone or now_ns -| items[k.obj_head].created_ns >= object_ttl_ns)) : (k.obj_head += 1) {
+            k.remove(&items[k.obj_head]);
         }
         if (k.obj_head == items.len) {
             k.objects.clearRetainingCapacity();
@@ -269,7 +365,7 @@ const zlib_only: caps.Order = .init(&.{.zlib});
 fn render(k: *Kitty, frame: Frame, rect: Rect) ![]u8 {
     var aw: Io.Writer.Allocating = .init(testing.allocator);
     errdefer aw.deinit();
-    try k.present(&aw.writer, frame, rect, null);
+    try testing.expectEqual(.drawn, try k.present(&aw.writer, frame, rect, null));
     return aw.toOwnedSlice();
 }
 
@@ -476,6 +572,186 @@ test "shm transport: escape, object contents, deinit unlinks" {
     k.deinit();
     k = try .init(gpa, testing.io, golden.cell_px, zlib_only, .{});
     try testing.expect(c.shm_open(namez, @bitCast(c.O{ .ACCMODE = .RDONLY }), @as(c.mode_t, 0)) < 0);
+}
+
+fn readObject(gpa: std.mem.Allocator, t: Transport, name: []const u8, len: usize) ![]u8 {
+    if (t == .file) return Io.Dir.cwd().readFileAlloc(testing.io, name, gpa, .limited(len + 1));
+    const namez = try gpa.dupeSentinel(u8, name, 0);
+    defer gpa.free(namez);
+    const fd = c.shm_open(namez, @bitCast(c.O{ .ACCMODE = .RDONLY }), @as(c.mode_t, 0));
+    try testing.expect(fd >= 0);
+    defer _ = c.close(fd);
+    const p = c.mmap(null, len, .{ .READ = true }, .{ .TYPE = .SHARED }, fd, 0);
+    try testing.expect(p != c.MAP_FAILED);
+    const mem: [*]align(std.heap.page_size_min) u8 = @ptrCast(@alignCast(p));
+    defer _ = c.munmap(mem, len);
+    return gpa.dupe(u8, mem[0..len]);
+}
+
+test "shm and file upload the plan's pixels, the same ones" {
+    if (comptime !posix) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const frame = try golden.loadFrame60(gpa);
+    defer gpa.free(frame.rgb);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var pb: tmp_path.PathBuf = undefined;
+    const dir = tmp_path.tmpPath(&pb, &tmp, "");
+    const looks = [_]struct { look: scale.Look, keys: []const u8 }{
+        .{ .look = .{ .filter = .smooth }, .keys = "c=55,r=24,f=32,s=256,v=224" },
+        .{ .look = .{ .filter = .sharp }, .keys = "c=55,r=24,f=32,s=512,v=448" },
+        .{ .look = .{ .filter = .nearest, .scale = .{ .times = 1 } }, .keys = "c=26,r=12,f=32,s=260,v=240" },
+        .{ .look = .{ .filter = .sharp, .scale = .{ .times = 2 } }, .keys = "c=52,r=24,f=32,s=520,v=480" },
+    };
+    for (looks) |l| {
+        var pixels: [2][]u8 = undefined;
+        for ([_]Transport{ .shm, .file }, &pixels, 0..) |t, *got, i| {
+            errdefer if (i == 1) gpa.free(pixels[0]);
+            var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ t, .zlib }), .{ .tmp_dir = dir, .prefix = "tp", .pair = 9 });
+            defer k.deinit();
+            k.look = l.look;
+            const out = try render(&k, frame, golden.rect);
+            defer gpa.free(out);
+            var buf: [4]Command = undefined;
+            const cs = try commands(out, &buf);
+            errdefer std.debug.print("{s}\n", .{cs[0].keys});
+            try testing.expect(std.mem.find(u8, cs[0].keys, l.keys) != null);
+            const name = try payloadOf(gpa, cs);
+            defer gpa.free(name);
+            const p = k.plan(frame, golden.rect, null).?;
+            const len: usize = @intCast(p.pixels() * 4);
+            got.* = try readObject(gpa, t, name, len);
+            errdefer gpa.free(got.*);
+            const want = try gpa.alloc(u8, len);
+            defer gpa.free(want);
+            enlarge.write(4, frame.rgb, p.x, p.y, want);
+            try testing.expectEqualSlices(u8, want, got.*);
+        }
+        defer for (pixels) |p| gpa.free(p);
+        try testing.expectEqualSlices(u8, pixels[0], pixels[1]);
+    }
+}
+
+test "files are capped at twice the frame per axis, shared memory isn't" {
+    const frame: Frame = .{ .width = 8, .height = 8, .rgb = &@as([8 * 8 * 3]u8, @splat(1)) };
+    for ([_]Transport{ .shm, .file }, [_]u32{ 60, 16 }) |t, want| {
+        if (comptime !posix) return error.SkipZigTest;
+        var k: Kitty = try .init(testing.allocator, testing.io, golden.cell_px, .init(&.{ t, .zlib }), .{});
+        defer k.deinit();
+        k.look = .{};
+        const p = k.plan(frame, .{ .cols = 6, .rows = 3 }, null).?;
+        try testing.expectEqual(want / 8 * 8, p.y.size);
+        try testing.expectEqual(t == .file, p.limits.contains(.cap));
+    }
+}
+
+test "a frame with more lines than usual keeps the size of the others" {
+    const rgb: [8 * 8 * 3]u8 = @splat(1);
+    var k: Kitty = try .init(testing.allocator, testing.io, golden.cell_px, zlib_only, .{});
+    defer k.deinit();
+    k.look = .{ .scale = .{ .times = 4 } };
+    k.most_lines = 6;
+    const rect: Rect = .{ .cols = 20, .rows = 10 };
+    const low = k.plan(.{ .width = 4, .height = 4, .rgb = rgb[0 .. 4 * 4 * 3] }, rect, null).?;
+    const high = k.plan(.{ .width = 8, .height = 8, .rgb = &rgb }, rect, null).?;
+    try testing.expectEqual(low.box, high.box);
+    try testing.expectEqual(4, high.times.?);
+}
+
+const Unread = struct {
+    clock: time.FakeClock = .{ .t = 1000 },
+    k: Kitty = undefined,
+
+    const frame: Frame = .{ .width = 2, .height = 1, .rgb = &two_px };
+    const rect: Rect = .{ .cols = 2, .rows = 1 };
+
+    fn init(u: *Unread, pair: u32, frames: u64) !void {
+        u.k = try .init(testing.allocator, testing.io, golden.cell_px, .init(&.{ .shm, .zlib }), .{
+            .prefix = "tu",
+            .pair = pair,
+            .clock = u.clock.clock(),
+            .max_unread = frames * two_px_rgba.len,
+        });
+    }
+
+    fn present(u: *Unread) !Presented {
+        var aw: Io.Writer.Allocating = .init(testing.allocator);
+        defer aw.deinit();
+        const did = try u.k.present(&aw.writer, frame, rect, null);
+        try testing.expectEqual(did == .skipped, aw.written().len == 0);
+        return did;
+    }
+
+    fn there(u: *Unread, serial: u64) bool {
+        var buf: [64]u8 = undefined;
+        return kitty_objects.exists(.shm, std.mem.printSentinel(&buf, "/tu-{d}-{d}-{d}", .{ u.k.pid, u.k.pair, serial }, 0) catch unreachable);
+    }
+
+    fn read(u: *Unread, serial: u64) void {
+        var buf: [64]u8 = undefined;
+        kitty_objects.unlink(.shm, std.mem.printSentinel(&buf, "/tu-{d}-{d}-{d}", .{ u.k.pid, u.k.pair, serial }, 0) catch unreachable);
+    }
+};
+
+test "unread frames: at the limit new ones are skipped until the terminal has read some" {
+    if (comptime !posix) return error.SkipZigTest;
+    var u: Unread = .{};
+    try u.init(11, 3);
+    defer u.k.deinit();
+    for (0..3) |_| try testing.expectEqual(.drawn, try u.present());
+    for (0..2) |_| try testing.expectEqual(.skipped, try u.present());
+    try testing.expectEqual(3, u.k.outstanding());
+    for (0..3) |i| try testing.expect(u.there(i));
+
+    u.read(1);
+    try testing.expectEqual(.drawn, try u.present());
+    try testing.expectEqual(3 * two_px_rgba.len, u.k.unread);
+    try testing.expect(u.there(0) and u.there(2) and u.there(3));
+    try testing.expectEqual(.skipped, try u.present());
+
+    u.clock.t += object_ttl_ns;
+    try testing.expectEqual(.drawn, try u.present());
+    try testing.expectEqual(two_px_rgba.len, u.k.unread);
+    try testing.expect(u.k.terminal_deletes);
+}
+
+test "unread frames: a terminal that deletes none for a second loses the oldest from then on" {
+    if (comptime !posix) return error.SkipZigTest;
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var u: Unread = .{};
+    try u.init(12, 2);
+    defer u.k.deinit();
+    for (0..2) |_| try testing.expectEqual(.drawn, try u.present());
+    try testing.expectEqual(.skipped, try u.present());
+    u.clock.t += stuck_after_ns - 1;
+    try testing.expectEqual(.skipped, try u.present());
+    u.read(0);
+    try testing.expectEqual(.drawn, try u.present());
+    try testing.expectEqual(.skipped, try u.present());
+    u.clock.t += stuck_after_ns - 1;
+    try testing.expectEqual(.skipped, try u.present());
+    u.clock.t += 1;
+    for (3..6) |newest| {
+        try testing.expectEqual(.drawn, try u.present());
+        try testing.expect(!u.there(newest - 2) and u.there(newest - 1) and u.there(newest));
+        try testing.expectEqual(2 * two_px_rgba.len, u.k.unread);
+    }
+}
+
+test "unread frames: with no picture on screen the oldest make room at once" {
+    if (comptime !posix) return error.SkipZigTest;
+    var u: Unread = .{};
+    try u.init(13, 2);
+    defer u.k.deinit();
+    for (0..2) |_| try testing.expectEqual(.drawn, try u.present());
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    try u.k.clear(&aw.writer);
+    try testing.expectEqual(.drawn, try u.present());
+    try testing.expect(!u.there(0) and u.there(1) and u.there(2));
+    try testing.expect(u.k.terminal_deletes);
+    try testing.expectEqual(.skipped, try u.present());
 }
 
 test "runtime fallback: failed shm and file move on to zlib for good" {
