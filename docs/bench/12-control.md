@@ -21,11 +21,11 @@ Roadmap item [12](../roadmap/12-control-protocol-and-registry.md). Decision: [D6
 | | |
 |---|---|
 | Machine | Apple M2 Max (8 performance and 4 efficiency cores), macOS 27.3 |
-| Build | `zig build bench` (ReleaseFast, temui and the test core too), branch `12-control-protocol-and-registry` |
+| Build | `zig build bench` (ReleaseFast, remoo and the test core too), branch `12-control-protocol-and-registry` |
 | Core | The in-repo test core, 256×224: about 93 µs per frame |
 | Date | 2026-12-22 |
 
-`temui-bench control` runs the real `temui run --headless` as subprocesses, in a runtime directory of their own and without the user's environment or config.
+`remoo-bench control` runs the real `remoo run --headless` as subprocesses, in a runtime directory of their own and without the user's environment or config.
 
 - **One instance:** `--frames 20000` in each case, once per round, for 5 rounds, each starting with another case. A run is timed from its start to its exit, less a `--frames 1` run of the same kind in that round. Costs are against the same round's run with `--no-server`; "no server, again" is a second one, and so shows the noise. The viewer attaches over the socket and reads its events, but not the frames in shared memory.
 - **Side by side:** 1, 2, 4 and 8 instances without a frame limit; each one's `info` is read twice, 3 s apart.

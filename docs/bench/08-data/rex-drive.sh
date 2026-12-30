@@ -3,7 +3,7 @@ set -u
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 1
 OUT=$1 WIN=$2 SC=$3 ROMS=$4; shift 4
 mkdir -p "$OUT"
-BIN=$PWD/zig-out/bin/temui
+BIN=$PWD/zig-out/bin/remoo
 n=0
 snap() {
   n=$((n + 1))

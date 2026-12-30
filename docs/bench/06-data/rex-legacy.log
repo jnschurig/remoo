@@ -1,4 +1,4 @@
-2026-11-27T05:47:27.984Z debug(default): temui 0.0.0 (aarch64-macos-none) args: ["play","~/git/temui/testdata/testcore.rom","--core","~/git/temui/zig-out/lib/temui_test_libretro.dylib","--verbose","--log-file",".local/play-logs/06-rex/legacy.log","--keyboard","legacy"]
+2026-11-27T05:47:27.984Z debug(default): remoo 0.0.0 (aarch64-macos-none) args: ["play","~/git/remoo/testdata/testcore.rom","--core","~/git/remoo/zig-out/lib/remoo_test_libretro.dylib","--verbose","--log-file",".local/play-logs/06-rex/legacy.log","--keyboard","legacy"]
 2026-11-27T05:47:27.985Z debug(term): detect: round 1 answered after 0 ms
 2026-11-27T05:47:27.985Z debug(term): detect: round 2 answered after 0 ms
 2026-11-27T05:47:27.985Z info(term): detect: terminal=rex 0.1.0-preview.19 TERM=xterm-256color TERM_PROGRAM=rex COLORTERM=truecolor da1=true kitty_graphics=true transports_ok={shm=true,file=true,zlib=true} kitty_keyboard=0 truecolor=true cell_px=8x16 (reply) winsize=.{ .cols = 80, .rows = 24, .px_w = 640, .px_h = 384 }
@@ -10,8 +10,8 @@
 2026-11-27T05:47:27.986Z debug(libretro): environment SET_PIXEL_FORMAT (10)
 2026-11-27T05:47:27.986Z debug(libretro): environment GET_VARIABLE (15)
 2026-11-27T05:47:27.986Z debug(libretro): environment GET_VARIABLE (15)
-2026-11-27T05:47:27.986Z info(core): temui test core: loaded 72 bytes, crc32 ec8c6999, format xrgb8888
-2026-11-27T05:47:27.986Z info(libretro): loaded temui test core 1 with ~/git/temui/testdata/testcore.rom: 256x224 at 60.000 fps, 48000 Hz, XRGB8888
+2026-11-27T05:47:27.986Z info(core): remoo test core: loaded 72 bytes, crc32 ec8c6999, format xrgb8888
+2026-11-27T05:47:27.986Z info(libretro): loaded remoo test core 1 with ~/git/remoo/testdata/testcore.rom: 256x224 at 60.000 fps, 48000 Hz, XRGB8888
 2026-11-27T05:47:27.986Z info(play): play: core 60.000 fps, speed 1x, present at most 60.000 fps
 2026-11-27T05:47:28.432Z debug(play): resized to 72x68 cells, cell 15x29 px
 2026-11-27T05:47:28.988Z info(play): stats: emu 60.5 · pres 60.5 · 1× · 462.6 kB/s · enc 109 ms/s · wr 13 ms/s

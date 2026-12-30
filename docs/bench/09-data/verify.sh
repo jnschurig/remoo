@@ -6,10 +6,10 @@ SECS=${2:-600}
 L=$PWD/.local/play-logs/09
 mkdir -p "$L"
 LOG=$L/$TAG-pace.log
-set -- play testdata/testcore.rom --core zig-out/lib/temui_test_libretro.dylib \
+set -- play testdata/testcore.rom --core zig-out/lib/remoo_test_libretro.dylib \
   --overlay --duration "$SECS" --log-file "$LOG"
-[ "${TONE:-on}" = off ] && set -- "$@" --option temui_test_tone=off
-./zig-out/bin/temui "$@"
+[ "${TONE:-on}" = off ] && set -- "$@" --option remoo_test_tone=off
+./zig-out/bin/remoo "$@"
 rc=$?
 {
   echo "== $TAG ($SECS s, tone ${TONE:-on}) rc=$rc"

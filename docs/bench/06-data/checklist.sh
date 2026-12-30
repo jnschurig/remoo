@@ -4,8 +4,8 @@ cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 1
 TAG=${1:?usage: checklist.sh ghostty|terminal [ROM]}
 L=$PWD/.local/play-logs/06-$TAG
 mkdir -p "$L"
-BIN=$PWD/zig-out/bin/temui
-CORE=$PWD/zig-out/lib/temui_test_libretro.dylib
+BIN=$PWD/zig-out/bin/remoo
+CORE=$PWD/zig-out/lib/remoo_test_libretro.dylib
 ROM=$PWD/testdata/testcore.rom
 SNES=${SNES_CORE:-$HOME/Library/Application Support/RetroArch/cores/snes9x_libretro.dylib}
 
@@ -51,15 +51,15 @@ step "2/6 --keyboard legacy" \
 play legacy "$ROM" --core "$CORE" --keyboard legacy
 
 step "3/6 input lost (--keyboard kitty, then the protocol turned off)" \
-  "Once temui is up, in ANOTHER Ghostty window run:  printf '\\033[<u' > $(tty)" \
-  "Back in temui press any game key. Expect: the game pauses, an input-lost box, GAME MODE DISABLED flag." \
+  "Once remoo is up, in ANOTHER Ghostty window run:  printf '\\033[<u' > $(tty)" \
+  "Back in remoo press any game key. Expect: the game pauses, an input-lost box, GAME MODE DISABLED flag." \
   "Any key dismisses the box; p resumes; i shows the notice. Quit: Space q Enter."
 play input-lost "$ROM" --core "$CORE" --keyboard kitty
 
 step "4/6 watchdog" \
   "The test core hangs after 1 s (the picture freezes). Then press Ctrl-C twice." \
-  "Expect: exit 130, 'temui: not responding; quit', terminal restored."
-play hang "$ROM" --core "$CORE" --option temui_test_hang_after=60
+  "Expect: exit 130, 'remoo: not responding; quit', terminal restored."
+play hang "$ROM" --core "$CORE" --option remoo_test_hang_after=60
 
 step "5/6 raw sequences" \
   "For the recorded fixtures: press and release, in order: e, Esc, '.', Ctrl-], Enter, Ctrl-C," \

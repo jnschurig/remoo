@@ -179,7 +179,7 @@ These are observations from a person watching the runs.
   - Rex: shm, inline-rgb and probably file looked a little stuttery; inline-zlib and inline-rgba looked smooth.
   - Ghostty: shm, inline-rgb and inline-zlib stuttered a tiny bit; file and inline-rgba looked smooth.
   - This matches the p99 frame interval of 20–21 ms against a nominal 16.7 ms in every paced cell.
-  - Part of this jitter may come from termbench's own pacing, which sleeps to the next tick and is not vsync-aligned. One viewing cannot separate termbench's jitter from the terminal's. Item 04 should measure frame pacing with temui's real presentation loop.
+  - Part of this jitter may come from termbench's own pacing, which sleeps to the next tick and is not vsync-aligned. One viewing cannot separate termbench's jitter from the terminal's. Item 04 should measure frame pacing with remoo's real presentation loop.
 
 ## Recommendation
 
@@ -201,7 +201,7 @@ Why:
 **Targets for item 04's benchmark** (256×224 at 60 fps on this machine):
 - min fps 60 in every 1-s window
 - p99 frame interval ≤ 25 ms (measured here: 20–21 ms)
-- temui's encode CPU ≤ 2.5 ms/frame for zlib and ≤ 0.5 ms/frame for shm
+- remoo's encode CPU ≤ 2.5 ms/frame for zlib and ≤ 0.5 ms/frame for shm
 - terminal CPU within 20% of the paced numbers above.
 
 ## Detection

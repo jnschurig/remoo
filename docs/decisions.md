@@ -4,7 +4,7 @@ remoo is a single-binary, dependency-free, terminal-based [libretro](https://www
 
 This document records the product-level decisions (D1–D15) and why they were made. Each decision names the [roadmap](roadmap.md) item(s) that implement it or retire its risks. Change a decision by editing it here in a dedicated cycle; roadmap seeds refer to decisions by number and do not copy them.
 
-The project was called temui until 2026-12-30. Recorded results (`docs/bench/`, `docs/spikes/`) and the text in `testdata/testcore.rom`, which the golden images depend on, keep the old name.
+The project was called temui until 2026-12-30. Recorded logs and results in `docs/` were updated to the new name. Only the text in `testdata/testcore.rom` keeps the old one, because the golden images are drawn from its bytes.
 
 Status: accepted 2026-11-23. Facts marked *verified* were checked on that date (see [Verified facts](#verified-facts-2026-11-23)).
 

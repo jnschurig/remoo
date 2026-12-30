@@ -10,7 +10,7 @@ OUT=$PWD/.local/play-logs/13/$NAME.log
 TMP=$(mktemp -d)
 trap 'rm -r "$TMP"' EXIT
 rm -f "$OUT" "$OUT.session"
-HOME=$TMP TEMUI_RUNTIME_DIR=$TMP/r zig-out/bin/temui play "$ROM" --core "$CORE" --no-config --saves.dir "$TMP/saves" \
+HOME=$TMP REMOO_RUNTIME_DIR=$TMP/r zig-out/bin/remoo play "$ROM" --core "$CORE" --no-config --saves.dir "$TMP/saves" \
   --renderer "${RENDERER:-halfblock}" --duration "${SECS:-600}" --log-file "$OUT" "$@"
 rm -f "$OUT.session"
 {

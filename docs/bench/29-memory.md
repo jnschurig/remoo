@@ -18,7 +18,7 @@ Roadmap item [29](../roadmap/29-memory-bus-addressing.md). Decision: [D6](../dec
 | Build | `zig build bench` (ReleaseFast), branch `29-memory-bus-addressing` |
 | Date | 2026-12-24 |
 
-`temui-bench memory` times the translation and the copy, without the protocol, JSON or base64. A round repeats one read for at least 50 ms; 1-byte reads go to 1024 random addresses. Median of 5 rounds:
+`remoo-bench memory` times the translation and the copy, without the protocol, JSON or base64. A round repeats one read for at least 50 ms; 1-byte reads go to 1024 random addresses. Median of 5 rounds:
 
 | Map | Regions | Large read | Time | 1-byte read |
 |---|--:|--:|--:|--:|
@@ -36,7 +36,7 @@ Roadmap item [29](../roadmap/29-memory-bus-addressing.md). Decision: [D6](../dec
 
 ## What a watcher costs
 
-Same machine, build and date. `temui-bench control` runs headless instances of the test core, as described for [item 12](12-control.md#method). The watcher asks for 16 places of 2 bytes in `system_ram` after every frame, and reads and parses every event.
+Same machine, build and date. `remoo-bench control` runs headless instances of the test core, as described for [item 12](12-control.md#method). The watcher asks for 16 places of 2 bytes in `system_ram` after every frame, and reads and parses every event.
 
 **At 60 fps:** the CPU time of one instance over 2 s without a watcher and 2 s with one, in turn, for 5 rounds.
 
@@ -73,4 +73,4 @@ Each piece was compared after 60 frames as the core had left it, then after writ
 | gambatte, GB | core | `$C000`–`$DFFF` | yes | yes |
 | gambatte, GBC | core | `$C000`–`$DFFF`, and banks 2–7 at `$10000`–`$15FFF` | yes | yes |
 
-fceumm opens the ROM itself, so its `rom` is temui's own copy.
+fceumm opens the ROM itself, so its `rom` is remoo's own copy.

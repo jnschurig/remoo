@@ -31,13 +31,13 @@
 2026-12-04T03:05:47.467Z info(cores): sameboy: pinned sha256 bd66272935c44fc234430f763f2abc97f3d03f235521f31e2757f53374101e40
 2026-12-04T03:05:47.467Z info(cores): installed sameboy on launch
 2026-12-04T03:05:47.496Z info(app): installed sameboy; launching ~/games/roms/gb/Metroid II - Return of Samus (W).gb
-2026-12-04T03:05:47.497Z info(cores): --core sameboy: sameboy (~/Library/Application Support/temui/cores/sameboy_libretro.dylib)
+2026-12-04T03:05:47.497Z info(cores): --core sameboy: sameboy (~/Library/Application Support/remoo/cores/sameboy_libretro.dylib)
 2026-12-04T03:05:47.504Z info(core): Initializing as model: dmg
 2026-12-04T03:05:47.504Z info(core): Loading boot image: ~/games/roms/gb/dmg_boot.bin
 2026-12-04T03:05:47.505Z error(core): Could not open boot ROM: No such file or directory.
 2026-12-04T03:05:47.505Z info(libretro): loaded SameBoy 1.0.5 90e2899 with ~/games/roms/gb/Metroid II - Return of Samus (W).gb: 160x144 at 59.728 fps, 2097152 Hz, XRGB8888
 2026-12-04T03:05:47.505Z info(play): play: core 59.728 fps, speed 1x, present at most 59.728 fps
-2026-12-04T03:05:47.505Z info(app): launched ~/games/roms/gb/Metroid II - Return of Samus (W).gb with ~/Library/Application Support/temui/cores/sameboy_libretro.dylib (installed just now)
+2026-12-04T03:05:47.505Z info(app): launched ~/games/roms/gb/Metroid II - Return of Samus (W).gb with ~/Library/Application Support/remoo/cores/sameboy_libretro.dylib (installed just now)
 2026-12-04T03:05:47.505Z info(input): new game: game mode
 2026-12-04T03:05:47.506Z info(browse): saved the launch directory ~/games/roms/gb
 2026-12-04T03:05:49.030Z info(core): Wrote 00 to ff7f (HW Register)

@@ -1,4 +1,4 @@
-temui-bench delay (fast): key press to drawn frame through 'play', test core at 60 fps, ascii on a pty, 5 rounds of 100 presses
+remoo-bench delay (fast): key press to drawn frame through 'play', test core at 60 fps, ascii on a pty, 5 rounds of 100 presses
 
 ms              min   median      p95      max   medians of the rounds
 no audio       0.36     9.58    16.70    18.51   9.54 to 9.73

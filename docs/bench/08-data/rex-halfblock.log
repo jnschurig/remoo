@@ -4,14 +4,14 @@
 2026-12-04T03:06:27.993Z info(app): starting in the saved directory ~/games/roms/gb
 2026-12-04T03:06:27.993Z info(app): read ~/games/roms/gb: 1 entries in 0 ms
 2026-12-04T03:06:30.155Z info(browse): launch ~/games/roms/gb/Metroid II - Return of Samus (W).gb
-2026-12-04T03:06:30.157Z info(cores): --core gb: gambatte (~/Library/Application Support/temui/cores/gambatte_libretro.dylib)
+2026-12-04T03:06:30.157Z info(cores): --core gb: gambatte (~/Library/Application Support/remoo/cores/gambatte_libretro.dylib)
 2026-12-04T03:06:30.158Z info(core): [Gambatte] MBC1 ROM+RAM+BATTERY loaded.
 2026-12-04T03:06:30.158Z info(core): [Gambatte] rambanks: 1
 2026-12-04T03:06:30.158Z info(core): [Gambatte] rombanks: 16
 2026-12-04T03:06:30.158Z info(core): [Gambatte] Got internal game name: METROID2.
 2026-12-04T03:06:30.158Z info(libretro): loaded Gambatte v0.5.0-netlink b14881d with ~/games/roms/gb/Metroid II - Return of Samus (W).gb: 160x144 at 59.728 fps, 32768 Hz, RGB565
 2026-12-04T03:06:30.158Z info(play): play: core 59.728 fps, speed 1x, present at most 59.728 fps
-2026-12-04T03:06:30.158Z info(app): launched ~/games/roms/gb/Metroid II - Return of Samus (W).gb with ~/Library/Application Support/temui/cores/gambatte_libretro.dylib
+2026-12-04T03:06:30.158Z info(app): launched ~/games/roms/gb/Metroid II - Return of Samus (W).gb with ~/Library/Application Support/remoo/cores/gambatte_libretro.dylib
 2026-12-04T03:06:30.158Z info(input): new game: game mode
 2026-12-04T03:06:30.159Z info(browse): saved the launch directory ~/games/roms/gb
 2026-12-04T03:06:33.380Z info(input): mode: tui
