@@ -31,12 +31,12 @@ const stuck_after_ns: i96 = std.time.ns_per_s;
 
 pub const max_unread = 256_000_000;
 
-const provisional_cap_px = 2816 * 2016;
+const max_upload_px = 2816 * 2016;
 
 fn capOf(t: Transport, local: bool) scale.Cap {
     return switch (t) {
-        .shm => .{ .px = provisional_cap_px },
-        .zlib => if (local) .{ .px = provisional_cap_px } else .{ .factor = 2 },
+        .shm => .{ .px = max_upload_px },
+        .zlib => if (local) .{ .px = max_upload_px } else .{ .factor = 2 },
         .file => .{ .factor = 2 },
     };
 }
@@ -781,23 +781,30 @@ test "steady play allocates nothing" {
     }
 }
 
-test "files and inline-only sessions are capped at twice the frame per axis, the others aren't" {
-    const frame: Frame = .{ .width = 8, .height = 8, .rgb = &@as([8 * 8 * 3]u8, @splat(1)) };
-    const cases = [_]struct { order: caps.Order, capped: bool }{
-        .{ .order = .init(&.{ .shm, .zlib }), .capped = false },
-        .{ .order = .init(&.{ .file, .zlib }), .capped = true },
-        .{ .order = .init(&.{ .zlib, .shm }), .capped = false },
-        .{ .order = .init(&.{ .zlib, .file }), .capped = false },
-        .{ .order = zlib_only, .capped = true },
+test "caps: 2816x2016 px over shm and local zlib, twice the frame per axis over files and inline-only" {
+    if (comptime !posix) return error.SkipZigTest;
+    const frame: Frame = .{ .width = 256, .height = 224, .rgb = &.{} };
+    const Side = struct { rows: u32, x: u32, y: u32 };
+    const by_pixels: [2]Side = .{ .{ .rows = 108, .x = 11, .y = 9 }, .{ .rows = 118, .x = 9, .y = 10 } };
+    const by_factor: [2]Side = .{ .{ .rows = 26, .x = 2, .y = 2 }, .{ .rows = 30, .x = 2, .y = 2 } };
+    const cases = [_]struct { order: caps.Order, sides: [2]Side }{
+        .{ .order = .init(&.{ .shm, .file, .zlib }), .sides = by_pixels },
+        .{ .order = .init(&.{ .zlib, .shm, .file }), .sides = by_pixels },
+        .{ .order = .init(&.{ .zlib, .file }), .sides = by_pixels },
+        .{ .order = .init(&.{ .file, .zlib }), .sides = by_factor },
+        .{ .order = zlib_only, .sides = by_factor },
     };
     for (cases) |case| {
-        if (comptime !posix) return error.SkipZigTest;
-        var k: Kitty = try .init(testing.allocator, testing.io, golden.cell_px, case.order, .{});
+        var k: Kitty = try .init(testing.allocator, testing.io, .{ .w = 10, .h = 20 }, case.order, .{});
         defer k.deinit();
         k.look = .{};
-        const p = k.plan(frame, .{ .cols = 6, .rows = 3 }, null).?;
-        try testing.expectEqual(@as(u32, if (case.capped) 16 else 56), p.y.size);
-        try testing.expectEqual(case.capped, p.limits.contains(.cap));
+        for (case.sides, [_]bool{ false, true }) |side, capped| {
+            errdefer std.debug.print("{any} at {d} rows\n", .{ case.order.slice(), side.rows });
+            const p = k.plan(frame, .{ .cols = 400, .rows = side.rows }, 1.306).?;
+            try testing.expectEqual(side.x, p.x.factor().?);
+            try testing.expectEqual(side.y, p.y.factor().?);
+            try testing.expectEqual(capped, p.limits.contains(.cap));
+        }
     }
 }
 
