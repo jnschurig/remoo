@@ -13,11 +13,11 @@ Kitty-graphics frames look pixel-sharp at any window size, including a fullscree
 - The cores' display aspect is not always square pixels (SNES 8:7). `layout.fit` already letterboxes to the core's aspect.
 
 ## In scope
-- A scale mode for the kitty renderer:
+- A filter for the kitty renderer:
   - **sharp** (proposed default): temui enlarges the frame by the largest whole-number factor per axis that fits the box, copying each pixel as a hard-edged block. The terminal stretches only the remainder (less than 2×), which gives the usual "sharp bilinear" look.
   - **nearest**: temui scales to the exact box pixel size. Every edge is hard, and pixel widths may come out uneven.
   - **smooth**: today's behaviour. The terminal does all the scaling.
-- A `--scale` flag on `play` and `browse`. The config key follows in 10 if 10 hasn't landed yet.
+- A `--filter` flag on `play`, `attach` and the ROM explorer, with a config key, a video menu and a palette command. `--scale` sets the picture's size: `fill`, `auto` (the largest whole number that fits) or `1x` to `9x`.
 - Rescaling on resize, and reusing the scaled buffer between frames so steady-state play doesn't allocate.
 - A cap on the uploaded image size, with a per-transport default, so a large window never exceeds Rex's 10 MB inline limit or the frame budget. Over the cap, the factor steps down.
 - Falling back to smooth when the cell size is assumed rather than reported.

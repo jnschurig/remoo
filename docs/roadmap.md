@@ -185,7 +185,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 24 · Crisp scaling
 - **Goal:** pixel-sharp kitty-graphics frames at any window size, instead of the blur from the terminal's linear scaling.
-- **Scope:** temui upscales frames itself with `--scale sharp|nearest|smooth`; whole-number pixel copies plus a small terminal stretch by default; an upload-size cap that steps the factor down; fullscreen benchmarks per transport in Ghostty and Rex.
+- **Scope:** temui enlarges frames itself with `--filter sharp|nearest|smooth`; whole-number pixel copies plus a small terminal stretch by default; `--scale fill|auto|1x…9x` for the picture's size; both also in the config, a video menu and the command palette; a cap on the upload size that steps the factor down; fullscreen benchmarks per transport in Ghostty and Rex.
 - **Decisions:** D7 (revisits "scaling in temui").
 - **Acceptance sketch:** hard pixel edges fullscreen in Ghostty and Rex; 60 fps at 4K, or a cap that keeps it; smooth mode unchanged; D7 amended with the measured costs.
 - **Seed:** [roadmap/24-crisp-scaling.md](roadmap/24-crisp-scaling.md)
