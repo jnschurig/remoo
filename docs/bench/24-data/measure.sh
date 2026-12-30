@@ -6,8 +6,8 @@ mkdir -p "$out"
 rm -f "$out/$name.done"
 tries=0
 while :; do
-  stty size > "$out/$name.size"
-  read -r rows cols < "$out/$name.size"
+  stty size >"$out/$name.size"
+  read -r rows cols <"$out/$name.size"
   [ "$((cols * cw))" -ge 2900 ] && [ "$((rows * ch))" -ge 1900 ] && break
   tries=$((tries + 1))
   if [ "$tries" -ge 20 ]; then
