@@ -42,7 +42,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 21 | [More systems](roadmap/21-more-systems.md) | later | 03, 07, 11 | ☐ |
 | 22 | [Multi-instance input broadcast](roadmap/22-multi-instance-input-broadcast.md) | later | 12, 13, 14 | ☐ |
 | 23 | [Zipped ROMs](roadmap/23-zipped-roms.md) | later | 08 | ☐ |
-| 24 | [Crisp scaling](roadmap/24-crisp-scaling.md) | next | 04 | ☐ |
+| 24 | [Crisp scaling](roadmap/24-crisp-scaling.md) | next | 04 | ☑ 2026-12-29 |
 | 26 | [Status line truncation](roadmap/26-status-line-truncation.md) | next | 06 | ☐ |
 | 27 | [Lua scripting API](roadmap/27-lua-scripting-api.md) | later | 10, 12, 29 | ☐ |
 | 28 | [First-run config offer](roadmap/28-first-run-config-offer.md) | next | 10, 11 | ☐ |
