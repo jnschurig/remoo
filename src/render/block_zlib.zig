@@ -11,6 +11,10 @@ const header = [2]u8{ 0x78, 0x01 };
 const adler_len = 4;
 const put_len = 8;
 const end_of_block = 256;
+const litlen_symbols = 288;
+const distance_symbols = 30;
+const fixed_distance_bits = 5;
+const max_code_bits = 14;
 const max_literal_bits = 9;
 const max_match_bits = 13 + 18;
 
@@ -25,26 +29,40 @@ pub fn maxLen(x: Axis, y: Axis) usize {
     const segments = @as(usize, x.src) + 2;
     const drawn = lines * (segments * (bpp * max_literal_bits + max_match_bits) + (stride / max_match + 1) * max_match_bits);
     const repeated = (stride * y.total() / max_match + lines) * max_match_bits;
-    const block_bits = 3 + drawn + repeated + litlen(end_of_block).n;
+    const block_bits = 3 + drawn + repeated + fixed_lengths[end_of_block];
     return header.len + block_bits / 8 + 1 + adler_len + put_len;
 }
 
-pub fn encode(rgb: []const u8, x: Axis, y: Axis, out: []u8) []const u8 {
+pub const Token = packed struct(u64) {
+    px: u32,
+    match: u31,
+    run: bool,
+};
+
+pub fn maxTokens(x: Axis, y: Axis) usize {
+    return (@as(usize, y.src) + 2) * (@as(usize, x.src) + 3) + 1;
+}
+
+const Kind = enum { fixed, dynamic };
+
+pub fn encode(rgb: []const u8, x: Axis, y: Axis, tokens: []Token, out: []u8) []const u8 {
+    std.debug.assert(out.len >= maxLen(x, y));
+    return encodeWith(null, rgb, x, y, tokens, out);
+}
+
+fn encodeWith(kind: ?Kind, rgb: []const u8, x: Axis, y: Axis, tokens: []Token, out: []u8) []const u8 {
     std.debug.assert(rgb.len == @as(usize, x.src) * y.src * 3);
     std.debug.assert(x.size >= x.src and y.size >= y.src);
-    std.debug.assert(out.len >= maxLen(x, y));
+    std.debug.assert(tokens.len >= maxTokens(x, y));
     return switch (bytesPerPixel(x, y)) {
-        3 => encodeAs(3, rgb, x, y, out),
-        4 => encodeAs(4, rgb, x, y, out),
+        3 => encodeAs(3, kind, rgb, x, y, tokens, out),
+        4 => encodeAs(4, kind, rgb, x, y, tokens, out),
         else => unreachable,
     };
 }
 
-fn encodeAs(comptime bpp: u32, rgb: []const u8, x: Axis, y: Axis, out: []u8) []const u8 {
-    out[0..header.len].* = header;
-    var s: Stream(bpp) = .init(x, out);
-    s.bits.at = header.len;
-    s.bits.put(0b011, 3);
+fn encodeAs(comptime bpp: u32, kind: ?Kind, rgb: []const u8, x: Axis, y: Axis, tokens: []Token, out: []u8) []const u8 {
+    var s: Scan(bpp) = .init(x, tokens);
 
     const row_len = @as(usize, x.src) * 3;
     var above: ?Line = null;
@@ -59,7 +77,33 @@ fn encodeAs(comptime bpp: u32, rgb: []const u8, x: Axis, y: Axis, out: []u8) []c
         above = line;
     }
     if (y.after > 0) s.draw(.{ .row = rgb[rgb.len - row_len ..], .alpha = 0 }, above, y.after);
-    return s.finish();
+    s.flush();
+
+    const counts = s.counts.symbols();
+    const near = distance(bpp);
+    const far = distance(s.stride);
+    const dynamic: Dynamic = .init(&counts, near.code, far.code);
+    const fixed_bits = cost(&counts, &fixed_lengths) + s.counts.matches() * fixed_distance_bits;
+    const use = kind orelse if (dynamic.bits + s.counts.matches() < fixed_bits) Kind.dynamic else .fixed;
+
+    out[0..header.len].* = header;
+    var bits: Bits = .{ .out = out, .at = header.len };
+    switch (use) {
+        .fixed => {
+            bits.put(0b011, 3);
+            const codes: Codes = .init(&fixed_lengths, near.sym(reversed(near.code, 5), 5), far.sym(reversed(far.code, 5), 5));
+            codes.write(bpp, s.tokens[0..s.len], &bits);
+        },
+        .dynamic => {
+            bits.put(0b101, 3);
+            dynamic.writeHeader(&bits);
+            const codes: Codes = .init(&dynamic.lengths, dynamic.distanceSym(near), dynamic.distanceSym(far));
+            codes.write(bpp, s.tokens[0..s.len], &bits);
+        },
+    }
+    const at = bits.byteAlign();
+    std.mem.writeInt(u32, out[at..][0..adler_len], @intCast((s.b << 16) | s.a), .big);
+    return out[0 .. at + adler_len];
 }
 
 const Line = struct {
@@ -71,30 +115,28 @@ const Line = struct {
     }
 };
 
-fn Stream(comptime bpp: u32) type {
+fn Scan(comptime bpp: u32) type {
     return struct {
         const Self = @This();
 
         x: Axis,
         whole: ?u32,
         stride: u32,
-        far: Sym,
-        near: Sym,
-        bits: Bits,
+        tokens: []Token,
+        len: usize = 0,
+        counts: Counts = .{},
         pending: usize = 0,
         a: u64 = 1,
         b: u64 = 0,
 
-        fn init(x: Axis, out: []u8) Self {
+        fn init(x: Axis, tokens: []Token) Self {
             const stride = x.total() * bpp;
             std.debug.assert(stride <= flate.history_len);
             return .{
                 .x = x,
                 .whole = x.factor(),
                 .stride = stride,
-                .far = distance(stride),
-                .near = distance(bpp),
-                .bits = .{ .out = out },
+                .tokens = tokens,
             };
         }
 
@@ -136,21 +178,23 @@ fn Stream(comptime bpp: u32) type {
 
         inline fn run(s: *Self, px: *const [3]u8, alpha: u8, pixels: u32) void {
             s.flush();
-            var bits: u64 = 0;
-            var n: u6 = 0;
             const bytes = px.* ++ [1]u8{alpha};
-            for (bytes[0..bpp]) |byte| {
-                const sym = literals[byte];
-                bits |= @as(u64, sym.bits) << n;
-                n += sym.n;
-            }
-            s.bits.put(bits, n);
-            if (pixels > 1) s.bits.match((pixels - 1) * bpp, s.near);
+            for (bytes[0..bpp], 0..) |byte, k| s.counts.literals[k][byte] += 1;
+            const len = (pixels - 1) * bpp;
+            if (len > 0) s.counts.match(len);
+            s.push(.{ .px = @bitCast(bytes), .match = @intCast(len), .run = true });
         }
 
         inline fn flush(s: *Self) void {
-            if (s.pending > 0) s.bits.match(s.pending, s.far);
+            if (s.pending == 0) return;
+            s.counts.match(s.pending);
+            s.push(.{ .px = 0, .match = @intCast(s.pending), .run = false });
             s.pending = 0;
+        }
+
+        inline fn push(s: *Self, token: Token) void {
+            s.tokens[s.len] = token;
+            s.len += 1;
         }
 
         inline fn checksum(s: *Self, line: Line, times: u32) void {
@@ -189,15 +233,6 @@ fn Stream(comptime bpp: u32) type {
                 s.a = (s.a + sum) % adler_mod;
             }
         }
-
-        inline fn finish(s: *Self) []const u8 {
-            s.flush();
-            const end = litlen(end_of_block);
-            s.bits.put(end.bits, end.n);
-            const at = s.bits.byteAlign();
-            std.mem.writeInt(u32, s.bits.out[at..][0..adler_len], @intCast((s.b << 16) | s.a), .big);
-            return s.bits.out[0 .. at + adler_len];
-        }
     };
 }
 
@@ -205,7 +240,263 @@ fn same(a: *const [3]u8, b: *const [3]u8) bool {
     return a[0] == b[0] and a[1] == b[1] and a[2] == b[2];
 }
 
+const Split = struct {
+    longest: usize,
+    middle: usize,
+    last: usize,
+
+    inline fn of(total: usize) Split {
+        std.debug.assert(total >= min_match);
+        const longest = (total - min_match) / max_match;
+        const left = total - longest * max_match;
+        const middle: usize = if (left > max_match) max_match - min_match else 0;
+        return .{ .longest = longest, .middle = middle, .last = left - middle };
+    }
+};
+
+const Counts = struct {
+    literals: [4][256]u32 = @splat(@splat(0)),
+    lengths: [max_match + 1]u32 = @splat(0),
+
+    inline fn match(c: *Counts, total: usize) void {
+        const parts: Split = .of(total);
+        c.lengths[max_match] += @intCast(parts.longest);
+        if (parts.middle > 0) c.lengths[parts.middle] += 1;
+        c.lengths[parts.last] += 1;
+    }
+
+    fn matches(c: *const Counts) u64 {
+        var n: u64 = 0;
+        for (c.lengths) |count| n += count;
+        return n;
+    }
+
+    fn symbols(c: *const Counts) [litlen_symbols]u32 {
+        var all: [litlen_symbols]u32 = @splat(0);
+        for (c.literals) |channel| for (channel, all[0..256]) |count, *to| {
+            to.* += count;
+        };
+        all[end_of_block] = 1;
+        for (c.lengths[min_match..], length_parts[min_match..]) |count, part| all[part.symbol] += count;
+        return all;
+    }
+};
+
 const Sym = struct { bits: u32, n: u5 };
+
+const Codes = struct {
+    literals: [256]Sym,
+    lengths: [max_match + 1]Sym,
+    end: Sym,
+    near: Sym,
+    far: Sym,
+
+    fn init(code_lengths: *const [litlen_symbols]u4, near: Sym, far: Sym) Codes {
+        const syms = canonical(litlen_symbols, code_lengths);
+        var c: Codes = .{ .literals = syms[0..256].*, .lengths = undefined, .end = syms[end_of_block], .near = near, .far = far };
+        for (c.lengths[min_match..], length_parts[min_match..]) |*to, part| {
+            const code = syms[part.symbol];
+            to.* = .{ .bits = code.bits | @as(u32, part.extra) << code.n, .n = code.n + part.extra_bits };
+        }
+        return c;
+    }
+
+    fn write(c: *const Codes, comptime bpp: u32, tokens: []const Token, out: *Bits) void {
+        var bits = out.*;
+        for (tokens) |token| {
+            if (!token.run) {
+                bits.match(c, token.match, c.far);
+                continue;
+            }
+            const bytes: [4]u8 = @bitCast(token.px);
+            var v: u64 = 0;
+            var n: u6 = 0;
+            for (bytes[0..bpp]) |byte| {
+                const sym = c.literals[byte];
+                v |= @as(u64, sym.bits) << n;
+                n += sym.n;
+            }
+            bits.put(v, n);
+            if (token.match > 0) bits.match(c, token.match, c.near);
+        }
+        bits.put(c.end.bits, c.end.n);
+        out.* = bits;
+    }
+};
+
+const Dynamic = struct {
+    lengths: [litlen_symbols]u4,
+    distances: [2]u5,
+    ops: [litlen_symbols + distance_symbols]Op = undefined,
+    len: usize = 0,
+    op_lengths: [op_symbols]u4 = undefined,
+    bits: u64 = 0,
+
+    const Op = struct { symbol: u5, extra: u7 = 0 };
+    const op_symbols = 19;
+    const op_order = [op_symbols]u5{ 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+    const max_op_bits = 7;
+
+    fn init(counts: *const [litlen_symbols]u32, near: u5, far: u5) Dynamic {
+        const second: u5 = if (near == far) 0 else far;
+        var d: Dynamic = .{
+            .lengths = limitedLengths(litlen_symbols, max_code_bits, counts),
+            .distances = .{ @min(near, second), @max(near, second) },
+        };
+        std.debug.assert(d.distances[0] != d.distances[1]);
+        var all: [litlen_symbols + distance_symbols]u4 = @splat(0);
+        const n = d.litlens();
+        @memcpy(all[0..n], d.lengths[0..n]);
+        for (d.distances) |code| all[n + code] = 1;
+        d.repeat(all[0 .. n + d.distances[1] + 1]);
+
+        var op_counts: [op_symbols]u32 = @splat(0);
+        for (d.ops[0..d.len]) |op| op_counts[op.symbol] += 1;
+        d.op_lengths = limitedLengths(op_symbols, max_op_bits, &op_counts);
+        d.bits = 5 + 5 + 4 + 3 * @as(u64, d.opLengths()) + cost(counts, &d.lengths);
+        for (d.ops[0..d.len]) |op| d.bits += @as(u64, d.op_lengths[op.symbol]) + extraBits(op.symbol);
+        return d;
+    }
+
+    fn distanceSym(d: *const Dynamic, dist: Distance) Sym {
+        return dist.sym(@intFromBool(dist.code == d.distances[1]), 1);
+    }
+
+    fn litlens(d: *const Dynamic) usize {
+        var n: usize = litlen_symbols;
+        while (d.lengths[n - 1] == 0) n -= 1;
+        return n;
+    }
+
+    fn opLengths(d: *const Dynamic) usize {
+        var n: usize = op_symbols;
+        while (n > 4 and d.op_lengths[op_order[n - 1]] == 0) n -= 1;
+        return n;
+    }
+
+    fn repeat(d: *Dynamic, all: []const u4) void {
+        var i: usize = 0;
+        while (i < all.len) {
+            const value = all[i];
+            var n: usize = 1;
+            while (i + n < all.len and all[i + n] == value) n += 1;
+            i += n;
+            if (value != 0) {
+                d.push(.{ .symbol = value });
+                n -= 1;
+            }
+            while (n >= 3) {
+                const take = @min(n, @as(usize, if (value == 0) 138 else 6));
+                d.push(if (value != 0)
+                    .{ .symbol = 16, .extra = @intCast(take - 3) }
+                else if (take <= 10)
+                    .{ .symbol = 17, .extra = @intCast(take - 3) }
+                else
+                    .{ .symbol = 18, .extra = @intCast(take - 11) });
+                n -= take;
+            }
+            for (0..n) |_| d.push(.{ .symbol = value });
+        }
+    }
+
+    fn push(d: *Dynamic, op: Op) void {
+        d.ops[d.len] = op;
+        d.len += 1;
+    }
+
+    fn extraBits(symbol: u5) u5 {
+        return switch (symbol) {
+            16 => 2,
+            17 => 3,
+            18 => 7,
+            else => 0,
+        };
+    }
+
+    fn writeHeader(d: *const Dynamic, out: *Bits) void {
+        const n = d.opLengths();
+        out.put(d.litlens() - 257, 5);
+        out.put(d.distances[1], 5);
+        out.put(n - 4, 4);
+        for (op_order[0..n]) |symbol| out.put(d.op_lengths[symbol], 3);
+        const syms = canonical(op_symbols, &d.op_lengths);
+        for (d.ops[0..d.len]) |op| {
+            const sym = syms[op.symbol];
+            out.put(sym.bits | @as(u32, op.extra) << sym.n, @as(u6, sym.n) + extraBits(op.symbol));
+        }
+    }
+};
+
+fn cost(counts: *const [litlen_symbols]u32, code_lengths: *const [litlen_symbols]u4) u64 {
+    var bits: u64 = 0;
+    for (counts, code_lengths) |count, len| bits += @as(u64, count) * len;
+    return bits;
+}
+
+fn limitedLengths(comptime symbols: usize, comptime limit: usize, counts: *const [symbols]u32) [symbols]u4 {
+    comptime std.debug.assert(symbols <= 1 << limit);
+    const Leaf = struct {
+        count: u32,
+        symbol: u16,
+
+        fn before(_: void, a: @This(), b: @This()) bool {
+            return if (a.count == b.count) a.symbol < b.symbol else a.count < b.count;
+        }
+    };
+    var buf: [symbols]Leaf = undefined;
+    var n: usize = 0;
+    for (counts, 0..) |count, symbol| {
+        if (count == 0) continue;
+        buf[n] = .{ .count = count, .symbol = @intCast(symbol) };
+        n += 1;
+    }
+    std.debug.assert(n >= 2);
+    const leaves = buf[0..n];
+    std.mem.sortUnstable(Leaf, leaves, {}, Leaf.before);
+
+    var is_leaf: [limit][2 * symbols]bool = undefined;
+    var weights: [2][2 * symbols]u64 = undefined;
+    var below: usize = 0;
+    for (&is_leaf, 0..) |*level, depth| {
+        const from = &weights[depth % 2];
+        const to = &weights[(depth + 1) % 2];
+        const pairs = below / 2;
+        var leaf: usize = 0;
+        var pair: usize = 0;
+        while (leaf + pair < n + pairs) {
+            const packed_weight = if (pair < pairs) from[2 * pair] + from[2 * pair + 1] else std.math.maxInt(u64);
+            const take_leaf = leaf < n and leaves[leaf].count <= packed_weight;
+            level[leaf + pair] = take_leaf;
+            to[leaf + pair] = if (take_leaf) leaves[leaf].count else packed_weight;
+            if (take_leaf) leaf += 1 else pair += 1;
+        }
+        below = n + pairs;
+    }
+
+    var out: [symbols]u4 = @splat(0);
+    var take = 2 * n - 2;
+    var depth: usize = limit;
+    while (depth > 0 and take > 0) {
+        depth -= 1;
+        const chosen = std.mem.countScalar(bool, is_leaf[depth][0..take], true);
+        for (leaves[0..chosen]) |leaf| out[leaf.symbol] += 1;
+        take = 2 * (take - chosen);
+    }
+    return out;
+}
+
+fn canonical(comptime symbols: usize, code_lengths: *const [symbols]u4) [symbols]Sym {
+    var next: [17]u32 = @splat(0);
+    for (code_lengths) |len| next[@as(usize, len) + 1] += 1;
+    next[1] = 0;
+    for (next[2..], 1..) |*first, i| first.* = (first.* + next[i]) << 1;
+    var out: [symbols]Sym = undefined;
+    for (&out, code_lengths) |*sym, len| {
+        sym.* = if (len == 0) .{ .bits = 0, .n = 0 } else .{ .bits = reversed(next[len], len), .n = len };
+        next[len] += 1;
+    }
+    return out;
+}
 
 const Bits = struct {
     out: []u8,
@@ -223,23 +514,22 @@ const Bits = struct {
         b.n &= 7;
     }
 
-    inline fn match(b: *Bits, total: usize, dist: Sym) void {
-        std.debug.assert(total >= min_match);
-        var left = total;
-        const longest = pair(max_match, dist);
-        while (left >= max_match + min_match) : (left -= max_match) b.put(longest.bits, longest.n);
-        if (left > max_match) {
-            const most = pair(max_match - min_match, dist);
-            b.put(most.bits, most.n);
-            left -= max_match - min_match;
+    inline fn match(b: *Bits, c: *const Codes, total: usize, dist: Sym) void {
+        const parts: Split = .of(total);
+        if (parts.longest > 0) {
+            const longest = pair(c.lengths[max_match], dist);
+            for (0..parts.longest) |_| b.put(longest.bits, longest.n);
         }
-        const last = pair(left, dist);
+        if (parts.middle > 0) {
+            const middle = pair(c.lengths[parts.middle], dist);
+            b.put(middle.bits, middle.n);
+        }
+        const last = pair(c.lengths[parts.last], dist);
         b.put(last.bits, last.n);
     }
 
-    inline fn pair(len: usize, dist: Sym) struct { bits: u64, n: u6 } {
-        const sym = lengths[len];
-        return .{ .bits = @as(u64, sym.bits) | @as(u64, dist.bits) << sym.n, .n = @as(u6, sym.n) + dist.n };
+    inline fn pair(len: Sym, dist: Sym) struct { bits: u64, n: u6 } {
+        return .{ .bits = @as(u64, len.bits) | @as(u64, dist.bits) << len.n, .n = @as(u6, len.n) + dist.n };
     }
 
     fn byteAlign(b: *Bits) usize {
@@ -254,42 +544,49 @@ fn reversed(v: u32, n: u5) u32 {
     return @bitReverse(v) >> @intCast(32 - @as(u6, n));
 }
 
-fn litlen(s: u32) Sym {
-    if (s < 144) return .{ .bits = reversed(0x30 + s, 8), .n = 8 };
-    if (s < 256) return .{ .bits = reversed(0x190 + s - 144, 9), .n = 9 };
-    if (s < 280) return .{ .bits = reversed(s - 256, 7), .n = 7 };
-    return .{ .bits = reversed(0xC0 + s - 280, 8), .n = 8 };
-}
-
-const literals: [256]Sym = blk: {
-    @setEvalBranchQuota(10_000);
-    var t: [256]Sym = undefined;
-    for (&t, 0..) |*sym, i| sym.* = litlen(i);
+const fixed_lengths: [litlen_symbols]u4 = blk: {
+    var t: [litlen_symbols]u4 = @splat(8);
+    @memset(t[144..256], 9);
+    @memset(t[256..280], 7);
     break :blk t;
 };
 
-const lengths: [max_match + 1]Sym = blk: {
+const LengthPart = struct { symbol: u16 = 0, extra: u5 = 0, extra_bits: u5 = 0 };
+
+const length_parts: [max_match + 1]LengthPart = blk: {
     @setEvalBranchQuota(100_000);
     const base = [_]u32{ 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 };
     const extra = [_]u5{ 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 };
-    var t: [max_match + 1]Sym = @splat(.{ .bits = 0, .n = 0 });
+    var t: [max_match + 1]LengthPart = @splat(.{});
     for (min_match..max_match + 1) |len| {
         var k: usize = 0;
         while (k + 1 < base.len and base[k + 1] <= len) k += 1;
-        const code = litlen(257 + k);
-        t[len] = .{ .bits = code.bits | (len - base[k]) << code.n, .n = code.n + extra[k] };
+        t[len] = .{ .symbol = 257 + k, .extra = len - base[k], .extra_bits = extra[k] };
     }
     break :blk t;
 };
 
-fn distance(d: u32) Sym {
+const Distance = struct {
+    code: u5,
+    extra: u32 = 0,
+    extra_bits: u5 = 0,
+
+    fn sym(d: Distance, code_bits: u32, n: u5) Sym {
+        return .{ .bits = code_bits | d.extra << n, .n = n + d.extra_bits };
+    }
+};
+
+fn distance(d: u32) Distance {
     std.debug.assert(d >= 1 and d <= flate.history_len);
     const v = d - 1;
-    if (v < 4) return .{ .bits = reversed(v, 5), .n = 5 };
+    if (v < 4) return .{ .code = @intCast(v) };
     const top: u5 = @intCast(31 - @clz(v));
     const extra = top - 1;
-    const code = 2 * @as(u32, top) + ((v >> extra) & 1);
-    return .{ .bits = reversed(code, 5) | (v & ((@as(u32, 1) << extra) - 1)) << 5, .n = 5 + extra };
+    return .{
+        .code = @intCast(2 * @as(u32, top) + ((v >> extra) & 1)),
+        .extra = v & ((@as(u32, 1) << extra) - 1),
+        .extra_bits = extra,
+    };
 }
 
 const testing = std.testing;
@@ -328,16 +625,31 @@ fn enlarged(gpa: std.mem.Allocator, rgb: []const u8, x: Axis, y: Axis) ![]u8 {
     return out;
 }
 
+const dynamic_header_len = 400;
+
 fn expectRoundTrip(rgb: []const u8, x: Axis, y: Axis) !void {
     errdefer std.debug.print("x {any}\ny {any}\n", .{ x, y });
     const gpa = testing.allocator;
-    const buf = try gpa.alloc(u8, maxLen(x, y));
+    const buf = try gpa.alloc(u8, maxLen(x, y) + dynamic_header_len);
     defer gpa.free(buf);
-    const z = encode(rgb, x, y, buf);
-    try testing.expect(z.len <= maxLen(x, y));
-
+    const tokens = try gpa.alloc(Token, maxTokens(x, y));
+    defer gpa.free(tokens);
     const want = try enlarged(gpa, rgb, x, y);
     defer gpa.free(want);
+
+    var smallest: usize = std.math.maxInt(usize);
+    for (std.enums.values(Kind)) |kind| {
+        const z = encodeWith(kind, rgb, x, y, tokens, buf);
+        try expectInflates(z, want);
+        smallest = @min(smallest, z.len);
+    }
+    const z = encode(rgb, x, y, tokens, buf);
+    try testing.expectEqual(smallest, z.len);
+    try testing.expect(z.len <= maxLen(x, y));
+}
+
+fn expectInflates(z: []const u8, want: []const u8) !void {
+    const gpa = testing.allocator;
     var r: std.Io.Reader = .fixed(z);
     var window: [flate.max_window_len]u8 = undefined;
     var d: flate.Decompress = .init(&r, .zlib, &window);
@@ -404,6 +716,32 @@ test "every kind of frame, at even, uneven and padded sizes, down to one pixel" 
     };
 }
 
+test "a frame with every byte value, and one with none repeated" {
+    var rgb: [256 * 3]u8 = undefined;
+    for (&rgb, 0..) |*byte, i| byte.* = @truncate(i * 7);
+    try expectRoundTrip(&rgb, blocks(256, 256), blocks(1, 1));
+    try expectRoundTrip(&rgb, blocks(256, 256 * 11), blocks(1, 9));
+    try expectRoundTrip(&rgb, blocks(16, 16 * 11), blocks(16, 16 * 9));
+}
+
+test "code lengths fill the code space, stay within the limit and are the shortest there" {
+    try testing.expectEqual([_]u4{ 3, 0, 3, 2, 1 }, limitedLengths(5, 7, &.{ 1, 0, 1, 2, 4 }));
+    try testing.expectEqual([_]u4{ 2, 0, 2, 2, 2 }, limitedLengths(5, 3, &.{ 3, 0, 3, 3, 4 }));
+    try testing.expectEqual([_]u4{ 1, 0, 0, 0, 1 }, limitedLengths(5, 3, &.{ 1, 0, 0, 0, 900 }));
+
+    var fibonacci: [40]u32 = undefined;
+    fibonacci[0..2].* = .{ 1, 1 };
+    for (2..fibonacci.len) |i| fibonacci[i] = fibonacci[i - 1] + fibonacci[i - 2];
+    const steep = limitedLengths(fibonacci.len, max_code_bits, &fibonacci);
+    var filled: u32 = 0;
+    for (steep) |len| {
+        try testing.expect(len >= 1 and len <= max_code_bits);
+        filled += @as(u32, 1) << (max_code_bits - len);
+    }
+    try testing.expectEqual(1 << max_code_bits, filled);
+    try testing.expect(std.sort.isSorted(u4, &steep, {}, std.sort.desc(u4)));
+}
+
 test "the longest rows deflate and the plan allow" {
     var prng: std.Random.DefaultPrng = .init(3);
     var rgb: [1000 * 3 * 3]u8 = undefined;
@@ -450,7 +788,9 @@ test "noise never exceeds maxLen, at every length of match" {
             const y: Axis = .{ .src = h, .size = h, .before = pad, .after = pad };
             const buf = try gpa.alloc(u8, maxLen(x, y));
             defer gpa.free(buf);
-            const z = encode(&rgb, x, y, buf);
+            const tokens = try gpa.alloc(Token, maxTokens(x, y));
+            defer gpa.free(tokens);
+            const z = encodeWith(.fixed, &rgb, x, y, tokens, buf);
             try testing.expect(z.len + put_len <= buf.len);
         };
     }

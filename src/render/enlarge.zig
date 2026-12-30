@@ -48,7 +48,9 @@ fn expectSameAsEncoder(comptime bpp: u32, rgb: []const u8, x: Axis, y: Axis) !vo
     write(bpp, rgb, x, y, out);
     const buf = try gpa.alloc(u8, block_zlib.maxLen(x, y));
     defer gpa.free(buf);
-    var r: std.Io.Reader = .fixed(block_zlib.encode(rgb, x, y, buf));
+    const tokens = try gpa.alloc(block_zlib.Token, block_zlib.maxTokens(x, y));
+    defer gpa.free(tokens);
+    var r: std.Io.Reader = .fixed(block_zlib.encode(rgb, x, y, tokens, buf));
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var d: std.compress.flate.Decompress = .init(&r, .zlib, &window);
     const back = try d.reader.allocRemaining(gpa, .unlimited);

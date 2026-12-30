@@ -95,6 +95,7 @@ pub const Kitty = struct {
     stuck_since_ns: ?i96 = null,
     terminal_deletes: bool = true,
     upload: std.ArrayList(u8) = .empty,
+    tokens: std.ArrayList(block_zlib.Token) = .empty,
     compressed: Io.Writer.Allocating,
     window: []u8 = &.{},
     last: ?struct { rect: Rect, box: Rect } = null,
@@ -136,6 +137,7 @@ pub const Kitty = struct {
         k.reap(std.math.maxInt(i96));
         k.objects.deinit(k.gpa);
         k.upload.deinit(k.gpa);
+        k.tokens.deinit(k.gpa);
         k.compressed.deinit();
         k.gpa.free(k.window);
         k.gpa.free(k.tmp_dir);
@@ -271,7 +273,8 @@ pub const Kitty = struct {
             if (p.x.total() == p.x.src and p.y.total() == p.y.src) return .{ .zlib = try k.compress(frame.rgb) };
             if (k.isLocal()) {
                 try k.upload.resize(k.gpa, block_zlib.maxLen(p.x, p.y));
-                return .{ .zlib = block_zlib.encode(frame.rgb, p.x, p.y, k.upload.items) };
+                try k.tokens.resize(k.gpa, block_zlib.maxTokens(p.x, p.y));
+                return .{ .zlib = block_zlib.encode(frame.rgb, p.x, p.y, k.tokens.items, k.upload.items) };
             }
             return .{ .zlib = try k.compress(if (p.padded()) try k.enlargeToBuffer(4, frame, p) else try k.enlargeToBuffer(3, frame, p)) };
         }
