@@ -29,7 +29,7 @@ const Case = struct {
     }
 };
 
-test "temui gives up on a config that nothing inside Lua can stop, and exits" {
+test "remoo gives up on a config that nothing inside Lua can stop, and exits" {
     var t: TestDir = try .init();
     defer t.deinit();
     var environ = try testing.environ.createMap(testing.allocator);
@@ -60,7 +60,7 @@ test "temui gives up on a config that nothing inside Lua can stop, and exits" {
     if (builtin.os.tag != .windows) try testing.expectEqual(0, mkfifo(try t.sub("fifo"), 0o600));
     for (ran) |*c| try t.write(c.file, c.source);
 
-    const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, @import("test_options").temui_exe, t.a());
+    const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, @import("test_options").remoo_exe, t.a());
     for (ran) |*c| c.thread = try std.Thread.spawn(.{}, Case.run, .{ c, exe, t.path, &environ });
     for (ran) |*c| c.thread.join();
     defer for (ran) |*c| if (c.result) |r| {

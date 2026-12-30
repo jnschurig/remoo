@@ -204,7 +204,7 @@ pub const Play = struct {
     }
 };
 
-pub const try_help = "Try 'temui --help' for more information.";
+pub const try_help = "Try 'remoo --help' for more information.";
 
 pub const Error = struct {
     kind: Kind,
@@ -250,7 +250,7 @@ pub const Error = struct {
     };
 
     pub fn write(e: Error, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        try w.writeAll("temui: ");
+        try w.writeAll("remoo: ");
         try e.message(w);
         try w.writeAll("\n" ++ try_help ++ "\n");
     }
@@ -280,7 +280,7 @@ pub const Error = struct {
             else
                 try w.print("option '{s}' has no effect with '{s}'", .{ e.arg, e.value }),
             .too_many_sets => try w.print("too many config-key options (at most {d})", .{max_sets}),
-            .headless_required => try w.writeAll("run requires --headless (to play interactively, use 'temui play')"),
+            .headless_required => try w.writeAll("run requires --headless (to play interactively, use 'remoo play')"),
             .missing_required => try w.print("{s} requires '{s}'", .{ e.value, e.arg }),
             .invalid_number => try w.print("option '{s}' needs a positive integer, got '{s}'", .{ e.arg, e.value }),
             .invalid_positive => try w.print("option '{s}' needs a number from {d} to {d}, got '{s}'", .{ e.arg, schema.min_number, schema.max_number, e.value }),
@@ -432,16 +432,16 @@ fn validWith(name: []const u8) []const u8 {
         .run => "'run' or 'spawn'",
         .play => "'play'",
         .attach => "'attach'",
-        .play_browse => "'play' or bare 'temui'",
-        .play_attach_browse => "'play', 'attach' or bare 'temui'",
+        .play_browse => "'play' or bare 'remoo'",
+        .play_attach_browse => "'play', 'attach' or bare 'remoo'",
         .run_play => "'run', 'spawn' or 'play'",
-        .run_play_browse => "'run', 'spawn', 'play' or bare 'temui'",
+        .run_play_browse => "'run', 'spawn', 'play' or bare 'remoo'",
         .detect_ls => "'detect', 'ls' or a command for a session",
-        .detect_play_attach_browse => "'detect', 'play', 'attach' or bare 'temui'",
+        .detect_play_attach_browse => "'detect', 'play', 'attach' or bare 'remoo'",
         .core_install_update => "'core install' or 'core update'",
         .core_update => "'core update'",
-        .config_path => "'play', 'attach', 'run', 'spawn', 'core', 'config', 'saves' or bare 'temui'",
-        .reads_config => "'play', 'attach', 'run', 'spawn', 'core', 'saves' or bare 'temui'",
+        .config_path => "'play', 'attach', 'run', 'spawn', 'core', 'config', 'saves' or bare 'remoo'",
+        .reads_config => "'play', 'attach', 'run', 'spawn', 'core', 'saves' or bare 'remoo'",
         .force => "'config init' or 'saves import'",
     };
 }
@@ -813,22 +813,22 @@ fn matchOpt(arg: []const u8) ?Match {
 
 pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, config_path: []const u8) std.Io.Writer.Error!void {
     try w.print(
-        \\temui — a terminal libretro frontend
+        \\remoo — a terminal libretro frontend
         \\
-        \\Usage: temui [--core <name|path>] [explorer options]
-        \\       temui play <rom> [--core <name|path>] [play options]
-        \\       temui attach <session> [--fps <f>] [attach options]
-        \\       temui run --headless [--core <name|path>] --rom <path> [--frames <N>] [run options]
-        \\       temui spawn --rom <path> [run options]
-        \\       temui ls [--json]
-        \\       temui <command> <session> [args] [--json]
-        \\       temui detect [--json] [--renderer <name>]
-        \\       temui core install <system|core>... [--allow-unsigned]
-        \\       temui core update [<system|core>...] [--check] [--allow-downgrade] [--allow-unsigned]
-        \\       temui core list
-        \\       temui core remove <system|core>...
-        \\       temui config path | check [<file>] | init [--force]
-        \\       temui saves import <rom> [<srm>] [--force]
+        \\Usage: remoo [--core <name|path>] [explorer options]
+        \\       remoo play <rom> [--core <name|path>] [play options]
+        \\       remoo attach <session> [--fps <f>] [attach options]
+        \\       remoo run --headless [--core <name|path>] --rom <path> [--frames <N>] [run options]
+        \\       remoo spawn --rom <path> [run options]
+        \\       remoo ls [--json]
+        \\       remoo <command> <session> [args] [--json]
+        \\       remoo detect [--json] [--renderer <name>]
+        \\       remoo core install <system|core>... [--allow-unsigned]
+        \\       remoo core update [<system|core>...] [--check] [--allow-downgrade] [--allow-unsigned]
+        \\       remoo core list
+        \\       remoo core remove <system|core>...
+        \\       remoo config path | check [<file>] | init [--force]
+        \\       remoo saves import <rom> [<srm>] [--force]
         \\
         \\Options:
         \\  -h, --help              Show this help and exit
@@ -849,7 +849,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\      --<key> <value>     Set a config key, overriding the file: --emulation.speed 2
         \\                          or --emulation.speed=2 (keys below)
         \\
-        \\Explorer (bare 'temui' in a terminal; prints this help elsewhere):
+        \\Explorer (bare 'remoo' in a terminal; prints this help elsewhere):
         \\It opens on an empty screen: e explores directories to launch a ROM, and
         \\Space q e lists the running sessions. The ROM explorer starts in the directory
         \\a ROM was last launched from, else roms.dir, else the working directory;
@@ -892,7 +892,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  Saves: Space s / Space l, then 1-9 (a slot), e (named states) or
         \\         s (export SRAM to a file, import it from one);
         \\         Ctrl-S / Ctrl-L quick save and load (--input.quick_save, quick_load)
-        \\  Quit:  Space q, then q (quit temui), x (end the session), d (detach: it
+        \\  Quit:  Space q, then q (quit remoo), x (end the session), d (detach: it
         \\         keeps running) or e (the session explorer); or Ctrl-C twice.
         \\         Stuck: Ctrl-C twice quits (exit 130).
         \\  Space is the leader (--input.leader): it opens the menu in every mode.
@@ -911,9 +911,9 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\      --no-audio          Don't take the game's sound
         \\      --overlay, --keyboard, --mode-key   As for 'play'
         \\Attaching changes nothing about the game: a paused one stays paused. Exit status: 0
-        \\when the session ends or temui is closed; 1 when it can't be reached, fails or is lost.
+        \\when the session ends or remoo is closed; 1 when it can't be reached, fails or is lost.
         \\
-        \\Detect options (show what temui would use in this terminal):
+        \\Detect options (show what remoo would use in this terminal):
         \\      --json              Print the result as JSON
         \\
         \\Run options (a game without a display, driven through its control socket):
@@ -930,7 +930,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\      --name <name>       A name for the instance besides its id: a-z, 0-9, _ and -
         \\      --persist <name|dir>  Load and save the game's SRAM, states and resume state
         \\                          there: a directory, or a name for runs/<name> under the
-        \\                          save directory. Default: $TEMUI_PERSIST, else nothing is
+        \\                          save directory. Default: $REMOO_PERSIST, else nothing is
         \\                          saved. It resumes only with --state resume, or --playable
         \\      --detach            Run in the background: print the instance's id once it is
         \\                          listening, and exit. Ends by --frames or a kill
@@ -945,7 +945,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\                          saves.dir, for this ROM), or an absolute path to a state
         \\                          file
         \\
-        \\Session commands (temui <command> <session>: they drive a running session, named by
+        \\Session commands (remoo <command> <session>: they drive a running session, named by
         \\its id, the start of its id, its name or its pid, as 'ls' lists them):
         \\  info                    What it runs and how it is doing
         \\  pause, resume           Pause it, let it run
@@ -993,7 +993,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\      --check             update: change nothing; exit 10 if an update is available
         \\      --allow-downgrade   update: accept a signed build older than the pinned one
         \\
-        \\Config commands (config.lua, a Lua file returning a table; read when temui
+        \\Config commands (config.lua, a Lua file returning a table; read when remoo
         \\starts, so a change applies at the next start):
         \\  path                    Print the config file's path and whether it exists
         \\  check [<file>]          Validate it; exit 1 on errors
@@ -1002,10 +1002,10 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\
         \\Saves commands (saves and states live under saves.dir, else the data directory):
         \\  import <rom> [<srm>]    Copy an SRAM file (default: <rom>.srm beside the ROM) in as
-        \\                          the ROM's save; temui reads and writes that copy from then on
+        \\                          the ROM's save; remoo reads and writes that copy from then on
         \\      --force             Replace an existing save without asking (kept as .srm.bak)
         \\
-        \\Config keys as flags ('play' and bare 'temui' take every key; 'run',
+        \\Config keys as flags ('play' and bare 'remoo' take every key; 'run',
         \\'spawn' and 'saves' take {s}; 'core' takes {s};
         \\with --playable, 'run' and 'spawn' take all of saves.* too; 'attach' takes
         \\those about the picture, sound, keys and status line):
@@ -1104,7 +1104,7 @@ test "error message" {
     var w: std.Io.Writer = .fixed(&buf);
     try (Error{ .kind = .unknown_option, .arg = "--bogus" }).write(&w);
     try testing.expectEqualStrings(
-        "temui: unknown option '--bogus'\nTry 'temui --help' for more information.\n",
+        "remoo: unknown option '--bogus'\nTry 'remoo --help' for more information.\n",
         w.buffered(),
     );
 }
@@ -1190,9 +1190,9 @@ test "run: the instance's options" {
     try expectErr(&.{ "run", "--headless", "--rom", "g", "--no-server", "--detach" }, .conflict, "--detach");
     try expectErr(&.{ "play", "g", "--detach" }, .run_only, "--detach");
     try expectMessages(&.{
-        .{ .{ .kind = .invalid_speed, .arg = "--speed", .value = "fast" }, "temui: option '--speed' needs a number from 0.001 to 1000000, or max; got 'fast'\n" },
-        .{ .{ .kind = .invalid_name, .arg = "--name", .value = "Bot 1" }, "temui: option '--name' needs at most 32 of a-z, 0-9, _ and -; got 'Bot 1'\n" },
-        .{ .{ .kind = .conflict, .arg = "--detach", .value = "--no-server" }, "temui: option '--detach' can't be used with '--no-server'\n" },
+        .{ .{ .kind = .invalid_speed, .arg = "--speed", .value = "fast" }, "remoo: option '--speed' needs a number from 0.001 to 1000000, or max; got 'fast'\n" },
+        .{ .{ .kind = .invalid_name, .arg = "--name", .value = "Bot 1" }, "remoo: option '--name' needs at most 32 of a-z, 0-9, _ and -; got 'Bot 1'\n" },
+        .{ .{ .kind = .conflict, .arg = "--detach", .value = "--no-server" }, "remoo: option '--detach' can't be used with '--no-server'\n" },
     });
     try expectUsageHas(&.{ "--rom <path> [--frames <N>]", "try --speed 1", "--persist <name|dir>", "--detach ", "--no-server" });
 }
@@ -1215,10 +1215,10 @@ test "attach: a session and the options of a client" {
     for ([_][:0]const u8{ "--emulation.speed", "--saves.resume", "--roms.open_last" }) |key|
         try expectErr(&.{ "attach", "a", key, "2" }, .key_not_used, key);
     try expectMessages(&.{
-        .{ .{ .kind = .attach_only, .arg = "--fps" }, "temui: option '--fps' is only valid with 'attach'\n" },
-        .{ .{ .kind = .key_not_used, .arg = "--emulation.speed", .value = "attach" }, "temui: option '--emulation.speed' has no effect with 'attach'\n" },
+        .{ .{ .kind = .attach_only, .arg = "--fps" }, "remoo: option '--fps' is only valid with 'attach'\n" },
+        .{ .{ .kind = .key_not_used, .arg = "--emulation.speed", .value = "attach" }, "remoo: option '--emulation.speed' has no effect with 'attach'\n" },
     });
-    try expectUsageHas(&.{ "temui attach <session> [--fps <f>]", "      --fps <f> " });
+    try expectUsageHas(&.{ "remoo attach <session> [--fps <f>]", "      --fps <f> " });
 }
 
 test "--state: run and play take a slot, quick, a name or an absolute path" {
@@ -1254,8 +1254,8 @@ test "--state: errors" {
     });
 
     try expectMessages(&.{
-        .{ .{ .kind = .relative_state, .arg = "--state", .value = "a/b.state" }, "temui: option '--state': 'a/b.state' is a relative path; use an absolute path or a state name\n" },
-        .{ .{ .kind = .invalid_state, .arg = "--state", .value = ".x" }, "temui: option '--state': '.x' is not a state name: names can't start with '.'\n" },
+        .{ .{ .kind = .relative_state, .arg = "--state", .value = "a/b.state" }, "remoo: option '--state': 'a/b.state' is a relative path; use an absolute path or a state name\n" },
+        .{ .{ .kind = .invalid_state, .arg = "--state", .value = ".x" }, "remoo: option '--state': '.x' is not a state name: names can't start with '.'\n" },
     });
 }
 
@@ -1346,12 +1346,12 @@ test "run error messages" {
     var w: std.Io.Writer = .fixed(&buf);
     try (Error{ .kind = .invalid_number, .arg = "--frames", .value = "0" }).write(&w);
     try testing.expectEqualStrings(
-        "temui: option '--frames' needs a positive integer, got '0'\nTry 'temui --help' for more information.\n",
+        "remoo: option '--frames' needs a positive integer, got '0'\nTry 'remoo --help' for more information.\n",
         w.buffered(),
     );
     w.end = 0;
     try (Error{ .kind = .headless_required, .arg = "run" }).write(&w);
-    try testing.expectStringStartsWith(w.buffered(), "temui: run requires --headless (to play interactively, use 'temui play')\n");
+    try testing.expectStringStartsWith(w.buffered(), "remoo: run requires --headless (to play interactively, use 'remoo play')\n");
 }
 
 test "detect: command, --json and --renderer" {
@@ -1518,24 +1518,24 @@ test "--no-audio: play and the browser take it, run and detect refuse it" {
 
 test "play: error messages" {
     const cases = [_]MessageCase{
-        .{ .{ .kind = .missing_required, .arg = "<rom>", .value = "play" }, "temui: play requires '<rom>'\n" },
-        .{ .{ .kind = .missing_required, .arg = "--core", .value = "run" }, "temui: run requires '--core'\n" },
-        .{ .{ .kind = .play_only, .arg = "--duration" }, "temui: option '--duration' is only valid with 'play'\n" },
-        .{ .{ .kind = .run_only, .arg = "--paused" }, "temui: option '--paused' is only valid with 'run', 'spawn' or 'play'\n" },
-        .{ .{ .kind = .play_only, .arg = "--overlay" }, "temui: option '--overlay' is only valid with 'play', 'attach' or bare 'temui'\n" },
-        .{ .{ .kind = .run_only, .arg = "--option" }, "temui: option '--option' is only valid with 'run', 'spawn' or 'play'\n" },
-        .{ .{ .kind = .run_only, .arg = "--core" }, "temui: option '--core' is only valid with 'run', 'spawn', 'play' or bare 'temui'\n" },
-        .{ .{ .kind = .run_only, .arg = "--frames" }, "temui: option '--frames' is only valid with 'run' or 'spawn'\n" },
-        .{ .{ .kind = .detect_only, .arg = "--renderer" }, "temui: option '--renderer' is only valid with 'detect', 'play', 'attach' or bare 'temui'\n" },
-        .{ .{ .kind = .detect_only, .arg = "--json" }, "temui: option '--json' is only valid with 'detect', 'ls' or a command for a session\n" },
-        .{ .{ .kind = .invalid_positive, .arg = "--duration", .value = "x" }, "temui: option '--duration' needs a number from 0.001 to 1000000, got 'x'\n" },
-        .{ .{ .kind = .invalid_keyboard, .arg = "--keyboard", .value = "x" }, "temui: option '--keyboard' needs one of auto, kitty, legacy; got 'x'\n" },
+        .{ .{ .kind = .missing_required, .arg = "<rom>", .value = "play" }, "remoo: play requires '<rom>'\n" },
+        .{ .{ .kind = .missing_required, .arg = "--core", .value = "run" }, "remoo: run requires '--core'\n" },
+        .{ .{ .kind = .play_only, .arg = "--duration" }, "remoo: option '--duration' is only valid with 'play'\n" },
+        .{ .{ .kind = .run_only, .arg = "--paused" }, "remoo: option '--paused' is only valid with 'run', 'spawn' or 'play'\n" },
+        .{ .{ .kind = .play_only, .arg = "--overlay" }, "remoo: option '--overlay' is only valid with 'play', 'attach' or bare 'remoo'\n" },
+        .{ .{ .kind = .run_only, .arg = "--option" }, "remoo: option '--option' is only valid with 'run', 'spawn' or 'play'\n" },
+        .{ .{ .kind = .run_only, .arg = "--core" }, "remoo: option '--core' is only valid with 'run', 'spawn', 'play' or bare 'remoo'\n" },
+        .{ .{ .kind = .run_only, .arg = "--frames" }, "remoo: option '--frames' is only valid with 'run' or 'spawn'\n" },
+        .{ .{ .kind = .detect_only, .arg = "--renderer" }, "remoo: option '--renderer' is only valid with 'detect', 'play', 'attach' or bare 'remoo'\n" },
+        .{ .{ .kind = .detect_only, .arg = "--json" }, "remoo: option '--json' is only valid with 'detect', 'ls' or a command for a session\n" },
+        .{ .{ .kind = .invalid_positive, .arg = "--duration", .value = "x" }, "remoo: option '--duration' needs a number from 0.001 to 1000000, got 'x'\n" },
+        .{ .{ .kind = .invalid_keyboard, .arg = "--keyboard", .value = "x" }, "remoo: option '--keyboard' needs one of auto, kitty, legacy; got 'x'\n" },
     };
     try expectMessages(&cases);
 }
 
 test "usage documents play" {
-    try expectUsageHas(&.{ "temui play <rom> [--core <name|path>]", "--speed <x>", "--present-fps <f>", "--overlay", "--no-audio", "--paused", "--duration <s>", "--keyboard <mode>", "--mode-key <chord>", "Play keys:", "Ctrl-C twice" });
+    try expectUsageHas(&.{ "remoo play <rom> [--core <name|path>]", "--speed <x>", "--present-fps <f>", "--overlay", "--no-audio", "--paused", "--duration <s>", "--keyboard <mode>", "--mode-key <chord>", "Play keys:", "Ctrl-C twice" });
 }
 
 test "usage's game keys are controls/map.zig's defaults" {
@@ -1628,7 +1628,7 @@ test "browse: play-only and run-only options are refused, naming the command" {
 }
 
 test "usage documents the browser" {
-    try expectUsageHas(&.{ "Usage: temui [--core <name|path>] [explorer options]", "Explorer (bare 'temui'", "last launched from, else roms.dir, else the working directory;", "Press ? for its keys" });
+    try expectUsageHas(&.{ "Usage: remoo [--core <name|path>] [explorer options]", "Explorer (bare 'remoo'", "last launched from, else roms.dir, else the working directory;", "Press ? for its keys" });
 }
 
 fn expectNames(c: *const Core, want: []const []const u8) !void {
@@ -1695,17 +1695,17 @@ test "core: usage errors" {
 
 test "core: error messages" {
     const cases = [_]MessageCase{
-        .{ .{ .kind = .invalid_subcommand, .arg = "core" }, "temui: core needs one of install, list, update or remove\n" },
-        .{ .{ .kind = .invalid_subcommand, .arg = "core", .value = "x" }, "temui: unknown core command 'x'; expected install, list, update or remove\n" },
-        .{ .{ .kind = .core_only, .arg = "--check" }, "temui: option '--check' is only valid with 'core update'\n" },
-        .{ .{ .kind = .core_only, .arg = "--allow-unsigned" }, "temui: option '--allow-unsigned' is only valid with 'core install' or 'core update'\n" },
-        .{ .{ .kind = .missing_required, .arg = "<system|core>", .value = "core install" }, "temui: core install requires '<system|core>'\n" },
+        .{ .{ .kind = .invalid_subcommand, .arg = "core" }, "remoo: core needs one of install, list, update or remove\n" },
+        .{ .{ .kind = .invalid_subcommand, .arg = "core", .value = "x" }, "remoo: unknown core command 'x'; expected install, list, update or remove\n" },
+        .{ .{ .kind = .core_only, .arg = "--check" }, "remoo: option '--check' is only valid with 'core update'\n" },
+        .{ .{ .kind = .core_only, .arg = "--allow-unsigned" }, "remoo: option '--allow-unsigned' is only valid with 'core install' or 'core update'\n" },
+        .{ .{ .kind = .missing_required, .arg = "<system|core>", .value = "core install" }, "remoo: core install requires '<system|core>'\n" },
     };
     try expectMessages(&cases);
 }
 
 test "usage documents core" {
-    try expectUsageHas(&.{ "temui core install <system|core>...", "temui core list", "Core commands", "--allow-unsigned", "--allow-downgrade", "--check" });
+    try expectUsageHas(&.{ "remoo core install <system|core>...", "remoo core list", "Core commands", "--allow-unsigned", "--allow-downgrade", "--check" });
 }
 
 test "dotted config flags: both value forms, in order" {
@@ -1762,15 +1762,15 @@ test "dotted config flags: each command takes only the keys it uses" {
 
 test "dotted config flag messages" {
     const cases = [_]MessageCase{
-        .{ .{ .kind = .unknown_key, .arg = "--emulation.sped", .value = "emulation.speed" }, "temui: unknown option '--emulation.sped' (did you mean --emulation.speed?)\n" },
-        .{ .{ .kind = .unknown_key, .arg = "--x.y" }, "temui: unknown option '--x.y': no such config key\n" },
-        .{ .{ .kind = .table_key, .arg = "--status_line.game" }, "temui: option '--status_line.game': its value is a table; set it in config.lua\n" },
-        .{ .{ .kind = .key_not_used, .arg = "--emulation.speed", .value = "run" }, "temui: option '--emulation.speed' has no effect with 'run', which takes only --log.level, --cores.buildbot_url and --saves.dir\n" },
-        .{ .{ .kind = .key_not_used, .arg = "--saves.dir", .value = "core" }, "temui: option '--saves.dir' has no effect with 'core', which takes only --log.level and --cores.buildbot_url\n" },
-        .{ .{ .kind = .key_not_used, .arg = "--log.level", .value = "detect" }, "temui: option '--log.level' has no effect with 'detect'\n" },
-        .{ .{ .kind = .config_only, .arg = "--no-config" }, "temui: option '--no-config' is only valid with 'play', 'attach', 'run', 'spawn', 'core', 'saves' or bare 'temui'\n" },
-        .{ .{ .kind = .invalid_subcommand, .arg = "config" }, "temui: config needs one of path, check or init\n" },
-        .{ .{ .kind = .invalid_subcommand, .arg = "config", .value = "x" }, "temui: unknown config command 'x'; expected path, check or init\n" },
+        .{ .{ .kind = .unknown_key, .arg = "--emulation.sped", .value = "emulation.speed" }, "remoo: unknown option '--emulation.sped' (did you mean --emulation.speed?)\n" },
+        .{ .{ .kind = .unknown_key, .arg = "--x.y" }, "remoo: unknown option '--x.y': no such config key\n" },
+        .{ .{ .kind = .table_key, .arg = "--status_line.game" }, "remoo: option '--status_line.game': its value is a table; set it in config.lua\n" },
+        .{ .{ .kind = .key_not_used, .arg = "--emulation.speed", .value = "run" }, "remoo: option '--emulation.speed' has no effect with 'run', which takes only --log.level, --cores.buildbot_url and --saves.dir\n" },
+        .{ .{ .kind = .key_not_used, .arg = "--saves.dir", .value = "core" }, "remoo: option '--saves.dir' has no effect with 'core', which takes only --log.level and --cores.buildbot_url\n" },
+        .{ .{ .kind = .key_not_used, .arg = "--log.level", .value = "detect" }, "remoo: option '--log.level' has no effect with 'detect'\n" },
+        .{ .{ .kind = .config_only, .arg = "--no-config" }, "remoo: option '--no-config' is only valid with 'play', 'attach', 'run', 'spawn', 'core', 'saves' or bare 'remoo'\n" },
+        .{ .{ .kind = .invalid_subcommand, .arg = "config" }, "remoo: config needs one of path, check or init\n" },
+        .{ .{ .kind = .invalid_subcommand, .arg = "config", .value = "x" }, "remoo: unknown config command 'x'; expected path, check or init\n" },
     };
     try expectMessages(&cases);
 }
@@ -1814,7 +1814,7 @@ test "config: subcommands" {
     var buf: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     try (Error{ .kind = .config_only, .arg = "--force" }).write(&w);
-    try testing.expect(std.mem.startsWith(u8, w.buffered(), "temui: option '--force' is only valid with 'config init' or 'saves import'\n"));
+    try testing.expect(std.mem.startsWith(u8, w.buffered(), "remoo: option '--force' is only valid with 'config init' or 'saves import'\n"));
     try testing.expectEqualStrings("config", (try expectCommand(&.{ "play", "config" }, .play)).play.rom);
 }
 
@@ -1845,7 +1845,7 @@ test "saves import: arguments, --force and the keys it takes" {
     var buf: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     try (Error{ .kind = .invalid_subcommand, .arg = "saves", .value = "export" }).write(&w);
-    try testing.expect(std.mem.startsWith(u8, w.buffered(), "temui: unknown saves command 'export'; expected import\n"));
+    try testing.expect(std.mem.startsWith(u8, w.buffered(), "remoo: unknown saves command 'export'; expected import\n"));
     w = .fixed(&buf);
     try (Error{ .kind = .key_not_used, .arg = "--emulation.speed", .value = "saves" }).write(&w);
     try testing.expect(std.mem.find(u8, w.buffered(), "which takes only --log.level, --cores.buildbot_url and --saves.dir") != null);
@@ -1853,7 +1853,7 @@ test "saves import: arguments, --force and the keys it takes" {
 }
 
 test "usage lists the config flags and commands" {
-    try expectUsageHas(&.{ "temui config path | check [<file>] | init [--force]", "--force             init: replace", "--config <file>", "--no-config", "      --emulation.speed   Starting speed", "      --cores.buildbot_url Where cores", "'run',\n'spawn' and 'saves' take --log.level, --cores.buildbot_url and --saves.dir; 'core' takes --log.level and --cores.buildbot_url", "temui saves import <rom> [<srm>] [--force]", "  import <rom> [<srm>]    Copy an SRAM file", "      --saves.dir         Where saves", "      --input.quick_save  Writes the quick save state", "      --saves.autosave_interval Seconds" });
+    try expectUsageHas(&.{ "remoo config path | check [<file>] | init [--force]", "--force             init: replace", "--config <file>", "--no-config", "      --emulation.speed   Starting speed", "      --cores.buildbot_url Where cores", "'run',\n'spawn' and 'saves' take --log.level, --cores.buildbot_url and --saves.dir; 'core' takes --log.level and --cores.buildbot_url", "remoo saves import <rom> [<srm>] [--force]", "  import <rom> [<srm>]    Copy an SRAM file", "      --saves.dir         Where saves", "      --input.quick_save  Writes the quick save state", "      --saves.autosave_interval Seconds" });
     var buf: [32768]u8 = undefined;
     try testing.expect(std.mem.find(u8, try usageText(&buf), "--status_line.game") == null);
 }
@@ -1901,8 +1901,8 @@ test "run --playable: 1x unless --speed, a socket always, and every saves key" {
     try testing.expectEqual(registry.Kind.browser, (try expectCommand(&(base ++ .{ "--playable", "--kind", "browser" }), .run)).run.kind);
     try expectErr(&(base ++ .{ "--kind", "x" }), .invalid_kind, "--kind");
     try expectMessages(&.{
-        .{ .{ .kind = .conflict, .arg = "--playable", .value = "--no-server" }, "temui: option '--playable' can't be used with '--no-server'\n" },
-        .{ .{ .kind = .invalid_kind, .arg = "--kind", .value = "x" }, "temui: option '--kind' needs one of play, run, browser; got 'x'\n" },
+        .{ .{ .kind = .conflict, .arg = "--playable", .value = "--no-server" }, "remoo: option '--playable' can't be used with '--no-server'\n" },
+        .{ .{ .kind = .invalid_kind, .arg = "--kind", .value = "x" }, "remoo: option '--kind' needs one of play, run, browser; got 'x'\n" },
     });
     try expectUsageHas(&.{"--playable "});
 }
@@ -1939,7 +1939,7 @@ test "spawn_options: spawn takes each of them, with a value or without" {
 }
 
 test "usage documents ls, spawn and the session commands" {
-    try expectUsageHas(&.{ "temui ls [--json]", "temui <command> <session>", "temui spawn --rom" });
+    try expectUsageHas(&.{ "remoo ls [--json]", "remoo <command> <session>", "remoo spawn --rom" });
     for (std.enums.values(control.Name)) |name| {
         const about = control.about.getPtrConst(name);
         var buf: [128]u8 = undefined;

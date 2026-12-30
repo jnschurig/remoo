@@ -131,7 +131,7 @@ fn save(h: *Host, sys: map.System) void {
     log.info("controls.{t} changed", .{sys});
     h.store.save(h.io, h.gpa) catch |err| {
         const first = std.mem.print(&h.err_buf, "Could not save controls.lua: {t}", .{err}) catch &h.err_buf;
-        h.screen.showError(&.{ first, "The change lasts until temui quits." }, &h.fx);
+        h.screen.showError(&.{ first, "The change lasts until remoo quits." }, &h.fx);
     };
 }
 
@@ -267,7 +267,7 @@ test "a failed save keeps the change and shows a box" {
     try testing.expect(f.h.screen.overlay.? == .err);
     const lines = f.h.screen.errLines();
     try testing.expect(std.mem.startsWith(u8, lines[0], "Could not save controls.lua: "));
-    try testing.expectEqualStrings("The change lasts until temui quits.", lines[1]);
+    try testing.expectEqualStrings("The change lasts until remoo quits.", lines[1]);
     _ = f.char('x');
     try testing.expect(f.h.screen.overlay == null and f.h.isOpen());
 }

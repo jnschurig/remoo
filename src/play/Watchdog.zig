@@ -169,7 +169,7 @@ fn readInput(self: *Watchdog, buf: []Raw) []Raw {
 
 fn quitNow(_: ?*anyopaque) void {
     session.restoreBestEffort();
-    const msg = "temui: not responding; quit\n";
+    const msg = "remoo: not responding; quit\n";
     if (is_windows) {
         if (GetStdHandle(STD_ERROR_HANDLE)) |h| _ = WriteFile(h, msg, msg.len, null, null);
         _ = TerminateProcess(GetCurrentProcess(), 130);

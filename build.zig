@@ -20,7 +20,7 @@ pub fn build(b: *std.Build) !void {
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
-    b.step("run", "Run temui").dependOn(&run_cmd.step);
+    b.step("run", "Run remoo").dependOn(&run_cmd.step);
 
     const testcore = makeTestCore(b, target, optimize);
     b.getInstallStep().dependOn(&b.addInstallArtifact(testcore, .{
@@ -33,7 +33,7 @@ pub fn build(b: *std.Build) !void {
     test_options.addOptionPath("testcore_rom", b.path("testdata/testcore.rom"));
     test_options.addOptionPath("sig_vector", b.path("testdata/sig/snes9x_libretro.so.sig"));
     test_options.addOptionPath("protocol_doc", b.path("docs/protocol.md"));
-    test_options.addOptionPath("temui_exe", exe.getEmittedBin());
+    test_options.addOptionPath("remoo_exe", exe.getEmittedBin());
     for ([_][]const u8{ "xrgb8888", "rgb565", "0rgb1555" }) |f| {
         test_options.addOptionPath(b.fmt("golden_{s}", .{f}), b.path(b.fmt("testdata/golden/testcore-{s}-f60.ppm", .{f})));
     }
@@ -65,7 +65,7 @@ pub fn build(b: *std.Build) !void {
         test_step.dependOn(&run.step);
     }
     b.step("test-bin", "Build the unit-test binary (for scripts/stress-tests.sh)").dependOn(
-        &b.addInstallArtifact(tests, .{ .dest_sub_path = b.fmt("temui-tests{s}", .{target.result.exeFileExt()}) }).step,
+        &b.addInstallArtifact(tests, .{ .dest_sub_path = b.fmt("remoo-tests{s}", .{target.result.exeFileExt()}) }).step,
     );
 
     const cross_step = b.step("cross", "Build all six release targets");
@@ -128,31 +128,31 @@ fn addCheckTests(b: *std.Build) *std.Build.Step {
 }
 
 fn addBench(b: *std.Build, target: std.Build.ResolvedTarget, check_tests: *std.Build.Step) void {
-    const optimize = b.option(std.lang.Optimize, "bench-optimize", "Optimize mode for temui-bench (default fast)") orelse .fast;
-    const exe = b.addExecutable(.{ .name = "temui-bench", .root_module = benchModule(b, target, optimize) });
-    b.step("bench", "Build temui-bench (renderer, wake, control server, memory and delay benchmarks)").dependOn(&b.addInstallArtifact(exe, .{}).step);
+    const optimize = b.option(std.lang.Optimize, "bench-optimize", "Optimize mode for remoo-bench (default fast)") orelse .fast;
+    const exe = b.addExecutable(.{ .name = "remoo-bench", .root_module = benchModule(b, target, optimize) });
+    b.step("bench", "Build remoo-bench (renderer, wake, control server, memory and delay benchmarks)").dependOn(&b.addInstallArtifact(exe, .{}).step);
     const wake = b.addRunArtifact(exe);
     wake.addArg("wake");
     wake.addPassthruArgs();
-    b.step("bench-wake", "Run temui-bench wake (deadline wake accuracy; pass options after --)").dependOn(&wake.step);
+    b.step("bench-wake", "Run remoo-bench wake (deadline wake accuracy; pass options after --)").dependOn(&wake.step);
 
     const control = b.addRunArtifact(exe);
     control.addArg("control");
     control.addPassthruArgs();
-    b.step("bench-control", "Run temui-bench control (the control server's cost; pass options after --)").dependOn(&control.step);
+    b.step("bench-control", "Run remoo-bench control (the control server's cost; pass options after --)").dependOn(&control.step);
 
     const memory = b.addRunArtifact(exe);
     memory.addArg("memory");
     memory.addPassthruArgs();
-    b.step("bench-memory", "Run temui-bench memory (reads by bus address; pass options after --)").dependOn(&memory.step);
+    b.step("bench-memory", "Run remoo-bench memory (reads by bus address; pass options after --)").dependOn(&memory.step);
 
     const delay = b.addRunArtifact(exe);
     delay.addArg("delay");
     delay.addPassthruArgs();
-    b.step("bench-delay", "Run temui-bench delay (key press to drawn frame; pass options after --)").dependOn(&delay.step);
+    b.step("bench-delay", "Run remoo-bench delay (key press to drawn frame; pass options after --)").dependOn(&delay.step);
 
     const tests = b.addTest(.{ .root_module = benchModule(b, target, .debug) });
-    const test_step = b.step("bench-test", "Run temui-bench unit tests");
+    const test_step = b.step("bench-test", "Run remoo-bench unit tests");
     test_step.dependOn(check_tests);
     test_step.dependOn(&b.addRunArtifact(tests).step);
 }
@@ -164,7 +164,7 @@ fn benchModule(
 ) *std.Build.Module {
     const options = b.addOptions();
     options.addOption([]const u8, "optimize", @tagName(optimize));
-    options.addOptionPath("temui_exe", makeExe(b, target, optimize).getEmittedBin());
+    options.addOptionPath("remoo_exe", makeExe(b, target, optimize).getEmittedBin());
     options.addOptionPath("test_core_path", makeTestCore(b, target, optimize).getEmittedBin());
     options.addOptionPath("testcore_rom", b.path("testdata/testcore.rom"));
     return b.createModule(.{
@@ -175,7 +175,7 @@ fn benchModule(
         .imports = &.{
             .{ .name = "bench_options", .module = options.createModule() },
             .{ .name = "testcore_spec", .module = b.createModule(.{ .root_source_file = b.path("testcore/spec.zig") }) },
-            .{ .name = "temui", .module = makeModule(b, target, optimize, "src/lib.zig") },
+            .{ .name = "remoo", .module = makeModule(b, target, optimize, "src/lib.zig") },
         },
     });
 }
@@ -185,7 +185,7 @@ fn makeExe(
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
 ) *std.Build.Step.Compile {
-    return b.addExecutable(.{ .name = "temui", .root_module = makeModule(b, target, optimize, "src/main.zig") });
+    return b.addExecutable(.{ .name = "remoo", .root_module = makeModule(b, target, optimize, "src/main.zig") });
 }
 
 fn libretroModule(
@@ -206,7 +206,7 @@ fn makeTestCore(
     optimize: std.lang.Optimize,
 ) *std.Build.Step.Compile {
     return b.addLibrary(.{
-        .name = "temui_test_libretro",
+        .name = "remoo_test_libretro",
         .linkage = .dynamic,
         .root_module = b.createModule(.{
             .root_source_file = b.path("testcore/main.zig"),
@@ -219,7 +219,7 @@ fn makeTestCore(
 }
 
 fn testCoreFileName(b: *std.Build, target: std.Build.ResolvedTarget) []const u8 {
-    return b.fmt("temui_test_libretro{s}", .{target.result.dynamicLibSuffix()});
+    return b.fmt("remoo_test_libretro{s}", .{target.result.dynamicLibSuffix()});
 }
 
 fn makeModule(

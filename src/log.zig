@@ -9,7 +9,7 @@ const default_roll_bytes: u64 = 5 * 1000 * 1000;
 pub const Reported = error{Reported};
 
 pub fn report(comptime scope: @EnumLiteral(), w: *Io.Writer, comptime fmt: []const u8, args: anytype) (Reported || Io.Writer.Error) {
-    try w.print("temui: " ++ fmt ++ "\n", args);
+    try w.print("remoo: " ++ fmt ++ "\n", args);
     std.log.scoped(scope).warn(fmt, args);
     return error.Reported;
 }
@@ -358,7 +358,7 @@ test "lines logged from several threads at once stay whole" {
 test "managed mode skips an existing name" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
-    (try tmp.dir.createFile(testing.io, "temui-20261123T224546Z-42.log", .{})).close(testing.io);
+    (try tmp.dir.createFile(testing.io, "remoo-20261123T224546Z-42.log", .{})).close(testing.io);
     var l: Logger = undefined;
     try l.openManaged(testing.allocator, testing.io, .info, .{ .dir = tmp.dir, .name = .{ .start = 1795473946, .pid = 42 } });
     defer l.close();

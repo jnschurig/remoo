@@ -1,6 +1,6 @@
 # 27 · Lua scripting API
 
-> Seed prompt for `/spec-and-dev docs/roadmap/27-lua-scripting-api.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/27-lua-scripting-api.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Lua scripts that run alongside a game: watch and change its memory, inject input, draw overlays, and react to events.
@@ -44,7 +44,7 @@ libretro has no callback for a memory access or an executed address. Scripts can
 
 ## Open questions for the cycle's interview
 - The config's C shim suits one call in and a tree out. Scripting needs many Zig functions callable from Lua: call the Lua API directly from Zig (every call inside a protected call, no cleanup held across one), or use a binding such as ziglua?
-- A `temui` module that scripts (and config) can query: terminal identity, version, the running ROM?
+- A `remoo` module that scripts (and config) can query: terminal identity, version, the running ROM?
 - One Lua state per script, or one shared?
-- How does a script talk to an outside program on the same machine? C modules are excluded, so LuaSocket is too: temui provides a socket itself, or the outside program uses the control protocol.
-- A mode in which temui refuses state loads, slow motion and memory writes, for tools that must rule out cheating?
+- How does a script talk to an outside program on the same machine? C modules are excluded, so LuaSocket is too: remoo provides a socket itself, or the outside program uses the control protocol.
+- A mode in which remoo refuses state loads, slow motion and memory writes, for tools that must rule out cheating?

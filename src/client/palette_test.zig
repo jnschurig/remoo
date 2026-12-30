@@ -62,11 +62,11 @@ const Bare = struct {
             env[n] = try gpa.printSentinel("{s}={s}", .{ name, root }, 0);
             n += 1;
         }
-        env[n] = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{b.in.path}, 0);
+        env[n] = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{b.in.path}, 0);
         n += 1;
         const args = try std.mem.concat(gpa, [:0]const u8, &.{ first, &.{ "--renderer", "ascii", "--no-audio", "--no-config", "--keyboard", "kitty", "--log-file", log_path } });
         defer gpa.free(args);
-        return pty.runTemui(gpa, .{ .args = args, .log_path = log_path, .env = &env, .cwd = cwd }, script);
+        return pty.runRemoo(gpa, .{ .args = args, .log_path = log_path, .env = &env, .cwd = cwd }, script);
     }
 };
 
@@ -101,7 +101,7 @@ fn after(log_text: []const u8, comptime mark: []const u8) ![]const u8 {
 
 const succeeded = " succeeded: ";
 
-test "palette: attach, detach and kill in bare temui, also from the message view, which closes" {
+test "palette: attach, detach and kill in bare remoo, also from the message view, which closes" {
     if (is_windows) return error.SkipZigTest;
     var b: Bare = .{ .in = try .init() };
     defer b.in.deinit();
@@ -303,7 +303,7 @@ test "palette: `play` and `attach` exit on detach and kill as they do from the q
     };
 }
 
-test "palette: a session spawned after `temui --saves.dir X` saves in X too" {
+test "palette: a session spawned after `remoo --saves.dir X` saves in X too" {
     if (is_windows) return error.SkipZigTest;
     var b: Bare = .{ .in = try .init() };
     defer b.in.deinit();

@@ -203,7 +203,7 @@ test "a player's client of a real session, from joining to the end of it" {
     try in.waitForNone();
 }
 
-const hello_start = "{\"id\":1,\"ok\":true,\"result\":{\"protocol\":1,\"temui\":\"9\",\"instance\":{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"playable\":true,\"protocol\":1,\"temui\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"},\"commands\":";
+const hello_start = "{\"id\":1,\"ok\":true,\"result\":{\"protocol\":1,\"remoo\":\"9\",\"instance\":{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"playable\":true,\"protocol\":1,\"remoo\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"},\"commands\":";
 const info_reply = "\"ok\":true,\"result\":{\"id\":\"abcdef\",\"name\":null,\"pid\":7,\"kind\":\"run\",\"detached\":true,\"rom\":\"/a\",\"core\":\"c\",\"system\":null,\"frame\":5,\"frame_limit\":null,\"progress\":null,\"paused\":true,\"covered\":false,\"speed\":2,\"fps\":50,\"uptime\":1,\"viewers\":0,\"you_attached\":false,\"persist\":null,\"spaces\":[],\"transports\":[]}}\n";
 
 test "a session without the player's commands is only watched" {

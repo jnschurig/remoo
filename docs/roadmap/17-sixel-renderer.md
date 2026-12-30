@@ -1,6 +1,6 @@
 # 17 · Sixel renderer
 
-> Seed prompt for `/spec-and-dev docs/roadmap/17-sixel-renderer.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/17-sixel-renderer.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Show real graphics in terminals that support sixel but not kitty graphics, such as Windows Terminal, foot and xterm.

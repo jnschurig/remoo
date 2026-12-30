@@ -38,7 +38,7 @@ test "sameAsCwd compares real paths" {
     try testing.expect(sameAsCwd(testing.io, cwd));
     const parent = Io.Dir.path.dirname(cwd) orelse return error.SkipZigTest;
     try testing.expect(!sameAsCwd(testing.io, parent));
-    try testing.expect(!sameAsCwd(testing.io, "/no/such/dir/for/temui"));
+    try testing.expect(!sameAsCwd(testing.io, "/no/such/dir/for/remoo"));
 }
 
 test "logicalWorkingDir keeps a symlink that PWD names, and ignores a wrong PWD" {

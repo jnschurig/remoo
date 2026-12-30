@@ -1,6 +1,6 @@
 const std = @import("std");
-const temui = @import("temui");
-const host = temui.host;
+const remoo = @import("remoo");
+const host = remoo.host;
 
 pub const Source = enum { scroll, sprites, noise, testcore };
 
@@ -153,7 +153,7 @@ pub const Loop = struct {
         l.* = undefined;
     }
 
-    pub fn frame(l: *const Loop, i: u64) temui.render.Renderer.Frame {
+    pub fn frame(l: *const Loop, i: u64) remoo.render.Renderer.Frame {
         return .{
             .width = l.width,
             .height = l.height,
@@ -215,7 +215,7 @@ test "test core loop: 256 frames of 256x224, consecutive frames differ" {
     var l = try Loop.initTestCore(gpa, testing.io, .{
         .core_path = opts.test_core_path,
         .rom_path = opts.testcore_rom,
-        .scratch_dir = temui.term.kitty_objects.defaultTmpDir(),
+        .scratch_dir = remoo.term.kitty_objects.defaultTmpDir(),
     });
     defer l.deinit(gpa);
     try testing.expectEqual(@as(u32, 256), l.width);

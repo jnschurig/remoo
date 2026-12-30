@@ -1,6 +1,6 @@
 # 25 · Persistence
 
-> Seed prompt for `/spec-and-dev docs/roadmap/25-persistence.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/25-persistence.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Game saves survive restarts, save states work, and quitting a game doesn't lose your place.

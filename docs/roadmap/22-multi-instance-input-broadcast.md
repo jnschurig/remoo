@@ -1,6 +1,6 @@
 # 22 · Multi-instance input broadcast
 
-> Seed prompt for `/spec-and-dev docs/roadmap/22-multi-instance-input-broadcast.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/22-multi-instance-input-broadcast.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Game mode can attach to N selected instances and send each input to all of them at once.
@@ -8,7 +8,7 @@ Game mode can attach to N selected instances and send each input to all of them 
 ## Context
 - D15 — game mode targets one instance by default; this item adds groups.
 - D6 — inputs are frame-numbered over the control protocol.
-- D5 — temui shows one instance per pane, so a group's instances are in other panes or not shown at all.
+- D5 — remoo shows one instance per pane, so a group's instances are in other panes or not shown at all.
 - Builds on the session list (item 14) and the viewer's input forwarding (item 13).
 
 ## In scope
@@ -18,7 +18,7 @@ Game mode can attach to N selected instances and send each input to all of them 
 - Protocol support for group input if a new command is needed.
 
 ## Out of scope
-- Different inputs per instance (scripting handles that via `temui input <session>`).
+- Different inputs per instance (scripting handles that via `remoo input <session>`).
 - Groups across machines.
 
 ## Acceptance sketch

@@ -206,7 +206,7 @@ pub const PersistError = error{
     OutOfMemory,
 };
 
-pub const persist_env = "TEMUI_PERSIST";
+pub const persist_env = "REMOO_PERSIST";
 
 pub fn persistFailedText(err: PersistError) ?[]const u8 {
     return switch (err) {
@@ -298,7 +298,7 @@ test "the system comes from --core, then the extension, else other" {
     try testing.expectEqual(System.gbc, System.forRom("/r/Game.gbc", "gambatte"));
     try testing.expectEqual(System.gb, System.forRom("/r/Game.bin", "gambatte"));
     try testing.expectEqual(System.snes, System.forRom("/r/Game.gb", "snes"));
-    try testing.expectEqual(System.other, System.forRom("/r/testcore.rom", "/x/temui_test_libretro.so"));
+    try testing.expectEqual(System.other, System.forRom("/r/testcore.rom", "/x/remoo_test_libretro.so"));
     try testing.expectEqual(@as(?System, null), System.place("/r/testcore.rom", ""));
 }
 
@@ -382,7 +382,7 @@ test "a headless run's save directory: a name, a directory, the flag over the en
     const Case = struct {
         flag: ?[]const u8 = null,
         env: ?[]const u8 = null,
-        save_dir: ?[]const u8 = "/data/temui",
+        save_dir: ?[]const u8 = "/data/remoo",
         home: ?[]const u8 = "/home/u",
         os: std.Target.Os.Tag = .linux,
         want: PersistError!?[]const u8,
@@ -391,16 +391,16 @@ test "a headless run's save directory: a name, a directory, the flag over the en
     for ([_]Case{
         .{ .want = null },
         .{ .env = "", .want = null },
-        .{ .flag = "bot-1", .want = "/data/temui/runs/bot-1" },
-        .{ .env = "bot_2", .want = "/data/temui/runs/bot_2" },
-        .{ .flag = "a", .env = "b", .want = "/data/temui/runs/a" },
+        .{ .flag = "bot-1", .want = "/data/remoo/runs/bot-1" },
+        .{ .env = "bot_2", .want = "/data/remoo/runs/bot_2" },
+        .{ .flag = "a", .env = "b", .want = "/data/remoo/runs/a" },
         .{ .flag = "/x/y/", .env = "b", .want = "/x/y" },
         .{ .flag = "~/runs/t", .want = "/home/u/runs/t" },
         .{ .flag = "/x", .save_dir = null, .want = "/x" },
-        .{ .flag = long, .want = "/data/temui/runs/" ++ long },
+        .{ .flag = long, .want = "/data/remoo/runs/" ++ long },
         .{ .flag = "C:\\runs\\t", .os = .windows, .want = "C:\\runs\\t" },
         .{ .flag = "~/t", .home = "C:\\u", .os = .windows, .want = "C:\\u\\t" },
-        .{ .flag = "t", .save_dir = "C:\\d\\temui", .os = .windows, .want = "C:\\d\\temui\\runs\\t" },
+        .{ .flag = "t", .save_dir = "C:\\d\\remoo", .os = .windows, .want = "C:\\d\\remoo\\runs\\t" },
         .{ .flag = "", .env = "b", .want = error.BadPersistName },
         .{ .flag = "Bot", .want = error.BadPersistName },
         .{ .flag = "..", .want = error.BadPersistName },

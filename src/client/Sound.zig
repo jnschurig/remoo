@@ -542,7 +542,7 @@ fn summaryText(s: *const Sound, buf: []u8) ![]const u8 {
     return w.buffered();
 }
 
-const hello = "{\"id\":1,\"ok\":true,\"result\":{\"protocol\":1,\"temui\":\"9\",\"instance\":{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"playable\":true,\"protocol\":1,\"temui\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"},\"commands\":[\"hello\",\"info\",\"join\",\"leave\",\"set_mode\",\"hold\",\"panel\",\"listen\"]}}\n";
+const hello = "{\"id\":1,\"ok\":true,\"result\":{\"protocol\":1,\"remoo\":\"9\",\"instance\":{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"playable\":true,\"protocol\":1,\"remoo\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"},\"commands\":[\"hello\",\"info\",\"join\",\"leave\",\"set_mode\",\"hold\",\"panel\",\"listen\"]}}\n";
 
 fn noDevice(_: Allocator, _: Output.Config, why: *Output.Reason) error{ NoAudio, OutOfMemory }!*Output {
     why.* = .{ .bad_rate = 0 };

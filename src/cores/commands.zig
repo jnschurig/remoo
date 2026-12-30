@@ -25,7 +25,7 @@ pub const Flags = struct {
 
 fn resolveName(ctx: *const Context, name: []const u8) !?catalog.Resolved {
     return catalog.resolveArg(name) catch {
-        try ctx.err.print("temui: '{f}' is not a system (" ++ catalog.systems_text ++ ") or a core name (" ++ catalog.core_name_rule ++ ")\n", .{text.sanitized(name)});
+        try ctx.err.print("remoo: '{f}' is not a system (" ++ catalog.systems_text ++ ") or a core name (" ++ catalog.core_name_rule ++ ")\n", .{text.sanitized(name)});
         log.warn("not a system or core name: '{f}'", .{text.sanitized(name)});
         return null;
     };
@@ -43,7 +43,7 @@ pub fn list(ctx: *const Context) !u8 {
 
     const names: []const []u8 = if (ctx.store()) |s| try s.list(arena) else &.{};
     if (names.len == 0) {
-        try ctx.out.writeAll("No cores installed. To install one: temui core install snes\n");
+        try ctx.out.writeAll("No cores installed. To install one: remoo core install snes\n");
         return 0;
     }
 
@@ -118,11 +118,11 @@ pub fn remove(ctx: *const Context, names: []const []const u8) !u8 {
             switch (err) {
                 error.NotInstalled => try notInstalled(ctx, r.core),
                 error.InUse => {
-                    try ctx.err.print("temui: cannot remove {s}: a running temui is using it\n", .{r.core});
+                    try ctx.err.print("remoo: cannot remove {s}: a running remoo is using it\n", .{r.core});
                     log.warn("remove {s}: in use", .{r.core});
                 },
                 else => {
-                    try ctx.err.print("temui: cannot remove {s}: {t}\n", .{ r.core, err });
+                    try ctx.err.print("remoo: cannot remove {s}: {t}\n", .{ r.core, err });
                     log.warn("remove {s}: {t}", .{ r.core, err });
                 },
             }
@@ -135,7 +135,7 @@ pub fn remove(ctx: *const Context, names: []const []const u8) !u8 {
 }
 
 fn notInstalled(ctx: *const Context, core: []const u8) !void {
-    try ctx.err.print("temui: {s} is not installed\n", .{core});
+    try ctx.err.print("remoo: {s} is not installed\n", .{core});
     log.warn("{s} is not installed", .{core});
 }
 
@@ -152,12 +152,12 @@ const Run = struct {
 
     fn begin(ctx: *const Context) !?Store {
         if (ctx.source.platform.buildbotDir() == null) {
-            try ctx.err.print("temui: {s}\n", .{windows_aarch64_msg});
+            try ctx.err.print("remoo: {s}\n", .{windows_aarch64_msg});
             log.warn("{s}", .{windows_aarch64_msg});
             return null;
         }
         const s = ctx.store() orelse {
-            try ctx.err.writeAll("temui: no cores directory\n");
+            try ctx.err.writeAll("remoo: no cores directory\n");
             log.warn("no cores directory", .{});
             return null;
         };
@@ -176,7 +176,7 @@ const Run = struct {
                     error.Reported => {},
                     error.OutOfMemory, error.WriteFailed, error.Canceled => return err,
                     else => {
-                        try r.ctx.err.print("temui: {f}: {t}\n", .{ text.sanitized(name), err });
+                        try r.ctx.err.print("remoo: {f}: {t}\n", .{ text.sanitized(name), err });
                         log.warn("{f}: {t}", .{ text.sanitized(name), err });
                     },
                 }
@@ -277,7 +277,7 @@ fn download(r: *Run, core: []const u8, system: ?catalog.System, lib_name: []cons
     if (res.status == .not_found) {
         const alt: ?[]const u8 = if (system) |sys| sys.alternative() else null;
         if (alt != null and !std.mem.eql(u8, alt.?, core))
-            return log_mod.report(.cores, ctx.err, "{s} is not available for {s} on the buildbot; try: temui core install {s}", .{ core, ctx.source.platform.name(), alt.? });
+            return log_mod.report(.cores, ctx.err, "{s} is not available for {s} on the buildbot; try: remoo core install {s}", .{ core, ctx.source.platform.name(), alt.? });
         return log_mod.report(.cores, ctx.err, "{s} is not available for {s} on the buildbot", .{ core, ctx.source.platform.name() });
     }
     fw.interface.flush() catch return fw.err.?;
@@ -313,7 +313,7 @@ fn trust(r: *Run, core: []const u8, lib_name: []const u8, lib: UntrustedLib, las
     if (!ctx.source.platform.signed()) {
         if (!r.unsigned_note_shown) {
             r.unsigned_note_shown = true;
-            try ctx.err.print("temui: note: {s}\n", .{macos_note});
+            try ctx.err.print("remoo: note: {s}\n", .{macos_note});
             log.info("{s}", .{macos_note});
         }
         return unsigned;
@@ -424,9 +424,9 @@ fn installOne(r: *Run, name: []const u8) anyerror!void {
                 log.info("{s} is already installed", .{core});
                 return;
             },
-            .modified => return log_mod.report(.cores, ctx.err, "{s} was modified since it was pinned (its sha256 no longer matches); run: temui core update {s}", .{ core, core }),
-            .missing => return log_mod.report(.cores, ctx.err, "{s} has a pin record but no library; run: temui core update {s}", .{ core, core }),
-            .broken => return log_mod.report(.cores, ctx.err, "{s} has a broken pin record; run: temui core update {s} (or temui core remove {s})", .{ core, core, core }),
+            .modified => return log_mod.report(.cores, ctx.err, "{s} was modified since it was pinned (its sha256 no longer matches); run: remoo core update {s}", .{ core, core }),
+            .missing => return log_mod.report(.cores, ctx.err, "{s} has a pin record but no library; run: remoo core update {s}", .{ core, core }),
+            .broken => return log_mod.report(.cores, ctx.err, "{s} has a broken pin record; run: remoo core update {s} (or remoo core remove {s})", .{ core, core, core }),
         }
     } else |err| switch (err) {
         error.NotInstalled => {},
@@ -442,7 +442,7 @@ fn installOne(r: *Run, name: []const u8) anyerror!void {
 fn commit(r: *Run, core: []const u8, f: *Fetched) !void {
     const ctx = r.ctx;
     f.lib.commit() catch |err| return switch (err) {
-        error.InUse => log_mod.report(.cores, ctx.err, "cannot replace {s}: a running temui is using {s}", .{ core, core }),
+        error.InUse => log_mod.report(.cores, ctx.err, "cannot replace {s}: a running remoo is using {s}", .{ core, core }),
         else => err,
     };
     f.committed = true;
@@ -503,7 +503,7 @@ pub fn update(ctx: *const Context, names: []const []const u8, flags: Flags) !u8 
     defer arena_state.deinit();
     const targets: []const []const u8 = if (names.len > 0) names else try s.list(arena_state.allocator());
     if (targets.len == 0) {
-        try ctx.out.writeAll("No cores installed. To install one: temui core install snes\n");
+        try ctx.out.writeAll("No cores installed. To install one: remoo core install snes\n");
         return 0;
     }
     var fetcher: Fetcher = undefined;
@@ -521,7 +521,7 @@ fn updateOne(r: *Run, name: []const u8) anyerror!void {
     const res = try resolveName(ctx, name) orelse return error.Reported;
     const core = res.core;
     const c = r.store.check(gpa, core) catch |err| switch (err) {
-        error.NotInstalled => return log_mod.report(.cores, ctx.err, "{s} is not installed; run: temui core install {s}", .{ core, core }),
+        error.NotInstalled => return log_mod.report(.cores, ctx.err, "{s} is not installed; run: remoo core install {s}", .{ core, core }),
         else => return err,
     };
     defer c.deinit();
@@ -529,7 +529,7 @@ fn updateOne(r: *Run, name: []const u8) anyerror!void {
 
     if (r.flags.check) {
         if (c.status != .ok) {
-            try ctx.out.print("{s}: {s}; temui core update {s} would reinstall it\n", .{ core, c.status.label(), core });
+            try ctx.out.print("{s}: {s}; remoo core update {s} would reinstall it\n", .{ core, c.status.label(), core });
             r.available = true;
             return;
         }

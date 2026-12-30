@@ -326,7 +326,7 @@ pub fn loadFailedReason(err: LoadError) []const u8 {
     return switch (err) {
         error.Empty => "there is no such file",
         error.Unsupported => "this core doesn't support save states",
-        error.BadHeader => "not a temui save state",
+        error.BadHeader => "not a remoo save state",
         error.Truncated => "the file is cut short",
         error.OtherRom => "from a different ROM",
         error.OtherCore => "from a different core",
@@ -635,7 +635,7 @@ test "the notices for saves and loads" {
     try testing.expectEqualStrings("slot 4 is empty", loadFailedText(&buf, .{ .which = .{ .slot = 4 } }, error.Empty));
     try testing.expectEqualStrings("no quick save", loadFailedText(&buf, .{ .which = .quick }, error.Empty));
     try testing.expectEqualStrings("Can't load the quick save: from a different ROM", loadFailedText(&buf, .{ .which = .quick }, error.OtherRom));
-    try testing.expectEqualStrings("Can't load slot 2: not a temui save state", loadFailedText(&buf, .{ .which = .{ .slot = 2 } }, error.BadHeader));
+    try testing.expectEqualStrings("Can't load slot 2: not a remoo save state", loadFailedText(&buf, .{ .which = .{ .slot = 2 } }, error.BadHeader));
     try testing.expectEqualStrings("Can't save: this core doesn't support save states", saveFailedText(&buf, .{ .which = .quick }, error.Unsupported));
 }
 

@@ -232,7 +232,7 @@ pub fn play(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *
     return last.finish(gpa, io, dir.dir, stderr);
 }
 
-pub fn temui(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *const cli.Options, cores_path: ?[]const u8, logging: launch.Log, stderr: *Io.Writer, diag: *host.Diagnostic) !u8 {
+pub fn remoo(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *const cli.Options, cores_path: ?[]const u8, logging: launch.Log, stderr: *Io.Writer, diag: *host.Diagnostic) !u8 {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -274,8 +274,8 @@ pub fn temui(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: 
             return err;
         }
         const msg = if (diag.len > 0) diag.message() else @errorName(err);
-        log.err("temui failed: {s}; a directory read is still running: exiting without waiting for it", .{msg});
-        try stderr.print("temui: {s}\n", .{msg});
+        log.err("remoo failed: {s}; a directory read is still running: exiting without waiting for it", .{msg});
+        try stderr.print("remoo: {s}\n", .{msg});
         exitNow(&roms, stderr, 1);
     };
     closeStore(&store);
@@ -313,7 +313,7 @@ fn shownWithRoms(
     const b = &opts.browse;
     const face: Face = .{ .overlay = b.overlay, .audio = b.audio, .keyboard = b.keyboard, .tuning = &b.tuning };
     var term: Terminal = undefined;
-    try term.enter(arena, io, env, terminalOptions(opts, face, "temui"), diag);
+    try term.enter(arena, io, env, terminalOptions(opts, face, "remoo"), diag);
     defer term.leave();
     try term.armWatchdog(diag);
     var a: App = undefined;
@@ -417,7 +417,7 @@ fn openRuntimeDir(arena: Allocator, io: Io, env: *const std.process.Environ.Map,
         .ok => |d| return d,
         .err => |f| {
             log.err("no runtime directory: {f}", .{f});
-            try stderr.print("temui: {f}\n", .{f});
+            try stderr.print("remoo: {f}\n", .{f});
             return null;
         },
     }
@@ -438,15 +438,15 @@ fn told(arena: Allocator, io: Io, closed: Closed, meta: *const registry.Metadata
         .ended => |end| ended: {
             const ending: Ending = .{ .meta = meta, .end = end, .log_path = try logging.ofSession(arena, io, meta.pid) };
             if (ending.code() == 0) log.info("{f}", .{ending}) else log.err("{f}", .{ending});
-            break :ended .{ .code = ending.code(), .text = try arena.print("temui: {f}\n", .{ending}) };
+            break :ended .{ .code = ending.code(), .text = try arena.print("remoo: {f}\n", .{ending}) };
         },
         .as_asked, .terminal_gone, .not_started => .{},
-        .detached => .{ .text = try arena.print("temui: detached from session {f}; it keeps running\n", .{which}) },
-        .others_stay => |n| .{ .text = try arena.print("temui: session {f} keeps running: {d} other client{s} it\n", .{ which, n, if (n == 1) " shows" else "s show" }) },
-        .still_saving => .{ .text = try arena.print("temui: session {f} is still saving\n", .{which}) },
-        .stopped => .{ .code = 1, .text = try arena.print("temui: session {f} didn't answer, so it was stopped; what it hadn't saved is lost\n", .{which}) },
-        .told_to_stop => .{ .code = 1, .text = try arena.print("temui: session {f} hasn't answered; it was told to stop\n", .{which}) },
-        .unanswered => .{ .code = 1, .text = try arena.print("temui: session {f} hasn't answered, so it may still be running\n", .{which}) },
+        .detached => .{ .text = try arena.print("remoo: detached from session {f}; it keeps running\n", .{which}) },
+        .others_stay => |n| .{ .text = try arena.print("remoo: session {f} keeps running: {d} other client{s} it\n", .{ which, n, if (n == 1) " shows" else "s show" }) },
+        .still_saving => .{ .text = try arena.print("remoo: session {f} is still saving\n", .{which}) },
+        .stopped => .{ .code = 1, .text = try arena.print("remoo: session {f} didn't answer, so it was stopped; what it hadn't saved is lost\n", .{which}) },
+        .told_to_stop => .{ .code = 1, .text = try arena.print("remoo: session {f} hasn't answered; it was told to stop\n", .{which}) },
+        .unanswered => .{ .code = 1, .text = try arena.print("remoo: session {f} hasn't answered, so it may still be running\n", .{which}) },
     };
 }
 
@@ -626,7 +626,7 @@ fn goesOn(a: *App, closed: Closed) !bool {
     } else if (pid != null) a.logging.nth += 1;
     const now = a.clock.now();
     const switching = a.next != null and a.next.? == .attach and closed == .detached;
-    const ended = if (said.text.len > 0) std.mem.trim(u8, said.text["temui: ".len..], "\n") else null;
+    const ended = if (said.text.len > 0) std.mem.trim(u8, said.text["remoo: ".len..], "\n") else null;
     const doing = if (a.player.commands.doing) |known| known.name else null;
     if (doing != null and a.next == null) {
         const kills = doing.? == .control;
@@ -1241,7 +1241,7 @@ const Ending = struct {
             },
             .garbled => try w.print("session {f} sent something that isn't the protocol", .{which}),
             .busy => try w.print("session {f} has as many clients as it takes", .{which}),
-            .other_protocol => try w.print("session {f} (temui {f}) speaks another protocol than this temui: {d}, not {d}", .{ which, text.escaped(e.meta.temui), e.meta.protocol, proto.version }),
+            .other_protocol => try w.print("session {f} (remoo {f}) speaks another protocol than this remoo: {d}, not {d}", .{ which, text.escaped(e.meta.remoo), e.meta.protocol, proto.version }),
             .unresponsive => try w.print("session {f} didn't answer within {d} s", .{ which, connect_timeout_s }),
             .refused => try w.print("session {f} takes no more clients: it is ending", .{which}),
             .cant_connect => |err| switch (err) {
@@ -1273,7 +1273,7 @@ const testcore = @import("testcore_spec");
 const rom = @import("test_options").testcore_rom;
 
 test "how a session's end is told, and the exit code" {
-    const meta: registry.Metadata = .{ .id = "abcdef", .name = "bot", .pid = 1, .kind = .run, .protocol = 2, .temui = "9.1", .rom = "", .core = "", .started = 0, .socket = "" };
+    const meta: registry.Metadata = .{ .id = "abcdef", .name = "bot", .pid = 1, .kind = .run, .protocol = 2, .remoo = "9.1", .rom = "", .core = "", .started = 0, .socket = "" };
     const cases = [_]struct { Link.End, u8, []const u8 }{
         .{ .{ .exit = .{ .reason = .frame_limit, .frame = 600 } }, 0, "session abcdef (bot) ended at frame 600: it has run all its frames" },
         .{ .{ .exit = .{ .reason = .kill, .frame = 7 } }, 0, "session abcdef (bot) ended at frame 7: it was killed" },
@@ -1283,7 +1283,7 @@ test "how a session's end is told, and the exit code" {
         .{ .lost, 1, "session abcdef (bot) is gone: it crashed, or was killed" },
         .{ .garbled, 1, "session abcdef (bot) sent something that isn't the protocol" },
         .{ .busy, 1, "session abcdef (bot) has as many clients as it takes" },
-        .{ .other_protocol, 1, "session abcdef (bot) (temui 9.1) speaks another protocol than this temui: 2, not 1" },
+        .{ .other_protocol, 1, "session abcdef (bot) (remoo 9.1) speaks another protocol than this remoo: 2, not 1" },
         .{ .unresponsive, 1, "session abcdef (bot) didn't answer within 5 s" },
         .{ .refused, 1, "session abcdef (bot) takes no more clients: it is ending" },
         .{ .{ .cant_connect = error.ConnectionRefused }, 1, "session abcdef (bot) has ended" },
@@ -1301,10 +1301,10 @@ test "attach: a session that isn't there, and no terminal" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    try in.expectRun(&.{ "attach", "nope" }, 1, "", "temui: no session 'nope': none are running\n");
+    try in.expectRun(&.{ "attach", "nope" }, 1, "", "remoo: no session 'nope': none are running\n");
     const id = try in.start(&.{ "--paused", "--rom", rom });
-    try in.expectRun(&.{ "attach", "nope" }, 1, "", &("temui: no session 'nope'; running: ".* ++ id));
-    try in.expectRun(&.{ "attach", &id }, 1, "", "temui: attach needs a terminal on stdin and stdout\n");
+    try in.expectRun(&.{ "attach", "nope" }, 1, "", &("remoo: no session 'nope'; running: ".* ++ id));
+    try in.expectRun(&.{ "attach", &id }, 1, "", "remoo: attach needs a terminal on stdin and stdout\n");
 }
 
 const Order = struct {
@@ -1411,7 +1411,7 @@ test "attach: detaching and attaching again keep the frame, pause, speed and mod
             .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
         });
         defer a.deinit();
-        try a.expectEnd(0, "temui: detached from session ");
+        try a.expectEnd(0, "remoo: detached from session ");
     }
     const running = try info(&in, &id);
     try testing.expect(!running.paused);
@@ -1427,7 +1427,7 @@ test "attach: detaching and attaching again keep the frame, pause, speed and mod
             .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
         });
         defer a.deinit();
-        try a.expectEnd(0, "temui: detached from session ");
+        try a.expectEnd(0, "remoo: detached from session ");
     }
     const stopped = try info(&in, &id);
     try testing.expect(stopped.paused and stopped.frame > running.frame);
@@ -1573,7 +1573,7 @@ const Hang = struct {
         try h.in.expectCommand(&.{"resume"}, 0, "");
         const d: Deadline = .start(testing.io, "the core to hang");
         while (true) : (try d.tick()) {
-            const session_log = try h.in.tmp.dir.readFileAlloc(testing.io, "temui.log", testing.allocator, .limited(4 << 20));
+            const session_log = try h.in.tmp.dir.readFileAlloc(testing.io, "remoo.log", testing.allocator, .limited(4 << 20));
             defer testing.allocator.free(session_log);
             if (std.mem.find(u8, session_log, "hanging after 30 frames") != null) return;
         }
@@ -1661,7 +1661,7 @@ test "attach: a key reaches a playable core, and none reaches a watch-only one" 
         };
         var a: Attached = try .runWith(&in, &id, .{ .extra = quiet_kitty, .env = &.{"COLORTERM=truecolor"} }, leave_by);
         defer a.deinit();
-        try a.expectEnd(0, "temui: detached from session ");
+        try a.expectEnd(0, "remoo: detached from session ");
         try testing.expectEqual(playable, std.mem.find(u8, a.r.out.items, flash) != null);
         if (!playable) {
             try testing.expect(std.mem.find(u8, a.r.out.items, "watching") != null);
@@ -1692,7 +1692,7 @@ test "attach: a panel is drawn over the game's picture, and the picture comes ba
         .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
     });
     defer a.deinit();
-    try a.expectEnd(0, "temui: detached from session ");
+    try a.expectEnd(0, "remoo: detached from session ");
     const out = a.r.out.items;
     const named = std.mem.find(u8, out, "Name: bo").?;
     const status = std.mem.findPos(u8, out, named, "STATES").?;
@@ -1772,7 +1772,7 @@ test "attach: SRAM is exported, changed and imported from the menus; Esc at each
         .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
     });
     defer a.deinit();
-    try a.expectEnd(0, "temui: detached from session ");
+    try a.expectEnd(0, "remoo: detached from session ");
     try SramCount.do(&imported);
     const file = try in.tmp.dir.readFileAlloc(testing.io, "saves/saves/other/copy", testing.allocator, .limited(1 << 20));
     defer testing.allocator.free(file);

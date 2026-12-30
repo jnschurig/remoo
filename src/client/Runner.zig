@@ -307,7 +307,7 @@ fn addPlain(w: *Io.Writer, said: []const u8) Io.Writer.Error!void {
     while (lines.next()) |with_return| {
         const line = std.mem.trimEnd(u8, with_return, "\r");
         if (std.mem.eql(u8, line, cli.try_help)) continue;
-        try w.print("{s}\n", .{std.mem.cutPrefix(u8, line, "temui: ") orelse line});
+        try w.print("{s}\n", .{std.mem.cutPrefix(u8, line, "remoo: ") orelse line});
     }
 }
 
@@ -547,7 +547,7 @@ test "spawn starts a session, and says why it can't" {
     defer environ.deinit();
     var r: Runner = .init(testing.allocator, testing.io, in.env());
     defer r.deinit();
-    r.spawning = .{ .exe = test_options.temui_exe, .environ = &environ };
+    r.spawning = .{ .exe = test_options.remoo_exe, .environ = &environ };
     const own: cli.Options = .{ .no_config = true };
     const core = try testing.allocator.dupeSentinel(u8, test_options.test_core_path, 0);
     defer testing.allocator.free(core);
@@ -587,7 +587,7 @@ fn expectSpawn(own: []const [:0]const u8, given: []const [:0]const u8, expected:
     for (expected, got) |e, g| try testing.expectEqualStrings(e, g);
 }
 
-test "spawnArgs: passes on what this temui was started with, unless it is given" {
+test "spawnArgs: passes on what this remoo was started with, unless it is given" {
     try expectSpawn(&.{}, &.{ "--rom", "g" }, &.{ "spawn", "--rom", "g" });
     const own = [_][:0]const u8{ "--saves.dir", "/s", "--saves.resume=false", "--cores.buildbot_url", "http://x", "-v", "--config", "c.lua", "--audio.volume", "5", "--speed", "2" };
     try expectSpawn(&own, &.{ "--rom", "g" }, &.{ "spawn", "--config", "c.lua", "--saves.dir", "/s", "--cores.buildbot_url", "http://x", "--log.level", "debug", "--rom", "g" });
@@ -606,7 +606,7 @@ test "spawnArgs: mistakes" {
         .{ &.{}, "spawn requires '--rom'" },
         .{ &.{ "--rom", "g", "--help" }, "'--help' is only for the command line" },
         .{ &.{ "--rom", "g", "-v" }, "'--verbose' is only for the command line" },
-        .{ &.{ "--rom", "g", "--overlay" }, "option '--overlay' is only valid with 'play', 'attach' or bare 'temui'" },
+        .{ &.{ "--rom", "g", "--overlay" }, "option '--overlay' is only valid with 'play', 'attach' or bare 'remoo'" },
         .{ &.{ "--rom", "g", "bot" }, "unexpected argument 'bot'" },
     }) |c| {
         const got = try spawnArgs(arena.allocator(), c[0], &.{});
@@ -620,7 +620,7 @@ test "spawnArgs: mistakes" {
 test "what the command line says, without what only fits there" {
     var out: Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try addPlain(&out.writer, "temui: warning: x\r\nplain\ntemui: no\n" ++ cli.try_help ++ "\n");
+    try addPlain(&out.writer, "remoo: warning: x\r\nplain\nremoo: no\n" ++ cli.try_help ++ "\n");
     try testing.expectEqualStrings("warning: x\nplain\nno\n", out.written());
     out.clearRetainingCapacity();
     try addPlain(&out.writer, "");

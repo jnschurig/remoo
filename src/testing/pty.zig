@@ -5,7 +5,7 @@ const posix = std.posix;
 const testing = std.testing;
 const Instances = @import("Instances.zig");
 
-const runtime_var = "TEMUI_RUNTIME_DIR=";
+const runtime_var = "REMOO_RUNTIME_DIR=";
 
 const glibc_2_28_pty = struct {
     extern "c" fn posix_openpt(flags: c_int) c_int;
@@ -103,7 +103,7 @@ const PreparedChild = struct {
 };
 
 fn prepareChild(gpa: std.mem.Allocator, spawn: Spawn) !PreparedChild {
-    const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, @import("test_options").temui_exe, gpa);
+    const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, @import("test_options").remoo_exe, gpa);
     errdefer gpa.free(exe);
     var p: PreparedChild = .{ .exe = exe, .argv = @splat(null), .envp = @splat(null), .cwd = spawn.cwd, .own_runtime = null };
     std.debug.assert(spawn.args.len + 1 < p.argv.len);
@@ -142,7 +142,7 @@ fn forkChild(child: *const PreparedChild, pty: ChildPty) error{ForkFailed}!c.pid
     c._exit(122);
 }
 
-pub fn runTemui(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run {
+pub fn runRemoo(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run {
     var child = try prepareChild(gpa, spawn);
     defer child.deinit(gpa);
 
@@ -274,7 +274,7 @@ pub fn runTemui(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
     if (child.own_runtime) |*own| own.instances.waitForNone() catch |err| {
         const l: Logs = try .read(gpa, spawn.log_path);
         defer l.deinit(gpa);
-        std.debug.print("temui left a session behind; log:\n{s}\nsession's log:\n{s}\n", .{ l.texts[0], l.texts[1] });
+        std.debug.print("remoo left a session behind; log:\n{s}\nsession's log:\n{s}\n", .{ l.texts[0], l.texts[1] });
         return err;
     };
     const logs: Logs = try .read(gpa, spawn.log_path);

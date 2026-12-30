@@ -31,7 +31,7 @@ const Tree = struct {
         try tmp.dir.createDirPath(io, "home");
         try tmp.dir.createDirPath(io, "state");
         for ([_][]const u8{ "roms/beta/inner.sfc", "roms/mario.nes", "roms/zelda.sfc", "roms/readme.txt" }) |f|
-            try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "temui smoke test rom\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "remoo smoke test rom\n" });
         const root = try tmp.dir.realPathFileAlloc(io, ".", gpa);
         errdefer gpa.free(root);
         var in: Instances = try .init();
@@ -41,13 +41,13 @@ const Tree = struct {
             .in = in,
             .root = root,
             .roms = try std.Io.Dir.path.joinZ(gpa, &.{ root, "roms" }),
-            .log_path = try std.Io.Dir.path.joinZ(gpa, &.{ root, "temui.log" }),
+            .log_path = try std.Io.Dir.path.joinZ(gpa, &.{ root, "remoo.log" }),
             .env = .{
                 try gpa.printSentinel("HOME={s}/home", .{root}, 0),
                 try gpa.printSentinel("XDG_STATE_HOME={s}/state", .{root}, 0),
                 try gpa.printSentinel("PWD={s}/roms", .{root}, 0),
                 try gpa.printSentinel("XDG_CONFIG_HOME={s}/config", .{root}, 0),
-                try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0),
+                try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0),
             },
         };
     }
@@ -108,7 +108,7 @@ const Tree = struct {
         @memcpy(args[0..extra.len], extra);
         @memcpy(args[extra.len..][0..base.len], &base);
         const env = [_][:0]const u8{ t.env[0], t.env[1], t.env[2], t.env[3], t.env[4], t.stall };
-        return pty.runTemui(gpa, .{ .args = args[0 .. extra.len + base.len], .log_path = t.log_path, .env = &env, .cwd = t.roms }, script);
+        return pty.runRemoo(gpa, .{ .args = args[0 .. extra.len + base.len], .log_path = t.log_path, .env = &env, .cwd = t.roms }, script);
     }
 
     fn runWithCore(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {
@@ -459,7 +459,7 @@ test "browser: a draw that fails because the terminal is gone, before any SIGHUP
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
-        .{ .bytes = "", .log = "temui test core: stalling after 30 frames", .hangup = .without_sighup },
+        .{ .bytes = "", .log = "remoo test core: stalling after 30 frames", .hangup = .without_sighup },
     });
     defer r.deinit(gpa);
     try t.in.waitForNone();

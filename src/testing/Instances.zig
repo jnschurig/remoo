@@ -30,13 +30,13 @@ pub fn deinit(in: *Instances) void {
 }
 
 pub fn env(in: *const Instances) dirs.Env {
-    return .{ .temui_runtime_dir = in.path };
+    return .{ .remoo_runtime_dir = in.path };
 }
 
 pub fn environ(in: *const Instances) !std.process.Environ.Map {
     var map: std.process.Environ.Map = .init(testing.allocator);
     errdefer map.deinit();
-    try map.put("TEMUI_RUNTIME_DIR", in.path);
+    try map.put("REMOO_RUNTIME_DIR", in.path);
     if (is_windows) {
         const root = try testing.environ.getAlloc(testing.allocator, "SystemRoot");
         defer testing.allocator.free(root);
@@ -139,7 +139,7 @@ fn hasFiles(in: *const Instances, how: enum { named, silent }) !bool {
     return false;
 }
 
-const log_name = "temui.log";
+const log_name = "remoo.log";
 
 const Command = struct {
     argv: std.ArrayList([]const u8) = .empty,
@@ -154,7 +154,7 @@ const Command = struct {
             .log_path = try Io.Dir.path.join(gpa, &.{ Io.Dir.path.dirname(in.path).?, log_name }),
         };
         errdefer c.deinit();
-        try c.argv.append(gpa, o.temui_exe);
+        try c.argv.append(gpa, o.remoo_exe);
         try c.argv.appendSlice(gpa, args);
         const drives = std.mem.eql(u8, args[0], "ls") or std.meta.stringToEnum(command.Name, args[0]) != null;
         const attaches = std.mem.eql(u8, args[0], "attach");

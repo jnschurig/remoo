@@ -27,13 +27,13 @@ pub fn one(arena: Allocator, entries: []const registry.Entry, ref: []const u8, w
     switch (try registry.resolve(arena, entries, ref)) {
         .one => |e| return e,
         .many => |many| {
-            try stderr.print("temui: '{f}' could be ", .{named});
+            try stderr.print("remoo: '{f}' could be ", .{named});
             for (many, 0..) |e, i| try stderr.print("{s}{f}", .{ if (i > 0) " or " else "", Which{ .meta = &e.meta } });
         },
         .none => if (entries.len == 0) {
-            try stderr.print("temui: no {s} '{f}': none are running", .{ what, named });
+            try stderr.print("remoo: no {s} '{f}': none are running", .{ what, named });
         } else {
-            try stderr.print("temui: no {s} '{f}'; running: ", .{ what, named });
+            try stderr.print("remoo: no {s} '{f}'; running: ", .{ what, named });
             for (entries, 0..) |*e, i| try stderr.print("{s}{f}", .{ if (i > 0) ", " else "", Which{ .meta = &e.meta } });
         },
     }
@@ -45,7 +45,7 @@ test "one: found, unknown and ambiguous" {
     const testing = std.testing;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const meta: registry.Metadata = .{ .id = "abcdef", .name = "bot", .pid = 1, .kind = .run, .protocol = 1, .temui = "", .rom = "", .core = "", .started = 0, .socket = "" };
+    const meta: registry.Metadata = .{ .id = "abcdef", .name = "bot", .pid = 1, .kind = .run, .protocol = 1, .remoo = "", .rom = "", .core = "", .started = 0, .socket = "" };
     var other = meta;
     other.id = "abcxyz";
     other.name = null;
@@ -55,9 +55,9 @@ test "one: found, unknown and ambiguous" {
     try testing.expectEqual(&entries[0], (try one(arena.allocator(), &entries, "bot", "session", &w)).?);
     try testing.expectEqualStrings("", w.buffered());
     const cases = [_]struct { []const registry.Entry, []const u8, []const u8 }{
-        .{ &entries, "abc", "temui: 'abc' could be abcdef (bot) or abcxyz\n" },
-        .{ &entries, "zz9", "temui: no session 'zz9'; running: abcdef (bot), abcxyz\n" },
-        .{ &.{}, "zz9", "temui: no session 'zz9': none are running\n" },
+        .{ &entries, "abc", "remoo: 'abc' could be abcdef (bot) or abcxyz\n" },
+        .{ &entries, "zz9", "remoo: no session 'zz9'; running: abcdef (bot), abcxyz\n" },
+        .{ &.{}, "zz9", "remoo: no session 'zz9': none are running\n" },
     };
     for (cases) |c| {
         w = .fixed(&buf);

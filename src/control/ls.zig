@@ -21,7 +21,7 @@ pub fn run(gpa: Allocator, io: Io, env: dirs.Env, json: bool, stdout: *Io.Writer
         .ok => |r| r,
         .err => |f| {
             defer f.deinit(gpa);
-            try stderr.print("temui: {f}\n", .{f});
+            try stderr.print("remoo: {f}\n", .{f});
             return 1;
         },
     };
@@ -62,7 +62,7 @@ const columns = [_][]const u8{ "id", "name", "pid", "kind", "system", "rom", "fr
 const Row = [columns.len]Cell;
 
 fn writeTable(gpa: Allocator, w: *Io.Writer, items: []const client.Listed, now: i64) !void {
-    if (items.len == 0) return w.writeAll("No instances are running. To start one: temui run --headless --detach --rom <path>\n");
+    if (items.len == 0) return w.writeAll("No instances are running. To start one: remoo run --headless --detach --rom <path>\n");
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -167,7 +167,7 @@ const test_meta: registry.Metadata = .{
     .pid = 12,
     .kind = .run,
     .protocol = 1,
-    .temui = "0.1.0",
+    .remoo = "0.1.0",
     .rom = "/roms/a\x1b.sfc",
     .core = "/c.so",
     .started = 1000,

@@ -1,6 +1,6 @@
 # 23 · Zipped ROMs
 
-> Seed prompt for `/spec-and-dev docs/roadmap/23-zipped-roms.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later** (optional). Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/23-zipped-roms.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later** (optional). Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 `.zip` ROMs show up in the ROM explorer under the right system, and `play`, `run` and the ROM explorer launch them.
@@ -13,7 +13,7 @@
 - Pick the system from inside the zip: read only the central directory, and list a zip under a system when exactly one entry has a known ROM extension.
 - Launch: extract that entry to a private temp directory under its base name, using 07's caps. Point the core's system and save directories at the zip's directory, not the temp directory.
 - Delete the temp file when the game unloads and on exit, and sweep leftovers at startup.
-- Apply the same handling to `temui play` and `temui run`.
+- Apply the same handling to `remoo play` and `remoo run`.
 
 ## Out of scope
 - 7z, rar and gz archives.

@@ -115,13 +115,13 @@ pub fn resolveOutcome(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8
                 log.info("--core {s}: {s} ({s})", .{ label, core, lib_path });
                 return .{ .path = lib_path };
             },
-            .modified => return fail(why, "{f} was modified since it was pinned (its sha256 no longer matches); run: temui core update {s}", .{ text.sanitized(lib_path), core }),
-            .missing => return fail(why, "{s} has a pin record but no library at {f}; run: temui core update {s}", .{ core, text.sanitized(lib_path), core }),
+            .modified => return fail(why, "{f} was modified since it was pinned (its sha256 no longer matches); run: remoo core update {s}", .{ text.sanitized(lib_path), core }),
+            .missing => return fail(why, "{s} has a pin record but no library at {f}; run: remoo core update {s}", .{ core, text.sanitized(lib_path), core }),
             .broken => {
                 var pbuf: store_mod.PinNameBuf = undefined;
                 const pin_path = try store.pathOf(gpa, Store.pinName(&pbuf, core));
                 defer gpa.free(pin_path);
-                return fail(why, "{s} has a broken pin record ({f}); run: temui core update {s}", .{ core, text.sanitized(pin_path), core });
+                return fail(why, "{s} has a broken pin record ({f}); run: remoo core update {s}", .{ core, text.sanitized(pin_path), core });
             },
         }
     }
@@ -129,7 +129,7 @@ pub fn resolveOutcome(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8
 }
 
 fn notInstalled(why: *Reason, label: []const u8) error{Reported} {
-    return fail(why, "no core installed for {s}; run: temui core install {s}", .{ label, label });
+    return fail(why, "no core installed for {s}; run: remoo core install {s}", .{ label, label });
 }
 
 fn fail(why: *Reason, comptime fmt: []const u8, args: anytype) error{Reported} {
@@ -179,7 +179,7 @@ const Fixture = struct {
     fn expectRefused(f: *Fixture, cores_: Cores, core_arg: []const u8, rom: []const u8, want: []const u8) !void {
         f.why.clear();
         try testing.expectError(error.Reported, resolve(testing.allocator, cores_, core_arg, rom, &f.why));
-        const got = try testing.allocator.print("temui: {s}\n", .{f.why.message()});
+        const got = try testing.allocator.print("remoo: {s}\n", .{f.why.message()});
         defer testing.allocator.free(got);
         try testing.expectEqualStrings(want, got);
     }
@@ -231,21 +231,21 @@ test "the ROM's extension picks the system" {
     try f.expectPath("snes9x", "", "roms/Game.SFC");
     try f.expectPath("snes9x", "", "g.smc");
     try f.expectPath("sameboy", "", "g.GBC");
-    try f.expectRefused(f.cores(), "", "g.zip", "temui: cannot tell the system from the extension of g.zip (known: .sfc, .smc, .nes, .gb, .gbc); pass --core <name|path>\n");
-    try f.expectRefused(f.cores(), "", "g\x1b[2J", "temui: cannot tell the system from the extension of g?[2J (known: .sfc, .smc, .nes, .gb, .gbc); pass --core <name|path>\n");
+    try f.expectRefused(f.cores(), "", "g.zip", "remoo: cannot tell the system from the extension of g.zip (known: .sfc, .smc, .nes, .gb, .gbc); pass --core <name|path>\n");
+    try f.expectRefused(f.cores(), "", "g\x1b[2J", "remoo: cannot tell the system from the extension of g?[2J (known: .sfc, .smc, .nes, .gb, .gbc); pass --core <name|path>\n");
 }
 
 test "not installed" {
     var f: Fixture = .init();
     defer f.deinit();
-    const want_snes = "temui: no core installed for snes; run: temui core install snes\n";
+    const want_snes = "remoo: no core installed for snes; run: remoo core install snes\n";
     try f.expectRefused(f.cores(), "", "g.sfc", want_snes);
     try f.expectRefused(f.cores(), "snes", "g.zip", want_snes);
     try f.expectRefused(.none, "", "g.sfc", want_snes);
-    try f.expectRefused(f.cores(), "nes", "g.nes", "temui: no core installed for nes; run: temui core install nes\n");
-    try f.expectRefused(f.cores(), "mgba", "g.gba", "temui: no core installed for mgba; run: temui core install mgba\n");
-    try f.expectRefused(.no_home, "snes", "g.sfc", "temui: no cores directory (home directory not set); pass --core <path>\n");
-    try f.expectRefused(f.cores(), "Foo\x1b", "g.sfc", "temui: 'Foo?' is not a core path, a system (snes, nes, gb, gbc) or a core name ([a-z0-9_], 1-64 characters)\n");
+    try f.expectRefused(f.cores(), "nes", "g.nes", "remoo: no core installed for nes; run: remoo core install nes\n");
+    try f.expectRefused(f.cores(), "mgba", "g.gba", "remoo: no core installed for mgba; run: remoo core install mgba\n");
+    try f.expectRefused(.no_home, "snes", "g.sfc", "remoo: no cores directory (home directory not set); pass --core <path>\n");
+    try f.expectRefused(f.cores(), "Foo\x1b", "g.sfc", "remoo: 'Foo?' is not a core path, a system (snes, nes, gb, gbc) or a core name ([a-z0-9_], 1-64 characters)\n");
 }
 
 test "resolveOutcome: not installed names the core to install" {
@@ -281,12 +281,12 @@ test "a modified, missing or broken core is refused with the update hint" {
     try s.dir.writeFile(testing.io, .{ .sub_path = s.libName(&lbuf, "snes9x"), .data = "tampered" });
     const lib = try s.libPath(testing.allocator, "snes9x");
     defer testing.allocator.free(lib);
-    const modified = try testing.allocator.print("temui: {s} was modified since it was pinned (its sha256 no longer matches); run: temui core update snes9x\n", .{lib});
+    const modified = try testing.allocator.print("remoo: {s} was modified since it was pinned (its sha256 no longer matches); run: remoo core update snes9x\n", .{lib});
     defer testing.allocator.free(modified);
     try f.expectRefused(f.cores(), "", "g.sfc", modified);
 
     try s.dir.deleteFile(testing.io, s.libName(&lbuf, "snes9x"));
-    const missing = try testing.allocator.print("temui: snes9x has a pin record but no library at {s}; run: temui core update snes9x\n", .{lib});
+    const missing = try testing.allocator.print("remoo: snes9x has a pin record but no library at {s}; run: remoo core update snes9x\n", .{lib});
     defer testing.allocator.free(missing);
     try f.expectRefused(f.cores(), "snes9x", "g.sfc", missing);
 
@@ -294,7 +294,7 @@ test "a modified, missing or broken core is refused with the update hint" {
     try s.dir.writeFile(testing.io, .{ .sub_path = "fceumm.json", .data = "{" });
     const pin_path = try s.pathOf(testing.allocator, "fceumm.json");
     defer testing.allocator.free(pin_path);
-    const broken = try testing.allocator.print("temui: fceumm has a broken pin record ({s}); run: temui core update fceumm\n", .{pin_path});
+    const broken = try testing.allocator.print("remoo: fceumm has a broken pin record ({s}); run: remoo core update fceumm\n", .{pin_path});
     defer testing.allocator.free(broken);
     try f.expectRefused(f.cores(), "nes", "g.nes", broken);
 }

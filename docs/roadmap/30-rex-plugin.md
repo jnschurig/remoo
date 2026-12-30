@@ -1,9 +1,9 @@
 # 30 · Rex plugin
 
-> Seed prompt for `/spec-and-dev docs/roadmap/30-rex-plugin.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/30-rex-plugin.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-Inside [Rex](https://www.superlogical.com/rex/docs/what-is-rex.md), see and manage many temui sessions in Rex's own panes, and start a game from Rex's file browser.
+Inside [Rex](https://www.superlogical.com/rex/docs/what-is-rex.md), see and manage many remoo sessions in Rex's own panes, and start a game from Rex's file browser.
 
 ## Before anything else: recheck Rex's API
 Rex's block-plugin API was days old, experimental and undocumented when this seed was written, so **the baseline below is expected to be out of date**. Do this before the requirements interview, and bring the differences to it:
@@ -31,21 +31,21 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 - **Closing a pane isn't detaching.** Rex ends the client, and a client whose terminal closes ends its session if it was the last one (D15). So to leave a session running, the plugin must detach it before it closes the pane.
 - Several panes can show one session, each with its own frame rate. Each plays the sound, unless muted.
 - Automatic saving stops while a session is detached, or while two sessions of one ROM run (D11).
-- D6 — the plugin is a client like any other: it calls the `temui` CLI (`ls --json`, `spawn`, `attach`, and session commands such as `kill`) and needs no private API. If it lacks something, add it to the CLI or protocol for everyone.
-- D7 — temui draws the frames, in an ordinary terminal pane, with the renderer it already uses in Rex. The plugin never draws them.
+- D6 — the plugin is a client like any other: it calls the `remoo` CLI (`ls --json`, `spawn`, `attach`, and session commands such as `kill`) and needs no private API. If it lacks something, add it to the CLI or protocol for everyone.
+- D7 — remoo draws the frames, in an ordinary terminal pane, with the renderer it already uses in Rex. The plugin never draws them.
 
 ## In scope
 - `integrations/rex/`: a Lua plugin and how to install it. The binary neither contains nor needs it.
-- **Session manager block:** a live list of what `temui ls --json` reports, which can stay open as a side pane. Its keys:
-  - `n` starts a playable session (`temui run --headless --detach --playable`) and `a` attaches the selected one, each in a new pane, after asking where to split: `h`/`j`/`k`/`l` for left/down/up/right, Enter for right, Esc to cancel.
+- **Session manager block:** a live list of what `remoo ls --json` reports, which can stay open as a side pane. Its keys:
+  - `n` starts a playable session (`remoo run --headless --detach --playable`) and `a` attaches the selected one, each in a new pane, after asking where to split: `h`/`j`/`k`/`l` for left/down/up/right, Enter for right, Esc to cancel.
   - `d` detaches the selected session and closes its pane; the session keeps running.
-  - `x` ends the selected session (`temui kill <session>`), whose pane then closes by itself. It asks first when the answer is `in_use`.
+  - `x` ends the selected session (`remoo kill <session>`), whose pane then closes by itself. It asks first when the answer is `in_use`.
   - `b` balances the splits.
   - Pause and speed keys act on the selected session.
   - Once [32](./32-memory-view.md) is done: a key opens a memory view of the selected session in a split beside it.
 - The same operations as Rex actions, so they are in its command palette and can be bound to keys.
 - An option that opens a pane for each new headless run as it appears, and closes it when the run ends.
-- **ROMs from Rex's file browser:** opening a ROM plays it in temui. If Rex still can't give a plugin a file type, an action on the selected file instead, with a suggested key.
+- **ROMs from Rex's file browser:** opening a ROM plays it in remoo. If Rex still can't give a plugin a file type, an action on the selected file instead, with a suggested key.
 
 ## Out of scope
 - Drawing game frames in a custom block.
@@ -54,14 +54,14 @@ Rex's block-plugin API was days old, experimental and undocumented when this see
 
 ## Acceptance sketch
 - The recheck is done, and the baseline above carries the new date and version.
-- From the session manager alone: start two sessions in splits, detach one (its pane closes, `temui ls` still lists it), attach it again on another side, balance the splits, then kill both.
-- An instance spawned with `temui spawn` appears in the list within a second or two.
-- A ROM selected in Rex's file browser starts in temui beside it; other files still open in Rex's viewer.
-- Without the plugin, temui behaves the same in Rex as before.
+- From the session manager alone: start two sessions in splits, detach one (its pane closes, `remoo ls` still lists it), attach it again on another side, balance the splits, then kill both.
+- An instance spawned with `remoo spawn` appears in the list within a second or two.
+- A ROM selected in Rex's file browser starts in remoo beside it; other files still open in Rex's viewer.
+- Without the plugin, remoo behaves the same in Rex as before.
 
 ## Depends on
 - [12](./12-control-protocol-and-registry.md) — protocol, registry and the CLI.
-- [13](./13-attach-detach-viewer.md) — `temui attach` and playable sessions.
+- [13](./13-attach-detach-viewer.md) — `remoo attach` and playable sessions.
 - [32](./32-memory-view.md) — the memory view, only for opening one from the session manager. The rest doesn't wait for it.
 
 ## Open questions for the cycle's interview

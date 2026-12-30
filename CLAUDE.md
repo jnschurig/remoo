@@ -1,4 +1,4 @@
-# temui — notes for Claude
+# remoo — notes for Claude
 
 - Read `docs/decisions.md` before starting a cycle. Decisions are referenced as D1–D15; change one by editing that file, not by working around it.
 - Work comes from `docs/roadmap.md`. Run an item with `/spec-and-dev docs/roadmap/NN-slug.md`, and mark it ☑ in `roadmap.md` when the cycle finishes.

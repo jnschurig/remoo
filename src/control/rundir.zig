@@ -45,8 +45,8 @@ pub const Failure = struct {
         const p = text.escaped(f.path);
         switch (f.why) {
             .no_base => try w.writeAll("no runtime directory: LOCALAPPDATA is not set"),
-            .relative => try w.print("TEMUI_RUNTIME_DIR must be an absolute path, not {f}", .{p}),
-            .too_long => try w.print("the runtime directory {f} is too long for a socket path; set TEMUI_RUNTIME_DIR to a shorter one", .{p}),
+            .relative => try w.print("REMOO_RUNTIME_DIR must be an absolute path, not {f}", .{p}),
+            .too_long => try w.print("the runtime directory {f} is too long for a socket path; set REMOO_RUNTIME_DIR to a shorter one", .{p}),
             .not_a_directory => try w.print("the runtime directory {f} is not a directory", .{p}),
             .not_ours => |uid| try w.print("the runtime directory {f} belongs to another user (uid {d})", .{ p, uid }),
             .open_to_others => |mode| try w.print("the runtime directory {f} is open to other users (mode {o:0>4}, expected 0700)", .{ p, mode }),
@@ -67,7 +67,7 @@ pub fn open(gpa: Allocator, io: Io, env: dirs.Env) Allocator.Error!Result(RunDir
 }
 
 pub fn runtimeDir(gpa: Allocator, target: Os, env: dirs.Env, uid: u32) Allocator.Error!Result([]u8) {
-    if (dirs.nonEmpty(env.temui_runtime_dir)) |p| {
+    if (dirs.nonEmpty(env.remoo_runtime_dir)) |p| {
         if (!fs_path.isAbsolute(p, target)) return failure(try gpa.dupe(u8, p), .relative);
         const dir = try fs_path.normalize(gpa, p, target);
         return if (fits(dir, target)) .{ .ok = dir } else failure(dir, .too_long);
@@ -75,17 +75,17 @@ pub fn runtimeDir(gpa: Allocator, target: Os, env: dirs.Env, uid: u32) Allocator
     if (target == .windows) {
         const base = dirs.nonEmpty(env.local_app_data) orelse return failure(try gpa.dupe(u8, ""), .no_base);
         if (!fs_path.isAbsolute(base, target)) return failure(try gpa.dupe(u8, base), .no_base);
-        const dir = try fs_path.join(gpa, base, "temui\\run", target);
+        const dir = try fs_path.join(gpa, base, "remoo\\run", target);
         return if (fits(dir, target)) .{ .ok = dir } else failure(dir, .too_long);
     }
     if (dirs.nonEmpty(if (target == .macos) env.tmpdir else env.xdg_runtime_dir)) |base| {
         if (fs_path.isAbsolute(base, target)) {
-            const dir = try fs_path.join(gpa, base, "temui", target);
+            const dir = try fs_path.join(gpa, base, "remoo", target);
             if (fits(dir, target)) return .{ .ok = dir };
             gpa.free(dir);
         }
     }
-    return .{ .ok = try gpa.print("/tmp/temui-{d}", .{uid}) };
+    return .{ .ok = try gpa.print("/tmp/remoo-{d}", .{uid}) };
 }
 
 fn failure(path: []u8, why: Failure.Why) Result([]u8) {
@@ -188,31 +188,31 @@ fn expectMessage(want: []const u8, f: Failure) !void {
 }
 
 test "linux: XDG_RUNTIME_DIR when absolute, else /tmp" {
-    try expectDir("/run/user/501/temui", .linux, .{ .xdg_runtime_dir = "/run/user/501" });
-    try expectDir("/run/user/501/temui", .linux, .{ .xdg_runtime_dir = "/run/user/501/", .tmpdir = "/t" });
+    try expectDir("/run/user/501/remoo", .linux, .{ .xdg_runtime_dir = "/run/user/501" });
+    try expectDir("/run/user/501/remoo", .linux, .{ .xdg_runtime_dir = "/run/user/501/", .tmpdir = "/t" });
     for ([_]?[]const u8{ null, "", "run" }) |v|
-        try expectDir("/tmp/temui-501", .linux, .{ .xdg_runtime_dir = v, .tmpdir = "/t", .home = "/home/a" });
+        try expectDir("/tmp/remoo-501", .linux, .{ .xdg_runtime_dir = v, .tmpdir = "/t", .home = "/home/a" });
 }
 
 test "macos: TMPDIR when absolute, else /tmp" {
-    try expectDir("/var/folders/ab/T/temui", .macos, .{ .tmpdir = "/var/folders/ab/T/", .xdg_runtime_dir = "/x" });
+    try expectDir("/var/folders/ab/T/remoo", .macos, .{ .tmpdir = "/var/folders/ab/T/", .xdg_runtime_dir = "/x" });
     for ([_]?[]const u8{ null, "", "tmp" }) |v|
-        try expectDir("/tmp/temui-501", .macos, .{ .tmpdir = v, .xdg_runtime_dir = "/x" });
+        try expectDir("/tmp/remoo-501", .macos, .{ .tmpdir = v, .xdg_runtime_dir = "/x" });
 }
 
 test "windows: LOCALAPPDATA" {
-    try expectDir("C:\\L\\temui\\run", .windows, .{ .local_app_data = "C:\\L\\", .tmpdir = "C:\\T" });
+    try expectDir("C:\\L\\remoo\\run", .windows, .{ .local_app_data = "C:\\L\\", .tmpdir = "C:\\T" });
     try expectRefused("no runtime directory: LOCALAPPDATA is not set", .windows, .{ .tmpdir = "C:\\T" });
     try expectRefused("no runtime directory: LOCALAPPDATA is not set", .windows, .{ .local_app_data = "" });
 }
 
-test "TEMUI_RUNTIME_DIR overrides, and must be absolute" {
-    const env: dirs.Env = .{ .temui_runtime_dir = "/r/x/", .xdg_runtime_dir = "/x", .tmpdir = "/t" };
+test "REMOO_RUNTIME_DIR overrides, and must be absolute" {
+    const env: dirs.Env = .{ .remoo_runtime_dir = "/r/x/", .xdg_runtime_dir = "/x", .tmpdir = "/t" };
     try expectDir("/r/x", .linux, env);
     try expectDir("/r/x", .macos, env);
-    try expectDir("D:\\r", .windows, .{ .temui_runtime_dir = "D:/r", .local_app_data = "C:\\L" });
-    try expectDir("/x/temui", .linux, .{ .temui_runtime_dir = "", .xdg_runtime_dir = "/x" });
-    try expectRefused("TEMUI_RUNTIME_DIR must be an absolute path, not r/x", .linux, .{ .temui_runtime_dir = "r/x", .xdg_runtime_dir = "/x" });
+    try expectDir("D:\\r", .windows, .{ .remoo_runtime_dir = "D:/r", .local_app_data = "C:\\L" });
+    try expectDir("/x/remoo", .linux, .{ .remoo_runtime_dir = "", .xdg_runtime_dir = "/x" });
+    try expectRefused("REMOO_RUNTIME_DIR must be an absolute path, not r/x", .linux, .{ .remoo_runtime_dir = "r/x", .xdg_runtime_dir = "/x" });
 }
 
 test "a directory too long for a socket path falls back, an override fails" {
@@ -222,23 +222,23 @@ test "a directory too long for a socket path falls back, an override fails" {
         const long: [128]u8 = @splat('a');
         var buf: [128]u8 = undefined;
 
-        const ok = try std.mem.print(&buf, "/{s}", .{long[0 .. longest - "/temui".len - 1]});
-        const want = try testing.allocator.print("{s}/temui", .{ok});
+        const ok = try std.mem.print(&buf, "/{s}", .{long[0 .. longest - "/remoo".len - 1]});
+        const want = try testing.allocator.print("{s}/remoo", .{ok});
         defer testing.allocator.free(want);
         try testing.expectEqual(longest, want.len);
         try expectDir(want, target, .{ .xdg_runtime_dir = ok, .tmpdir = ok });
-        try expectDir(want, target, .{ .temui_runtime_dir = want });
+        try expectDir(want, target, .{ .remoo_runtime_dir = want });
 
-        const over = try std.mem.print(&buf, "/{s}", .{long[0 .. longest - "/temui".len]});
-        try expectDir("/tmp/temui-501", target, .{ .xdg_runtime_dir = over, .tmpdir = over });
+        const over = try std.mem.print(&buf, "/{s}", .{long[0 .. longest - "/remoo".len]});
+        try expectDir("/tmp/remoo-501", target, .{ .xdg_runtime_dir = over, .tmpdir = over });
 
         const override = try std.mem.print(&buf, "/{s}", .{long[0..longest]});
-        const msg = try testing.allocator.print("the runtime directory {s} is too long for a socket path; set TEMUI_RUNTIME_DIR to a shorter one", .{override});
+        const msg = try testing.allocator.print("the runtime directory {s} is too long for a socket path; set REMOO_RUNTIME_DIR to a shorter one", .{override});
         defer testing.allocator.free(msg);
-        try expectRefused(msg, target, .{ .temui_runtime_dir = override, .tmpdir = "/t" });
+        try expectRefused(msg, target, .{ .remoo_runtime_dir = override, .tmpdir = "/t" });
     }
     const long_win = "C:\\" ++ @as([100]u8, @splat('a'));
-    try expectRefused("the runtime directory " ++ long_win ++ "\\temui\\run is too long for a socket path; set TEMUI_RUNTIME_DIR to a shorter one", .windows, .{ .local_app_data = long_win });
+    try expectRefused("the runtime directory " ++ long_win ++ "\\remoo\\run is too long for a socket path; set REMOO_RUNTIME_DIR to a shorter one", .windows, .{ .local_app_data = long_win });
 }
 
 fn openTmp(tmp: *const testing.TmpDir, sub: []const u8) !Result(RunDir) {
@@ -301,10 +301,10 @@ test "open refuses what isn't a private directory of ours" {
 
 test "failures name the directory and what's wrong" {
     const cases = [_]struct { Failure.Why, []const u8 }{
-        .{ .not_a_directory, "the runtime directory /tmp/temui-501 is not a directory" },
-        .{ .{ .not_ours = 502 }, "the runtime directory /tmp/temui-501 belongs to another user (uid 502)" },
-        .{ .{ .open_to_others = 0o755 }, "the runtime directory /tmp/temui-501 is open to other users (mode 0755, expected 0700)" },
-        .{ .{ .failed = error.AccessDenied }, "cannot use the runtime directory /tmp/temui-501: permission denied" },
+        .{ .not_a_directory, "the runtime directory /tmp/remoo-501 is not a directory" },
+        .{ .{ .not_ours = 502 }, "the runtime directory /tmp/remoo-501 belongs to another user (uid 502)" },
+        .{ .{ .open_to_others = 0o755 }, "the runtime directory /tmp/remoo-501 is open to other users (mode 0755, expected 0700)" },
+        .{ .{ .failed = error.AccessDenied }, "cannot use the runtime directory /tmp/remoo-501: permission denied" },
     };
-    for (cases) |c| try expectMessage(c[1], .{ .path = try testing.allocator.dupe(u8, "/tmp/temui-501"), .why = c[0] });
+    for (cases) |c| try expectMessage(c[1], .{ .path = try testing.allocator.dupe(u8, "/tmp/remoo-501"), .why = c[0] });
 }

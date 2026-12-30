@@ -47,7 +47,7 @@ var next_pair: std.atomic.Value(u32) = .init(0);
 
 pub const Options = struct {
     tmp_dir: ?[]const u8 = null,
-    prefix: []const u8 = "temui",
+    prefix: []const u8 = "remoo",
     pair: ?u32 = null,
     z: i32 = 0,
     cell_px_known: bool = true,
@@ -323,7 +323,7 @@ pub const Kitty = struct {
             k.stuck_since_ns = since;
             if (now - since < stuck_after_ns) return false;
             k.terminal_deletes = false;
-            log.warn("the terminal doesn't delete the frames it has read; temui deletes the oldest from now on", .{});
+            log.warn("the terminal doesn't delete the frames it has read; remoo deletes the oldest from now on", .{});
         }
         k.stuck_since_ns = null;
         while (k.unread + len > k.max_unread and k.outstanding() > 0) {
@@ -928,7 +928,7 @@ test "runtime fallback: failed shm and file move on to zlib for good" {
     const lv = logs.quiet();
     defer logs.restore(lv);
     var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .shm, .file, .zlib }), .{
-        .tmp_dir = "/nonexistent-temui-test-dir",
+        .tmp_dir = "/nonexistent-remoo-test-dir",
         .prefix = "a-prefix-far-too-long-for-shm-names",
         .look = native,
     });
@@ -955,7 +955,7 @@ test "runtime fallback: the next transport draws with its own cap" {
     const gpa = testing.allocator;
     const lv = logs.quiet();
     defer logs.restore(lv);
-    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .file, .zlib }), .{ .tmp_dir = "/nonexistent-temui-test-dir" });
+    var k: Kitty = try .init(gpa, testing.io, golden.cell_px, .init(&.{ .file, .zlib }), .{ .tmp_dir = "/nonexistent-remoo-test-dir" });
     defer k.deinit();
     const frame: Frame = .{ .width = 8, .height = 8, .rgb = &@as([8 * 8 * 3]u8, @splat(1)) };
     const rect: Rect = .{ .cols = 6, .rows = 3 };

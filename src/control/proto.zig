@@ -661,7 +661,7 @@ pub const At = struct { frame: u64 };
 
 pub const Hello = struct {
     protocol: u32 = version,
-    temui: []const u8,
+    remoo: []const u8,
     instance: registry.Metadata,
     commands: []const []const u8 = @typeInfo(Command).@"enum".field_names,
 };
@@ -1267,7 +1267,7 @@ test "the handshake comes first" {
     try testing.expect((try parseRequest(a, "{\"id\":2,\"cmd\":\"info\"}", &hs)) == .request);
 }
 
-const test_meta: registry.Metadata = .{ .id = "abcdef", .pid = 9, .kind = .run, .protocol = 1, .temui = "0.1.0", .rom = "/r/a.sfc", .core = "snes9x", .started = 1000, .socket = "/run/abcdef.sock" };
+const test_meta: registry.Metadata = .{ .id = "abcdef", .pid = 9, .kind = .run, .protocol = 1, .remoo = "0.1.0", .rom = "/r/a.sfc", .core = "snes9x", .started = 1000, .socket = "/run/abcdef.sock" };
 const test_shm: ShmFrame = .{ .frame = 60, .width = 256, .height = 224, .slot = 1, .seq = 12 };
 
 test "every command's reply: its wire form, and back" {
@@ -1277,7 +1277,7 @@ test "every command's reply: its wire form, and back" {
         .{ .space = "bus", .size = 65536, .source = "core", .ranges = &.{.{ .start = 4096, .len = 2, .read_only = true }} },
     };
     const cases = [_]struct { Result, []const u8 }{
-        .{ .{ .hello = .{ .temui = "0.1.0", .instance = test_meta, .commands = &.{ "hello", "info" } } }, "{\"protocol\":1,\"temui\":\"0.1.0\",\"instance\":{\"version\":1,\"id\":\"abcdef\",\"name\":null,\"pid\":9,\"kind\":\"run\",\"detached\":false,\"playable\":false,\"saves\":null,\"ending\":false,\"frame_limit\":null,\"protocol\":1,\"temui\":\"0.1.0\",\"rom\":\"/r/a.sfc\",\"core\":\"snes9x\",\"system\":null,\"started\":1000,\"socket\":\"/run/abcdef.sock\"},\"commands\":[\"hello\",\"info\"]}" },
+        .{ .{ .hello = .{ .remoo = "0.1.0", .instance = test_meta, .commands = &.{ "hello", "info" } } }, "{\"protocol\":1,\"remoo\":\"0.1.0\",\"instance\":{\"version\":1,\"id\":\"abcdef\",\"name\":null,\"pid\":9,\"kind\":\"run\",\"detached\":false,\"playable\":false,\"saves\":null,\"ending\":false,\"frame_limit\":null,\"protocol\":1,\"remoo\":\"0.1.0\",\"rom\":\"/r/a.sfc\",\"core\":\"snes9x\",\"system\":null,\"started\":1000,\"socket\":\"/run/abcdef.sock\"},\"commands\":[\"hello\",\"info\"]}" },
         .{ .{ .info = .{
             .id = "abcdef",
             .name = "bot",

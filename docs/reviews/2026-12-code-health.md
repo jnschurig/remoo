@@ -29,9 +29,9 @@ commit list. The audit notes themselves were kept out of the repo.
 | #20 | `7f73dc2` | **Config.** `Config.Input` became `keyname.Reserved` and is embedded where it was copied. `cli.Tuning` holds the values derived from config. One `play.gameConfig`, one reserved-key reason table, `controls.lua` named once, and `saves.dir` normalized. Lua's version is logged at startup. |
 | #21 | `6ef4245` | **CLI and main.** One `commandFailed`, one `confirmer` and one flush-and-return in `main`. `fs/dirs.userDir` builds all five user directories. `state.zig` gets one `pathProblem` for both the save and load checks. One comptime option table, and a test that checks the help's game keys against the defaults. |
 | #22 | `7e1d081` | **Play loop, part 1.** `Engine.runOne`/`finish`, and `tick` returns the frames it ran. The engine's dead `quit` command is gone. `Modes`' key handling was flattened, `Outcome.merge` uses `inline for`, and `nerdFontTerminal` moved into `Terminal.zig`. There is one `statusline.Volume`. |
-| #23 | `562d345` | **Play loop, part 2.** `play/Session.zig` is the game session that `temui play` and the browser both drive (they had two copies). `play/GameSaves.zig` took the saving code out of `Game.zig` (1,600 → 1,355 lines). `Game.showPanel` sets the diagnostic for all three panel hosts. |
+| #23 | `562d345` | **Play loop, part 2.** `play/Session.zig` is the game session that `remoo play` and the browser both drive (they had two copies). `play/GameSaves.zig` took the saving code out of `Game.zig` (1,600 → 1,355 lines). `Game.showPanel` sets the diagnostic for all three panel hosts. |
 | #24 | `a62f8da` | **Module cleanups A** (term, render, audio, libretro, testcore, build, bench). Dead code was deleted (`session.Input`, `Device.stop`/`check`, `support_no_game`), along with C shims nothing called. There is one async-signal-safe `uncontain()`. `std.meta.eql` replaces hand-written comparisons, `host.openCore` is shared by `load` and `probe`, and `build.zig` has one `cachedLib`. Also the fix for bug B-1, and doc fixes. |
-| #25 | `55a4451` | **Module cleanups B** (cores, saves, browse, root). `Context.Source` makes the browser's installer and `temui core install` choose the URL and keys by one rule. `Writer.Tag` is typed, `Sram` borrows the `Rom`, and `Reader` is slimmer. `ppm.header` is shared, and doc fixes. |
+| #25 | `55a4451` | **Module cleanups B** (cores, saves, browse, root). `Context.Source` makes the browser's installer and `remoo core install` choose the URL and keys by one rule. `Writer.Tag` is typed, `Sram` borrows the `Rom`, and `Reader` is slimmer. `ppm.header` is shared, and doc fixes. |
 | #26 | `eb9d014` | **Shared test fixtures.** `testcore/spec.zig` declares the test core's sizes, keys and SRAM layout, which replaces about 20 literal copies. Shared helpers: `testing/ServedCore`, `logs`, `tmp`, `strings` and `audio/test_tone.zig`. Timing tests were changed to assert how something ended rather than how long it took (D14). |
 | #27 | `a305fbd` | **Test helpers by module.** `load.TestDir`, `schema.checkForTest`, `TestScreen.span`/`expectSolid`, `pty.Run.expectExit`/`expectCount`, `Listing.TestTree` and `Store.openIn`. A pure `pollTimeoutMs` with its own test. |
 | #28 | `2fc2c24` | **`pub` surface.** `pub` was dropped from every declaration used only by its own file, one commit per module. |
@@ -44,7 +44,7 @@ same commit.
 
 | Finding | PR | Change | Tradeoff |
 |---------|----|--------|----------|
-| C-13, G7-9 | #19 | `writeAtomic` returns the underlying error (`NoSpaceLeft`, `AccessDenied`, …) instead of `WriteFailed`. | None in practice. One caller, `cores/commands.zig`, had read `WriteFailed` as "the output writer failed", so a failed pin write was dropped with no `temui: <core>:` line. It is now reported, and the browser's install box shows the cause. |
+| C-13, G7-9 | #19 | `writeAtomic` returns the underlying error (`NoSpaceLeft`, `AccessDenied`, …) instead of `WriteFailed`. | None in practice. One caller, `cores/commands.zig`, had read `WriteFailed` as "the output writer failed", so a failed pin write was dropped with no `remoo: <core>:` line. It is now reported, and the browser's install box shows the cause. |
 | C-11 | #19 | Long messages are cut at a code-point boundary. | Before, a cut in the middle of a code point showed `\xNN` escapes; now the message ends one code point earlier. Only very long non-ASCII messages are affected. |
 | C-12, G5-8 | #19 | `saves import` failures are logged at warn. | Affects the log file only. |
 | G11-3 | #19 | "Can't open the cores directory" is logged at err everywhere, as the same sentence that is printed. | Before, `app` logged it at warn and `main` at err. The browser's installer had a fourth copy, which now matches too. |
@@ -52,16 +52,16 @@ same commit.
 | G6-4 | #20 | `saves.dir` is stored `fs/path.normalize`d and checked with `fs/path.isAbsolute`. | On Windows, `"\saves"` (rooted, no drive) is now refused, and `"C:saves"` is accepted as `C:\saves`. On POSIX, `"/a/dir/"` becomes `"/a/dir"` and `"/a/../b"` becomes `"/b"` (lexical, as the browser stores paths). |
 | G6-9 | #20 | The startup debug line logs Lua's version beside miniaudio's. | Affects the log file only. |
 | G11-6 | #21 | With `HOME=""` (or `USERPROFILE=""`), `~` in the path prompt means "no home directory" instead of the empty string. | Matches `config.lua` and `--state`. |
-| G11-14 | #21 | `temui run` without `--headless` says to use `temui play`, and `usage` marks `--headless` "(required)". | Before, it said interactive run "arrives in a later item". |
+| G11-14 | #21 | `remoo run` without `--headless` says to use `remoo play`, and `usage` marks `--headless` "(required)". | Before, it said interactive run "arrives in a later item". |
 | G11-21 | #21 | The browser's log line and error box for a bad `cores.base_url` show the redacted value. | Matches `main`'s message. |
 | G5-4 | #25 | The fetcher no longer logs its own diagnostic at warn; the caller logs it once. | The log loses one duplicate line per failed download. |
 | G5-5 | #25 | `Check.lib_hash` is gone and the install record is read before the library is hashed. | A broken record whose library also can't be read now lists as `broken record`, not `unreadable (<error>)`. The record is what needs repair either way. |
-| G11-25 | #25 | `temui detect` prints "ascii color:". | The JSON field already said `color`, so scripts reading the JSON are unaffected. |
+| G11-25 | #25 | `remoo detect` prints "ascii color:". | The JSON field already said `color`, so scripts reading the JSON are unaffected. |
 
 By-products, noted in their commits rather than made separate behavior
 changes:
 
-- G11-16 (#25): a failed write of `temui run`'s summary line now fails the
+- G11-16 (#25): a failed write of `remoo run`'s summary line now fails the
   command (exit 1). Before, it was dropped silently.
 - G8-13 (#23): a save notice over 160 bytes is cut at a character boundary,
   and the status line now refreshes after a failed state load as well as

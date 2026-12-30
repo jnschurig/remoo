@@ -297,7 +297,7 @@ fn answering(s: *Sessions, out: *Effects) ?*const client.Listed {
         .info => return item,
         .unresponsive => "That session doesn't answer",
         .busy => "That session has as many clients as it takes",
-        .other_protocol => "That session is of another temui version",
+        .other_protocol => "That session is of another remoo version",
     }, out);
     return null;
 }
@@ -305,7 +305,7 @@ fn answering(s: *Sessions, out: *Effects) ?*const client.Listed {
 fn end(s: *Sessions, out: *Effects) void {
     const item = s.selected() orelse return;
     if (item.meta.ending) return s.say("That session is ending already", out);
-    if (item.state == .other_protocol) return s.say("That session is of another temui version", out);
+    if (item.state == .other_protocol) return s.say("That session is of another remoo version", out);
     const shown_by = clientsOf(item);
     s.askEnd(idOf(item.meta), if (s.isHere(item.meta)) shown_by -| 1 else shown_by, out);
 }
@@ -385,7 +385,7 @@ pub fn fakeForTest(fakes: []const Fake) !client.Listing {
     const metas = try a.alloc(Metadata, fakes.len);
     const all = try a.alloc(client.Listed, fakes.len);
     for (fakes, metas, all) |f, *m, *item| {
-        const fake: Metadata = .{ .id = f.id, .name = f.name, .pid = 1, .kind = .run, .ending = f.ending, .protocol = 1, .temui = "", .rom = f.rom, .core = "", .started = 0, .socket = "" };
+        const fake: Metadata = .{ .id = f.id, .name = f.name, .pid = 1, .kind = .run, .ending = f.ending, .protocol = 1, .remoo = "", .rom = f.rom, .core = "", .started = 0, .socket = "" };
         m.* = try fake.dupe(a);
         item.* = .{ .meta = m, .state = switch (f.state) {
             .info => |i| .{ .info = .{
@@ -489,7 +489,7 @@ test "attach: another session, the one shown here, and those that can't be" {
         .{ .id = "ffffff", .ending = true },
     });
     defer h.s.deinit();
-    for ([_][]const u8{ "That session doesn't answer", "That session has as many clients as it takes", "That session is of another temui version", "That session is ending" }, 2..) |want, i| {
+    for ([_][]const u8{ "That session doesn't answer", "That session has as many clients as it takes", "That session is of another remoo version", "That session is ending" }, 2..) |want, i| {
         h.s.cursor.sel = i;
         try testing.expect(!Effects.hasTag(h.key(enter), .attach));
         try h.expectMessage(want);

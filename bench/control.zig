@@ -1,16 +1,16 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const temui = @import("temui");
+const remoo = @import("remoo");
 const bench_options = @import("bench_options");
 const procstat = @import("procstat.zig");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Child = std.process.Child;
-const client = temui.control.client;
-const registry = temui.control.registry;
-const rundir = temui.control.rundir;
-const proto = temui.control.proto;
+const client = remoo.control.client;
+const registry = remoo.control.registry;
+const rundir = remoo.control.rundir;
+const proto = remoo.control.proto;
 
 const ns_per_s = std.time.ns_per_s;
 const timeout: Io.Duration = .fromSeconds(30);
@@ -138,7 +138,7 @@ fn throughput(b: *Bench, o: Options, out: *Io.Writer, jw: ?*Io.Writer) !void {
     const gpa = b.gpa;
     const samples = try gpa.alloc([case_count]Sample, o.rounds);
     defer gpa.free(samples);
-    try out.print("temui-bench control ({s}): test core, {d} frames per run, {d} rounds\n\n", .{ bench_options.optimize, o.frames, o.rounds });
+    try out.print("remoo-bench control ({s}): test core, {d} frames per run, {d} rounds\n\n", .{ bench_options.optimize, o.frames, o.rounds });
     try out.flush();
 
     for (samples, 0..) |*round, i| {
@@ -341,24 +341,24 @@ const Bench = struct {
         const tmp = if (builtin.os.tag == .windows)
             environ.get("TEMP") orelse return error.NoTempDirectory
         else
-            temui.term.kitty_objects.defaultTmpDir();
-        const name = try gpa.print("temui-bench-{d}", .{temui.log.pid()});
+            remoo.term.kitty_objects.defaultTmpDir();
+        const name = try gpa.print("remoo-bench-{d}", .{remoo.log.pid()});
         defer gpa.free(name);
         const root = try Io.Dir.path.join(gpa, &.{ tmp, name });
         errdefer gpa.free(root);
         try Io.Dir.cwd().createDirPath(io, root);
         errdefer Io.Dir.cwd().deleteTree(io, root) catch {};
-        const log_path = try Io.Dir.path.join(gpa, &.{ root, "temui.log" });
+        const log_path = try Io.Dir.path.join(gpa, &.{ root, "remoo.log" });
         errdefer gpa.free(log_path);
 
         const runtime_path = try Io.Dir.path.join(gpa, &.{ root, "r" });
         defer gpa.free(runtime_path);
         var env: std.process.Environ.Map = .init(gpa);
         errdefer env.deinit();
-        try env.put("TEMUI_RUNTIME_DIR", runtime_path);
+        try env.put("REMOO_RUNTIME_DIR", runtime_path);
         if (environ.get("SystemRoot")) |r| try env.put("SystemRoot", r);
 
-        const runtime = switch (try rundir.open(gpa, io, .{ .temui_runtime_dir = runtime_path })) {
+        const runtime = switch (try rundir.open(gpa, io, .{ .remoo_runtime_dir = runtime_path })) {
             .ok => |r| r,
             .err => |f| {
                 defer f.deinit(gpa);
@@ -388,7 +388,7 @@ const Bench = struct {
     fn spawn(b: *Bench, args: []const []const u8) !Child {
         const argv = try std.mem.concat(b.gpa, []const u8, &.{
             &.{
-                bench_options.temui_exe,      "run",      "--headless",               "--core",
+                bench_options.remoo_exe,      "run",      "--headless",               "--core",
                 bench_options.test_core_path, "--rom",    bench_options.testcore_rom, "--no-config",
                 "--log-file",                 b.log_path,
             },

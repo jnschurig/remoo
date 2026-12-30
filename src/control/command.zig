@@ -531,7 +531,7 @@ const Run = struct {
     dir: Io.Dir = undefined,
 
     fn fail(r: *Run, comptime fmt: []const u8, args: anytype) (Io.Writer.Error || error{Failed}) {
-        try r.stderr.print("temui: " ++ fmt ++ "\n", args);
+        try r.stderr.print("remoo: " ++ fmt ++ "\n", args);
         return error.Failed;
     }
 
@@ -549,7 +549,7 @@ const Run = struct {
     fn connect(r: *Run) !client.Conn {
         const what = Which{ .meta = r.meta };
         return client.Conn.open(r.arena, r.meta, timeout) catch |err| switch (err) {
-            error.WrongProtocol => r.fail("instance {f} (temui {f}) speaks protocol {d}; this temui speaks {d}", .{ what, text.escaped(r.meta.temui), r.meta.protocol, proto.version }),
+            error.WrongProtocol => r.fail("instance {f} (remoo {f}) speaks protocol {d}; this remoo speaks {d}", .{ what, text.escaped(r.meta.remoo), r.meta.protocol, proto.version }),
             error.Busy => r.fail("instance {f} has as many clients as it takes", .{what}),
             else => r.lost(err),
         };
@@ -789,7 +789,7 @@ const Lines = struct {
     ended: std.atomic.Value(bool) = .init(false),
     failed: std.atomic.Value(bool) = .init(false),
 
-    const end_id = "temui: end of input";
+    const end_id = "remoo: end of input";
     const end_request = "{\"id\":\"" ++ end_id ++ "\",\"cmd\":\"info\"}\n";
 
     fn answer(l: *Lines) bool {
@@ -1087,8 +1087,8 @@ test "parse: usage errors" {
         if (r == .ok) std.debug.print("parsed, instead of: {s}\n", .{c[1]});
         try testing.expect(r == .err);
         try r.err.write(&w);
-        try testing.expectStringStartsWith(w.buffered(), "temui: ");
-        try testing.expectStringStartsWith(w.buffered()["temui: ".len..], c[1]);
+        try testing.expectStringStartsWith(w.buffered(), "remoo: ");
+        try testing.expectStringStartsWith(w.buffered()["remoo: ".len..], c[1]);
     }
 }
 
@@ -1240,7 +1240,7 @@ test "commands and ls: drive a run from the command line" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    try in.expectRun(&.{ "info", "bot" }, 1, "", "temui: no instance 'bot': none are running\n");
+    try in.expectRun(&.{ "info", "bot" }, 1, "", "remoo: no instance 'bot': none are running\n");
     try in.expectRun(&.{ "ls", "--json" }, 0, "[]\n", "");
     try spawnBot(&in, &.{});
 
@@ -1260,7 +1260,7 @@ test "commands and ls: drive a run from the command line" {
     try in.expectRun(&.{ "save-state", "bot", "1" }, 1, "", "no save directory");
     try in.expectRun(&.{ "pause", "bot", "--json" }, 0, "{\"id\":2,\"ok\":true,\"result\":{\"frame\":5}}\n", "");
     try in.expectRun(&.{ "read-ram", "bot", "bus", "0", "1", "--json" }, 1, "{\"id\":2,\"ok\":false,\"error\":{\"code\":\"unsupported\",\"message\":\"there is no memory space 'bus' here\"}}\n", "");
-    try in.expectRun(&.{ "step", "bot" }, 2, "", "temui: step requires '<n>'\n");
+    try in.expectRun(&.{ "step", "bot" }, 2, "", "remoo: step requires '<n>'\n");
 
     var entries = try in.list();
     defer entries.deinit();
@@ -1272,7 +1272,7 @@ test "commands and ls: drive a run from the command line" {
         for ([_][]const u8{ "\nname     bot\n", "\nkind     run (detached)\n", "\nstate    paused\n", "\nframe    5\n", "\nviewers  0\n", "\nmemory   save_ram system_ram rom\n", "\nframes   shm inline\n" }) |part|
             try testing.expect(std.mem.find(u8, r.stdout, part) != null);
     }
-    const running = try testing.allocator.print("temui: no instance 'zz9'; running: {s} (bot)\n", .{id});
+    const running = try testing.allocator.print("remoo: no instance 'zz9'; running: {s} (bot)\n", .{id});
     defer testing.allocator.free(running);
     try in.expectRun(&.{ "info", "zz9" }, 1, "", running);
 
@@ -1280,7 +1280,7 @@ test "commands and ls: drive a run from the command line" {
     defer viewer.close();
     try viewer.send("{\"id\":1,\"cmd\":\"attach\",\"fps\":1}\n");
     try viewer.expect("\"viewers\":1");
-    try in.expectRun(&.{ "kill", "bot" }, 1, "", "temui: 1 other client is watching ");
+    try in.expectRun(&.{ "kill", "bot" }, 1, "", "remoo: 1 other client is watching ");
     try in.expectRun(&.{ "kill", "bot", "--force" }, 0, "killed at frame 5\n", "");
     try viewer.expectLast("\"kill\"");
     try in.expectNone();
@@ -1356,7 +1356,7 @@ test "grab-frame: the golden, over shared memory and inline" {
         var in: Instances = try .init();
         defer in.deinit();
         defer in.killAll();
-        try spawnBot(&in, &.{ "--option", "temui_test_pixel_format=" ++ format });
+        try spawnBot(&in, &.{ "--option", "remoo_test_pixel_format=" ++ format });
         try in.expectRun(&.{ "step", "bot", "60" }, 0, "frame 60\n", "");
         const want = try Io.Dir.cwd().readFileAlloc(testing.io, @field(test_options, "golden_" ++ format), testing.allocator, .limited(1 << 20));
         defer testing.allocator.free(want);
@@ -1569,7 +1569,7 @@ test "watch-ram: a reader that goes ends it" {
     var stderr = child.stderr.?.readerStreaming(io, &buf);
     const said = try stderr.interface.allocRemaining(testing.allocator, .limited(1 << 16));
     defer testing.allocator.free(said);
-    try testing.expectEqualStrings("temui: can't write to stdout, so the watch has ended\n", said);
+    try testing.expectEqualStrings("remoo: can't write to stdout, so the watch has ended\n", said);
     try testing.expectEqual(std.process.Child.Term{ .exited = 1 }, try child.wait(io));
 }
 

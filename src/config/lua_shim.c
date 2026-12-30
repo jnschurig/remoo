@@ -4,15 +4,15 @@
 #include "lauxlib.h"
 #include "lualib.h"
 
-enum temui_lua_kind {
-   TEMUI_LUA_NIL = 0,
-   TEMUI_LUA_BOOLEAN = 1,
-   TEMUI_LUA_INTEGER = 2,
-   TEMUI_LUA_FLOAT = 3,
-   TEMUI_LUA_STRING = 4,
-   TEMUI_LUA_TABLE_BEGIN = 5,
-   TEMUI_LUA_TABLE_END = 6,
-   TEMUI_LUA_OTHER = 7,
+enum remoo_lua_kind {
+   REMOO_LUA_NIL = 0,
+   REMOO_LUA_BOOLEAN = 1,
+   REMOO_LUA_INTEGER = 2,
+   REMOO_LUA_FLOAT = 3,
+   REMOO_LUA_STRING = 4,
+   REMOO_LUA_TABLE_BEGIN = 5,
+   REMOO_LUA_TABLE_END = 6,
+   REMOO_LUA_OTHER = 7,
 };
 
 typedef struct {
@@ -23,7 +23,7 @@ typedef struct {
    double number;
    const char *str;
    size_t len;
-} temui_lua_event;
+} remoo_lua_event;
 
 typedef struct {
    void *user;
@@ -35,18 +35,18 @@ typedef struct {
    int (*output)(void *user, const char *s, size_t len);
    int (*module)(void *user, const char *name, size_t name_len,
                  const char **bytes, size_t *len, const char **chunk_name);
-   int (*event)(void *user, const temui_lua_event *ev);
+   int (*event)(void *user, const remoo_lua_event *ev);
    void (*error)(void *user, const char *msg, size_t len);
-} temui_lua_config;
+} remoo_lua_config;
 
 enum {
-   TEMUI_LUA_OK = 0,
-   TEMUI_LUA_FAILED = 1,
-   TEMUI_LUA_NO_STATE = 2,
+   REMOO_LUA_OK = 0,
+   REMOO_LUA_FAILED = 1,
+   REMOO_LUA_NO_STATE = 2,
 };
 
 typedef struct {
-   const temui_lua_config *cfg;
+   const remoo_lua_config *cfg;
    int stopped;
    char stop_msg[512];
    int warn_off;
@@ -220,7 +220,7 @@ static int l_io_output(lua_State *L)
 static void warnf(void *ud, const char *msg, int tocont)
 {
    run_ctx *c = (run_ctx *)ud;
-   const temui_lua_config *cfg = c->cfg;
+   const remoo_lua_config *cfg = c->cfg;
    if (!c->warn_cont && !tocont && msg[0] == '@') {
       if (strcmp(msg, "@off") == 0) c->warn_off = 1;
       else if (strcmp(msg, "@on") == 0) c->warn_off = 0;
@@ -304,37 +304,37 @@ static void restrict_require(lua_State *L, run_ctx *c)
    lua_pop(L, 1);
 }
 
-static void emit(lua_State *L, run_ctx *c, temui_lua_event *ev)
+static void emit(lua_State *L, run_ctx *c, remoo_lua_event *ev)
 {
    if (c->cfg->event(c->cfg->user, ev) != 0) luaL_error(L, "out of memory");
 }
 
 static void walk_scalar(lua_State *L, run_ctx *c, int idx, int is_key)
 {
-   temui_lua_event ev;
+   remoo_lua_event ev;
    memset(&ev, 0, sizeof ev);
    ev.is_key = is_key;
    switch (lua_type(L, idx)) {
-   case LUA_TNIL: ev.kind = TEMUI_LUA_NIL; break;
+   case LUA_TNIL: ev.kind = REMOO_LUA_NIL; break;
    case LUA_TBOOLEAN:
-      ev.kind = TEMUI_LUA_BOOLEAN;
+      ev.kind = REMOO_LUA_BOOLEAN;
       ev.boolean = lua_toboolean(L, idx);
       break;
    case LUA_TNUMBER:
       if (lua_isinteger(L, idx)) {
-         ev.kind = TEMUI_LUA_INTEGER;
+         ev.kind = REMOO_LUA_INTEGER;
          ev.integer = (long long)lua_tointeger(L, idx);
       } else {
-         ev.kind = TEMUI_LUA_FLOAT;
+         ev.kind = REMOO_LUA_FLOAT;
          ev.number = (double)lua_tonumber(L, idx);
       }
       break;
    case LUA_TSTRING:
-      ev.kind = TEMUI_LUA_STRING;
+      ev.kind = REMOO_LUA_STRING;
       ev.str = lua_tolstring(L, idx, &ev.len);
       break;
    default:
-      ev.kind = TEMUI_LUA_OTHER;
+      ev.kind = REMOO_LUA_OTHER;
       ev.str = luaL_typename(L, idx);
       ev.len = strlen(ev.str);
       break;
@@ -351,9 +351,9 @@ static void walk(lua_State *L, run_ctx *c, int idx, int depth)
    if (depth >= MAX_DEPTH)
       luaL_error(L, "the returned table is nested more than %d levels deep (does a table contain itself?)", MAX_DEPTH);
    luaL_checkstack(L, 3, "walking the returned table");
-   temui_lua_event ev;
+   remoo_lua_event ev;
    memset(&ev, 0, sizeof ev);
-   ev.kind = TEMUI_LUA_TABLE_BEGIN;
+   ev.kind = REMOO_LUA_TABLE_BEGIN;
    emit(L, c, &ev);
    lua_pushnil(L);
    while (lua_next(L, idx) != 0) {
@@ -361,7 +361,7 @@ static void walk(lua_State *L, run_ctx *c, int idx, int depth)
       walk(L, c, lua_absindex(L, -1), depth + 1);
       lua_pop(L, 1);
    }
-   ev.kind = TEMUI_LUA_TABLE_END;
+   ev.kind = REMOO_LUA_TABLE_END;
    emit(L, c, &ev);
 }
 
@@ -376,7 +376,7 @@ static int msgh(lua_State *L)
 static int protected_main(lua_State *L)
 {
    run_ctx *c = (run_ctx *)lua_touserdata(L, 1);
-   const temui_lua_config *cfg = c->cfg;
+   const remoo_lua_config *cfg = c->cfg;
 
    lua_pushlightuserdata(L, c);
    lua_rawsetp(L, LUA_REGISTRYINDEX, &ctx_key);
@@ -408,14 +408,14 @@ static int protected_main(lua_State *L)
    return 0;
 }
 
-int temui_lua_run(const temui_lua_config *cfg)
+int remoo_lua_run(const remoo_lua_config *cfg)
 {
    run_ctx c;
    memset(&c, 0, sizeof c);
    c.cfg = cfg;
 
    lua_State *L = luaL_newstate();
-   if (L == NULL) return TEMUI_LUA_NO_STATE;
+   if (L == NULL) return REMOO_LUA_NO_STATE;
    lua_setwarnf(L, warnf, &c);
 
    lua_pushcfunction(L, msgh);
@@ -423,7 +423,7 @@ int temui_lua_run(const temui_lua_config *cfg)
    lua_pushlightuserdata(L, &c);
    int status = lua_pcall(L, 1, 0, 1);
 
-   int result = TEMUI_LUA_OK;
+   int result = REMOO_LUA_OK;
    if (status != LUA_OK || c.stopped) {
       if (c.stopped) {
          cfg->error(cfg->user, c.stop_msg, strlen(c.stop_msg));
@@ -436,13 +436,13 @@ int temui_lua_run(const temui_lua_config *cfg)
          }
          cfg->error(cfg->user, m, n);
       }
-      result = TEMUI_LUA_FAILED;
+      result = REMOO_LUA_FAILED;
    }
    lua_close(L);
    return result;
 }
 
-const char *temui_lua_version(void)
+const char *remoo_lua_version(void)
 {
    return LUA_RELEASE;
 }

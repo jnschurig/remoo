@@ -1,6 +1,6 @@
 # Comment removal, December 2026
 
-Every comment was removed from temui's own code, and `zig build lint` now
+Every comment was removed from remoo's own code, and `zig build lint` now
 refuses new ones. Where a comment told a reader something needed to avoid a
 mistake, the code was changed to say it. It was unplanned work, so it has no
 roadmap entry. This file is its record.
@@ -73,7 +73,7 @@ changing code in these areas, read the old comments:
 | Bug | Status |
 |---|---|
 | A frame of full-range noise overflowed the zlib buffer and ended the game | Fixed |
-| A config could hang temui: finalizers, slow patterns, blocking calls, an endless `xpcall` handler. It is now reported as stuck after 10 s and temui exits | Fixed |
+| A config could hang remoo: finalizers, slow patterns, blocking calls, an endless `xpcall` handler. It is now reported as stuck after 10 s and remoo exits | Fixed |
 | `-Dcpu` features leaked into the baseline cross build | Fixed |
 | `config init` couldn't put the old file back if writing the new one failed partway, for example on a full disk; it stayed under its `.bak` name | Fixed |
 | The test `claims at once from many threads` failed once with `RegistryBusy` on an overloaded machine | Open |

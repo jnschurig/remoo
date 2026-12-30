@@ -10,21 +10,21 @@ pub const ram_size = 2048;
 pub const ram_row = 220;
 pub const content_crc_row = 160;
 
-pub const pixel_format_key = "temui_test_pixel_format";
-pub const marker_key = "temui_test_stdout_marker";
-pub const hang_key = "temui_test_hang_after";
-pub const crash_key = "temui_test_crash_after";
-pub const stall_key = "temui_test_stall_after";
-pub const tone_key = "temui_test_tone";
-pub const sram_key = "temui_test_sram";
-pub const serialize_key = "temui_test_serialize";
-pub const serialize_gate_key = "temui_test_serialize_gate";
-pub const memory_map_key = "temui_test_memory_map";
-pub const flash_key = "temui_test_flash";
+pub const pixel_format_key = "remoo_test_pixel_format";
+pub const marker_key = "remoo_test_stdout_marker";
+pub const hang_key = "remoo_test_hang_after";
+pub const crash_key = "remoo_test_crash_after";
+pub const stall_key = "remoo_test_stall_after";
+pub const tone_key = "remoo_test_tone";
+pub const sram_key = "remoo_test_sram";
+pub const serialize_key = "remoo_test_serialize";
+pub const serialize_gate_key = "remoo_test_serialize_gate";
+pub const memory_map_key = "remoo_test_memory_map";
+pub const flash_key = "remoo_test_flash";
 
 pub const flash_rgb = [3]u8{ 254, 1, 254 };
 
-pub const stdout_marker = "temui test core: stdout marker";
+pub const stdout_marker = "remoo test core: stdout marker";
 
 pub const tone_hz = 440;
 pub const tone_amplitude = 8192;

@@ -162,7 +162,7 @@ pub const TestDir = struct {
     }
 
     pub fn configPath(t: *TestDir) ![]const u8 {
-        return Io.Dir.path.join(t.a(), &.{ t.path, "temui", file_name });
+        return Io.Dir.path.join(t.a(), &.{ t.path, "remoo", file_name });
     }
 
     pub fn write(t: *TestDir, rel: []const u8, data: []const u8) !void {
@@ -179,10 +179,10 @@ test "resolvePath" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try testing.expectEqualStrings("/x/temui/config.lua", (try resolvePath(a, .{ .os = .linux, .env = .{ .xdg_config_home = "/x" } })).?);
-    try testing.expectEqualStrings("/h/.config/temui/config.lua", (try resolvePath(a, .{ .os = .linux, .env = .{ .home = "/h" } })).?);
-    try testing.expectEqualStrings("/Users/a/.config/temui/config.lua", (try resolvePath(a, .{ .os = .macos, .env = .{ .home = "/Users/a" } })).?);
-    try testing.expectEqualStrings("C:\\R\\temui\\config.lua", (try resolvePath(a, .{ .os = .windows, .env = .{ .app_data = "C:\\R" } })).?);
+    try testing.expectEqualStrings("/x/remoo/config.lua", (try resolvePath(a, .{ .os = .linux, .env = .{ .xdg_config_home = "/x" } })).?);
+    try testing.expectEqualStrings("/h/.config/remoo/config.lua", (try resolvePath(a, .{ .os = .linux, .env = .{ .home = "/h" } })).?);
+    try testing.expectEqualStrings("/Users/a/.config/remoo/config.lua", (try resolvePath(a, .{ .os = .macos, .env = .{ .home = "/Users/a" } })).?);
+    try testing.expectEqualStrings("C:\\R\\remoo\\config.lua", (try resolvePath(a, .{ .os = .windows, .env = .{ .app_data = "C:\\R" } })).?);
     try testing.expectEqualStrings("/h/c.lua", (try resolvePath(a, .{ .os = .linux, .explicit = "~/c.lua", .env = .{ .home = "/h" } })).?);
     try testing.expectEqualStrings("C:\\U\\c.lua", (try resolvePath(a, .{ .os = .windows, .explicit = "~\\c.lua", .env = .{ .user_profile = "C:\\U", .home = "/h" } })).?);
     try testing.expectEqualStrings("rel/c.lua", (try resolvePath(a, .{ .os = .linux, .explicit = "rel/c.lua", .env = .{} })).?);
@@ -196,14 +196,14 @@ test "a missing default file means defaults" {
     var t: TestDir = try .init();
     defer t.deinit();
     const got = try load(testing.io, t.a(), .{ .env = try t.envAt("cfg") });
-    const want = try Io.Dir.path.join(t.a(), &.{ t.path, "cfg", "temui", file_name });
+    const want = try Io.Dir.path.join(t.a(), &.{ t.path, "cfg", "remoo", file_name });
     try testing.expectEqualStrings(want, got.defaults.missing);
 }
 
 test "--no-config and no home mean defaults" {
     var t: TestDir = try .init();
     defer t.deinit();
-    try t.write("cfg/temui/config.lua", "error('should not run')");
+    try t.write("cfg/remoo/config.lua", "error('should not run')");
     try testing.expect((try load(testing.io, t.a(), .{ .skip = true, .env = try t.envAt("cfg") })).defaults == .skipped);
     try testing.expect((try load(testing.io, t.a(), .{ .env = .{} })).defaults == .no_home);
 }
@@ -211,8 +211,8 @@ test "--no-config and no home mean defaults" {
 test "the default file is run, and require finds its siblings" {
     var t: TestDir = try .init();
     defer t.deinit();
-    try t.write("cfg/temui/config.lua", "print('hi')\nreturn { audio = { step = require('step') } }");
-    try t.write("cfg/temui/step.lua", "return 30");
+    try t.write("cfg/remoo/config.lua", "print('hi')\nreturn { audio = { step = require('step') } }");
+    try t.write("cfg/remoo/step.lua", "return 30");
     const got = (try load(testing.io, t.a(), .{ .env = try t.envAt("cfg") })).loaded;
     try testing.expectEqual(@as(i64, 30), got.value.get("audio").?.get("step").?.integer);
     try testing.expectEqualStrings("hi\n", got.output);
@@ -222,7 +222,7 @@ test "the default file is run, and require finds its siblings" {
 test "--config names any file, and its directory is the module directory" {
     var t: TestDir = try .init();
     defer t.deinit();
-    try t.write("cfg/temui/config.lua", "error('the default should not run')");
+    try t.write("cfg/remoo/config.lua", "error('the default should not run')");
     try t.write("elsewhere/mine.lua", "return { x = require('m') }");
     try t.write("elsewhere/m.lua", "return 'here'");
     const p = try t.sub("elsewhere/mine.lua");
@@ -243,7 +243,7 @@ test "a missing --config file is an error" {
 test "a directory where the file should be is an error" {
     var t: TestDir = try .init();
     defer t.deinit();
-    try t.tmp.dir.createDirPath(testing.io, "cfg/temui/config.lua");
+    try t.tmp.dir.createDirPath(testing.io, "cfg/remoo/config.lua");
     const got = (try load(testing.io, t.a(), .{ .env = try t.envAt("cfg") })).failed;
     try testing.expect(std.mem.endsWith(u8, got.message, ": is a directory"));
 }
@@ -253,7 +253,7 @@ test "a file over the size limit is an error" {
     defer t.deinit();
     const big = try t.a().alloc(u8, max_bytes + 1);
     @memset(big, ' ');
-    try t.write("cfg/temui/config.lua", big);
+    try t.write("cfg/remoo/config.lua", big);
     const got = (try load(testing.io, t.a(), .{ .env = try t.envAt("cfg") })).failed;
     try testing.expect(std.mem.endsWith(u8, got.message, ": larger than 1024 KiB"));
 }
@@ -270,7 +270,7 @@ test "Lua errors name the file by its base name, and keep the output" {
 test "the budget applies" {
     var t: TestDir = try .init();
     defer t.deinit();
-    try t.write("cfg/temui/config.lua", "while true do end");
+    try t.write("cfg/remoo/config.lua", "while true do end");
     const got = (try load(testing.io, t.a(), .{ .env = try t.envAt("cfg"), .budget = .fromMilliseconds(50) })).failed;
     try testing.expect(std.mem.startsWith(u8, got.message, "config.lua:1: "));
 }
@@ -286,7 +286,7 @@ test "controls: the built-in config runs without config.lua and picks up control
     try testing.expectEqual(null, empty.controls);
     try testing.expect(std.mem.endsWith(u8, empty.controls_path.?, controls_file));
 
-    try t.write("cfg/temui/controls.lua", "return { gb = { { keys = { a = 'm' } } } }");
+    try t.write("cfg/remoo/controls.lua", "return { gb = { { keys = { a = 'm' } } } }");
     const got = (try load(testing.io, t.a(), .{ .env = env, .controls = true })).loaded;
     try testing.expect(got.builtin);
     try testing.expectEqualStrings("m", got.value.get("controls").?.get("gb").?.table[0].value.get("keys").?.get("a").?.string);
@@ -311,13 +311,13 @@ test "controls: a broken controls.lua fails, required or not, naming it" {
     var t: TestDir = try .init();
     defer t.deinit();
     const env = try t.envAt("cfg");
-    try t.write("cfg/temui/controls.lua", "return {\n  snes = ,\n}");
+    try t.write("cfg/remoo/controls.lua", "return {\n  snes = ,\n}");
     for ([_]?[]const u8{ null, "return {}", "return { controls = require 'controls' }" }) |config| {
-        if (config) |c| try t.write("cfg/temui/config.lua", c);
+        if (config) |c| try t.write("cfg/remoo/config.lua", c);
         const got = (try load(testing.io, t.a(), .{ .env = env, .controls = true })).failed;
         try testing.expect(std.mem.endsWith(u8, got.path, controls_file));
         try testing.expect(std.mem.startsWith(u8, got.message, "controls.lua:2: "));
     }
-    try t.write("cfg/temui/config.lua", "return {}");
+    try t.write("cfg/remoo/config.lua", "return {}");
     try testing.expect((try load(testing.io, t.a(), .{ .env = env })) == .loaded);
 }

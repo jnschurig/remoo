@@ -42,7 +42,7 @@ pub fn runWith(in: *const Instances, id: *const registry.Id, opts: Options, scri
     const gpa = testing.allocator;
     const log_path = try gpa.printSentinel("{s}/{s}.log", .{ Io.Dir.path.dirname(in.path).?, opts.name }, 0);
     defer gpa.free(log_path);
-    const runtime = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
+    const runtime = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(runtime);
     const ref = try gpa.dupeSentinel(u8, id, 0);
     defer gpa.free(ref);
@@ -54,7 +54,7 @@ pub fn runWith(in: *const Instances, id: *const registry.Id, opts: Options, scri
     defer args.deinit(gpa);
     try args.appendSlice(gpa, &.{ "attach", ref, "--renderer", "ascii", "--no-config", "--log-file", log_path });
     try args.appendSlice(gpa, opts.extra);
-    return .{ .in = in, .r = try pty.runTemui(gpa, .{ .args = args.items, .log_path = log_path, .env = envs.items }, script) };
+    return .{ .in = in, .r = try pty.runRemoo(gpa, .{ .args = args.items, .log_path = log_path, .env = envs.items }, script) };
 }
 
 pub fn deinit(a: *Attached) void {

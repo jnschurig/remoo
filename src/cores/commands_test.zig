@@ -15,7 +15,7 @@ const text = @import("text.zig");
 
 const signed_platform: catalog.Platform = if (builtin.os.tag == .windows) .windows_x86_64 else .linux_x86_64;
 const build_time: u64 = 1795737600;
-const test_core = "temui_test";
+const test_core = "remoo_test";
 
 const Harness = struct {
     tmp: testing.TmpDir,
@@ -125,7 +125,7 @@ test "list: nothing installed" {
         h.init(with_dir);
         defer h.deinit();
         try expectCode(&h, 0, try commands.list(&h.ctx));
-        try testing.expectEqualStrings("No cores installed. To install one: temui core install snes\n", h.out.written());
+        try testing.expectEqualStrings("No cores installed. To install one: remoo core install snes\n", h.out.written());
         try testing.expectEqualStrings("", h.err.written());
     }
 }
@@ -206,8 +206,8 @@ test "remove: a name that isn't installed doesn't stop the rest" {
     try h.install("snes9x", "a", "1");
     try expectCode(&h, 1, try commands.remove(&h.ctx, &.{ "nestopia", "Bad/Name", "snes9x" }));
     try testing.expectEqualStrings("removed snes9x\n", h.out.written());
-    try expectContains(h.err.written(), "temui: nestopia is not installed\n");
-    try expectContains(h.err.written(), "temui: 'Bad/Name' is not a system");
+    try expectContains(h.err.written(), "remoo: nestopia is not installed\n");
+    try expectContains(h.err.written(), "remoo: 'Bad/Name' is not a system");
     try testing.expect(!h.exists("snes9x.json"));
 }
 
@@ -216,7 +216,7 @@ test "remove: no cores dir" {
     h.init(false);
     defer h.deinit();
     try expectCode(&h, 1, try commands.remove(&h.ctx, &.{"snes"}));
-    try testing.expectEqualStrings("temui: snes9x is not installed\n", h.err.written());
+    try testing.expectEqualStrings("remoo: snes9x is not installed\n", h.err.written());
 }
 
 fn libFile(h: *Harness, buf: *catalog.LibNameBuf) []const u8 {
@@ -238,7 +238,7 @@ test "install: first install, then a no-op, even after upstream changes" {
     var lib_hash: [32]u8 = undefined;
     Sha256.hash(h.served.lib, &lib_hash, .{});
     const key_hex = testKeyHex();
-    const want = try gpa.print("installed temui_test: temui test core 1, built 2026-11-27, signed (key {s}\u{2026}), sha256 {s}\n", .{ key_hex[0..8], &text.hexPrefix(lib_hash) });
+    const want = try gpa.print("installed remoo_test: remoo test core 1, built 2026-11-27, signed (key {s}\u{2026}), sha256 {s}\n", .{ key_hex[0..8], &text.hexPrefix(lib_hash) });
     defer gpa.free(want);
     try testing.expectEqualStrings(want, h.out.written());
     try testing.expectEqualStrings("", h.err.written());
@@ -252,18 +252,18 @@ test "install: first install, then a no-op, even after upstream changes" {
         try testing.expectEqualStrings(&key_hex, v.verification.signed);
         try testing.expectEqual(@as(?u64, build_time), v.build_time);
         try testing.expectEqualStrings(&pin_mod.hexHash(lib_hash), v.sha256);
-        try testing.expectEqualStrings("temui test core", v.library_name);
+        try testing.expectEqualStrings("remoo test core", v.library_name);
         try testing.expectEqualStrings("1", v.library_version);
         try testing.expectEqual(@as(u64, 1_795_000_200), v.downloaded_at);
         try testing.expect(std.mem.endsWith(u8, v.source_url, h.served.route(test_core, "zip").path));
     }
     var lbuf: catalog.LibNameBuf = undefined;
-    try h.expectFiles(&.{ "temui_test.json", libFile(&h, &lbuf) });
+    try h.expectFiles(&.{ "remoo_test.json", libFile(&h, &lbuf) });
     try testing.expectEqual(store_mod.Status.ok, try h.ctx.store().?.status(gpa, test_core));
 
     h.reset();
     try expectCode(&h, 0, try commands.install(&h.ctx, &.{test_core}, .{}));
-    try testing.expectEqualStrings("temui_test is already installed (built 2026-11-27, signed)\n", h.out.written());
+    try testing.expectEqualStrings("remoo_test is already installed (built 2026-11-27, signed)\n", h.out.written());
     try testing.expectEqual(2, h.served.totalHits());
 
     h.served.route(test_core, "zip").response = .{ .ok = .{ .body = try h.served.zip(libFile(&h, &lbuf), "new bytes") } };
@@ -288,7 +288,7 @@ test "install: a tampered library is detected and refused" {
 
     h.reset();
     try expectCode(&h, 1, try commands.install(&h.ctx, &.{test_core}, .{}));
-    try testing.expectEqualStrings("temui: temui_test was modified since it was pinned (its sha256 no longer matches); run: temui core update temui_test\n", h.err.written());
+    try testing.expectEqualStrings("remoo: remoo_test was modified since it was pinned (its sha256 no longer matches); run: remoo core update remoo_test\n", h.err.written());
     try testing.expectEqual(2, h.served.totalHits());
 }
 
@@ -300,7 +300,7 @@ test "install: a missing .sig, with and without --allow-unsigned" {
     h.served.route(test_core, "sig").response = .not_found;
 
     try expectCode(&h, 1, try commands.install(&h.ctx, &.{test_core}, .{}));
-    try expectContains(h.err.written(), "temui: temui_test: the buildbot publishes no signature for ");
+    try expectContains(h.err.written(), "remoo: remoo_test: the buildbot publishes no signature for ");
     try expectContains(h.err.written(), "refusing (use --allow-unsigned to install it unsigned)\n");
     try h.expectFiles(&.{});
 
@@ -385,8 +385,8 @@ test "install: a core the buildbot doesn't build, with the system's alternative"
     try h.serve(signed_platform);
     try expectCode(&h, 1, try commands.install(&h.ctx, &.{ "gb", "nestopia" }, .{}));
     const want = try testing.allocator.print(
-        \\temui: gambatte is not available for {0s} on the buildbot; try: temui core install sameboy
-        \\temui: nestopia is not available for {0s} on the buildbot
+        \\remoo: gambatte is not available for {0s} on the buildbot; try: remoo core install sameboy
+        \\remoo: nestopia is not available for {0s} on the buildbot
         \\
     , .{h.ctx.source.platform.name()});
     defer testing.allocator.free(want);
@@ -402,9 +402,9 @@ test "install: a zip without the library, and an oversized library" {
     const z = h.served.route(test_core, "zip");
     const good = z.response.ok.body;
 
-    z.response = .{ .ok = .{ .body = try h.served.zip("x/temui_test_libretro.so", h.served.lib) } };
+    z.response = .{ .ok = .{ .body = try h.served.zip("x/remoo_test_libretro.so", h.served.lib) } };
     try expectCode(&h, 1, try commands.install(&h.ctx, &.{test_core}, .{}));
-    try expectContains(h.err.written(), " has no temui_test_libretro.");
+    try expectContains(h.err.written(), " has no remoo_test_libretro.");
     try h.expectFiles(&.{});
 
     z.response = .{ .ok = .{ .body = good } };
@@ -421,12 +421,12 @@ test "install: unsigned macOS, with its note once per run" {
     h.init(true);
     defer h.deinit();
     h.ctx.source.platform = .macos_aarch64;
-    try h.addCoreLater("temui_test2");
+    try h.addCoreLater("remoo_test2");
     try h.serve(.macos_aarch64);
-    try expectCode(&h, 0, try commands.install(&h.ctx, &.{ test_core, "temui_test2" }, .{}));
-    try testing.expectEqualStrings("temui: note: " ++ commands.macos_note ++ "\n", h.err.written());
-    try expectContains(h.out.written(), "installed temui_test: ");
-    try expectContains(h.out.written(), "installed temui_test2: ");
+    try expectCode(&h, 0, try commands.install(&h.ctx, &.{ test_core, "remoo_test2" }, .{}));
+    try testing.expectEqualStrings("remoo: note: " ++ commands.macos_note ++ "\n", h.err.written());
+    try expectContains(h.out.written(), "installed remoo_test: ");
+    try expectContains(h.out.written(), "installed remoo_test2: ");
     try expectContains(h.out.written(), ", unsigned, sha256 ");
     try testing.expectEqual(0, h.served.hits(test_core, "sig"));
 }
@@ -437,7 +437,7 @@ test "install: windows-aarch64 fails with no network access" {
     defer h.deinit();
     try h.serve(.windows_aarch64);
     try expectCode(&h, 1, try commands.install(&h.ctx, &.{ "snes", test_core }, .{}));
-    try testing.expectEqualStrings("temui: " ++ commands.windows_aarch64_msg ++ "\n", h.err.written());
+    try testing.expectEqualStrings("remoo: " ++ commands.windows_aarch64_msg ++ "\n", h.err.written());
     try testing.expectEqual(0, h.served.totalHits());
 }
 
@@ -494,7 +494,7 @@ test "update: up to date" {
     try h.serve(signed_platform);
     try installed(&h);
     try expectCode(&h, 0, try commands.update(&h.ctx, &.{}, .{}));
-    try testing.expectEqualStrings("temui_test is up to date (built 2026-11-27)\n", h.out.written());
+    try testing.expectEqualStrings("remoo_test is up to date (built 2026-11-27)\n", h.out.written());
     try testing.expectEqualStrings("", h.err.written());
 }
 
@@ -508,7 +508,7 @@ test "update: replaces the library and rewrites the pin" {
     try h.served.setUpstream(test_core, v2, build_time + day);
 
     try expectCode(&h, 0, try commands.update(&h.ctx, &.{test_core}, .{}));
-    const want = try testing.allocator.print("updated temui_test: 2026-11-27 {s} \u{2192} 2026-11-28 {s}\n", .{
+    const want = try testing.allocator.print("updated remoo_test: 2026-11-27 {s} \u{2192} 2026-11-28 {s}\n", .{
         &text.hexPrefix(hashOf(h.served.lib)), &text.hexPrefix(hashOf(v2)),
     });
     defer testing.allocator.free(want);
@@ -519,7 +519,7 @@ test "update: replaces the library and rewrites the pin" {
     try testing.expectEqual(@as(?u64, build_time + day), p.value.build_time);
     try testing.expectEqual(hashOf(v2), p.value.hash());
     var lbuf: catalog.LibNameBuf = undefined;
-    try h.expectFiles(&.{ "temui_test.json", libFile(&h, &lbuf) });
+    try h.expectFiles(&.{ "remoo_test.json", libFile(&h, &lbuf) });
 }
 
 test "update --check: only the .sig is fetched, and nothing changes" {
@@ -531,13 +531,13 @@ test "update --check: only the .sig is fetched, and nothing changes" {
     const zip_hits = h.served.hits(test_core, "zip");
 
     try expectCode(&h, 0, try commands.update(&h.ctx, &.{}, .{ .check = true }));
-    try testing.expectEqualStrings("temui_test is up to date (built 2026-11-27)\n", h.out.written());
+    try testing.expectEqualStrings("remoo_test is up to date (built 2026-11-27)\n", h.out.written());
 
     const v2 = try h.served.variant("v2");
     try h.served.setUpstream(test_core, v2, build_time + day);
     h.reset();
     try expectCode(&h, 10, try commands.update(&h.ctx, &.{}, .{ .check = true }));
-    try expectContains(h.out.written(), "temui_test: update available: 2026-11-27 ");
+    try expectContains(h.out.written(), "remoo_test: update available: 2026-11-27 ");
     try expectContains(h.out.written(), " \u{2192} 2026-11-28 ");
     try testing.expectEqual(zip_hits, h.served.hits(test_core, "zip"));
     try testing.expectEqual(3, h.served.hits(test_core, "sig"));
@@ -557,32 +557,32 @@ test "update --check on an unsigned pin downloads but doesn't replace" {
     h.reset();
 
     try expectCode(&h, 10, try commands.update(&h.ctx, &.{test_core}, .{ .check = true }));
-    try expectContains(h.out.written(), "temui_test: update available: unknown ");
+    try expectContains(h.out.written(), "remoo_test: update available: unknown ");
     try testing.expectEqual(2, h.served.hits(test_core, "zip"));
     try testing.expectEqual(hashOf(h.served.lib), try libHash(&h));
     var lbuf: catalog.LibNameBuf = undefined;
-    try h.expectFiles(&.{ "temui_test.json", libFile(&h, &lbuf) });
+    try h.expectFiles(&.{ "remoo_test.json", libFile(&h, &lbuf) });
 }
 
 test "update: an error and an update together exit 1" {
     var h: Harness = undefined;
     h.init(true);
     defer h.deinit();
-    try h.addCoreLater("temui_test2");
+    try h.addCoreLater("remoo_test2");
     try h.serve(signed_platform);
-    try expectCode(&h, 0, try commands.install(&h.ctx, &.{ test_core, "temui_test2" }, .{}));
+    try expectCode(&h, 0, try commands.install(&h.ctx, &.{ test_core, "remoo_test2" }, .{}));
     const v2 = try h.served.variant("v2");
     try h.served.setUpstream(test_core, v2, build_time + day);
-    h.served.route("temui_test2", "zip").response = .not_found;
+    h.served.route("remoo_test2", "zip").response = .not_found;
     h.reset();
 
     try expectCode(&h, 1, try commands.update(&h.ctx, &.{}, .{}));
-    try expectContains(h.out.written(), "updated temui_test: ");
-    try expectContains(h.err.written(), "temui: temui_test2 is not available for ");
+    try expectContains(h.out.written(), "updated remoo_test: ");
+    try expectContains(h.err.written(), "remoo: remoo_test2 is not available for ");
     try testing.expectEqual(hashOf(v2), try libHash(&h));
 
     try h.served.setUpstream(test_core, try h.served.variant("v3"), build_time + 2 * day);
-    h.served.route("temui_test2", "sig").response = .not_found;
+    h.served.route("remoo_test2", "sig").response = .not_found;
     h.reset();
     try expectCode(&h, 1, try commands.update(&h.ctx, &.{}, .{ .check = true }));
 }
@@ -599,13 +599,13 @@ test "update: a downgrade is refused, then allowed" {
     for ([_]bool{ false, true }) |check| {
         h.reset();
         try expectCode(&h, 1, try commands.update(&h.ctx, &.{test_core}, .{ .check = check }));
-        try testing.expectEqualStrings("temui: temui_test: buildbot offers 2026-11-20, older than pinned 2026-11-27; refusing (use --allow-downgrade)\n", h.err.written());
+        try testing.expectEqualStrings("remoo: remoo_test: buildbot offers 2026-11-20, older than pinned 2026-11-27; refusing (use --allow-downgrade)\n", h.err.written());
     }
     try testing.expectEqual(hashOf(h.served.lib), try libHash(&h));
 
     h.reset();
     try expectCode(&h, 0, try commands.update(&h.ctx, &.{test_core}, .{ .allow_downgrade = true }));
-    try expectContains(h.out.written(), "updated temui_test: 2026-11-27 ");
+    try expectContains(h.out.written(), "updated remoo_test: 2026-11-27 ");
     try testing.expectEqual(hashOf(old), try libHash(&h));
 }
 
@@ -620,7 +620,7 @@ test "update repairs modified, missing and broken records" {
     const cases = [_]struct { []const u8, []const u8 }{
         .{ "modified", " (replaces a modified library)\n" },
         .{ "missing", " (replaces a missing library)\n" },
-        .{ "broken record", "updated temui_test: broken record \u{2192} 2026-11-27 " },
+        .{ "broken record", "updated remoo_test: broken record \u{2192} 2026-11-27 " },
     };
     for (cases) |c| {
         if (std.mem.eql(u8, c[0], "modified")) {
@@ -628,11 +628,11 @@ test "update repairs modified, missing and broken records" {
         } else if (std.mem.eql(u8, c[0], "missing")) {
             try h.tmp.dir.deleteFile(testing.io, lib);
         } else {
-            try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "temui_test.json", .data = "{" });
+            try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "remoo_test.json", .data = "{" });
         }
         h.reset();
         try expectCode(&h, 10, try commands.update(&h.ctx, &.{test_core}, .{ .check = true }));
-        const want = try testing.allocator.print("temui_test: {s}; temui core update temui_test would reinstall it\n", .{c[0]});
+        const want = try testing.allocator.print("remoo_test: {s}; remoo core update remoo_test would reinstall it\n", .{c[0]});
         defer testing.allocator.free(want);
         try testing.expectEqualStrings(want, h.out.written());
 
@@ -649,14 +649,14 @@ test "update: a name that isn't installed, nothing installed, windows-aarch64" {
     defer h.deinit();
     try h.serve(signed_platform);
     try expectCode(&h, 0, try commands.update(&h.ctx, &.{}, .{}));
-    try testing.expectEqualStrings("No cores installed. To install one: temui core install snes\n", h.out.written());
+    try testing.expectEqualStrings("No cores installed. To install one: remoo core install snes\n", h.out.written());
     h.reset();
     try expectCode(&h, 1, try commands.update(&h.ctx, &.{"nes"}, .{}));
-    try testing.expectEqualStrings("temui: fceumm is not installed; run: temui core install fceumm\n", h.err.written());
+    try testing.expectEqualStrings("remoo: fceumm is not installed; run: remoo core install fceumm\n", h.err.written());
     try testing.expectEqual(0, h.served.totalHits());
 
     h.ctx.source.platform = .windows_aarch64;
     h.reset();
     try expectCode(&h, 1, try commands.update(&h.ctx, &.{}, .{}));
-    try testing.expectEqualStrings("temui: " ++ commands.windows_aarch64_msg ++ "\n", h.err.written());
+    try testing.expectEqualStrings("remoo: " ++ commands.windows_aarch64_msg ++ "\n", h.err.written());
 }

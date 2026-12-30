@@ -436,7 +436,7 @@ fn handleEnvironment(s: *State, cmd: c_uint, data: ?*anyopaque) error{OutOfMemor
         },
         c.RETRO_ENVIRONMENT_GET_LOG_INTERFACE => {
             const cb: *c.struct_retro_log_callback = @ptrCast(@alignCast(data orelse return false));
-            cb.log = @ptrCast(&core_log.temui_core_log);
+            cb.log = @ptrCast(&core_log.remoo_core_log);
             return true;
         },
         c.RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY => {
@@ -509,7 +509,7 @@ fn handleEnvironment(s: *State, cmd: c_uint, data: ?*anyopaque) error{OutOfMemor
             return true;
         },
         c.RETRO_ENVIRONMENT_SET_HW_RENDER => {
-            log.warn("core asked for hardware rendering, which temui does not support (D3)", .{});
+            log.warn("core asked for hardware rendering, which remoo does not support (D3)", .{});
             return false;
         },
         c.RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME => {
@@ -626,7 +626,7 @@ test "load errors: missing file, not a library" {
     var diag: Diagnostic = .{};
     var cfg = testConfig(&.{});
 
-    cfg.core_path = "does-not-exist/temui_nope_libretro.so";
+    cfg.core_path = "does-not-exist/remoo_nope_libretro.so";
     try testing.expectError(error.CoreOpenFailed, load(testing.allocator, testing.io, cfg, &diag));
     try testing.expect(std.mem.startsWith(u8, diag.message(), "cannot load core does-not-exist/"));
     try testing.expect(std.mem.findScalar(u8, diag.message(), '\n') == null);
@@ -640,7 +640,7 @@ test "load errors: missing file, not a library" {
 test "the test core resolves and loads; system info" {
     try loadTestCore(&.{});
     defer unload();
-    try testing.expectEqualStrings("temui test core", systemInfo().name);
+    try testing.expectEqualStrings("remoo test core", systemInfo().name);
     try testing.expectEqual(pixels.Format.xrgb8888, pixelFormat());
     try testing.expectEqual(0, optionWarnings().len);
     try testing.expectEqual(@as(f64, 60), avInfo().timing.fps);
@@ -653,7 +653,7 @@ test "probe: the test core's info, a non-library, and load afterwards" {
     const cfg = testConfig(&.{});
     const info = try probe(testing.allocator, testing.io, cfg.core_path, &diag);
     defer info.deinit(testing.allocator);
-    try testing.expectEqualStrings("temui test core", info.library_name);
+    try testing.expectEqualStrings("remoo test core", info.library_name);
     try testing.expectEqualStrings("1", info.library_version);
     try testing.expect(!isLoaded());
 
@@ -663,7 +663,7 @@ test "probe: the test core's info, a non-library, and load afterwards" {
     try loadTestCore(&.{});
     defer unload();
     try runFrame();
-    try testing.expectEqualStrings("temui test core", systemInfo().name);
+    try testing.expectEqualStrings("remoo test core", systemInfo().name);
     try testing.expectError(error.AlreadyLoaded, probe(testing.allocator, testing.io, cfg.core_path, &diag));
 }
 
@@ -785,7 +785,7 @@ test "save at 30, restore: frames 31-60 match" {
     try testing.expectError(error.UnserializeFailed, unserialize(buf[1..]));
 }
 
-test "the test core's tone: a sine by default, silent samples with temui_test_tone=off" {
+test "the test core's tone: a sine by default, silent samples with remoo_test_tone=off" {
     for ([_]bool{ false, true }) |silent| {
         try loadTestCore(if (silent) &.{.{ .key = testcore.tone_key, .value = "off" }} else &.{});
         defer unload();
@@ -798,7 +798,7 @@ test "the test core's tone: a sine by default, silent samples with temui_test_to
     }
 }
 
-test "temui_test_flash=on: one color while A is held, the usual picture otherwise" {
+test "remoo_test_flash=on: one color while A is held, the usual picture otherwise" {
     var buttons: Buttons = @splat(false);
     buttons[c.RETRO_DEVICE_ID_JOYPAD_A] = true;
     for ([_]bool{ false, true }) |on| {
@@ -903,7 +903,7 @@ test "pixel formats via the option, including the 0RGB1555 default" {
 test "option warnings are collected at load" {
     try loadTestCore(&.{
         .{ .key = testcore.pixel_format_key, .value = "cmyk" },
-        .{ .key = "temui_test_nope", .value = "1" },
+        .{ .key = "remoo_test_nope", .value = "1" },
     });
     defer unload();
     try testing.expectEqual(pixels.Format.xrgb8888, pixelFormat());
@@ -928,7 +928,7 @@ test "core log lines reach the sink with their level" {
     try loadTestCore(&.{});
     defer unload();
     const text = Capture.line[0..Capture.len];
-    try testing.expect(std.mem.startsWith(u8, text, "temui test core: loaded "));
+    try testing.expect(std.mem.startsWith(u8, text, "remoo test core: loaded "));
     try testing.expect(std.mem.endsWith(u8, text, ", format xrgb8888"));
     try testing.expectEqual(std.log.Level.info, Capture.level);
 }

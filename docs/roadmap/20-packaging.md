@@ -1,9 +1,9 @@
 # 20 · Packaging
 
-> Seed prompt for `/spec-and-dev docs/roadmap/20-packaging.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/20-packaging.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **later**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-Install temui with Homebrew and Scoop, and remove macOS Gatekeeper friction with signing and notarization.
+Install remoo with Homebrew and Scoop, and remove macOS Gatekeeper friction with signing and notarization.
 
 ## Context
 - D12 — package managers and macOS signing/notarization come after the release pipeline.
@@ -27,5 +27,5 @@ Install temui with Homebrew and Scoop, and remove macOS Gatekeeper friction with
 
 ## Open questions for the cycle's interview
 - Apple Developer account and secret management in CI?
-- A tap in this repo or a separate `homebrew-temui` repo?
+- A tap in this repo or a separate `homebrew-remoo` repo?
 - Is Windows signing needed to avoid SmartScreen warnings?

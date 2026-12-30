@@ -1,6 +1,6 @@
 # 11 · Game control mapping
 
-> Seed prompt for `/spec-and-dev docs/roadmap/11-game-control-mapping.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/11-game-control-mapping.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Every supported system has sensible keyboard controls out of the box, and users can remap them from the TUI.
@@ -8,14 +8,14 @@ Every supported system has sensible keyboard controls out of the box, and users 
 ## Context
 - D9 — bindings are configurable; input can also come from the control socket later.
 - D15 — game control mapping is its own item; remapping happens in TUI mode.
-- D11 — mappings are stored in config; values temui writes itself go in the state directory, never in `config.lua`.
+- D11 — mappings are stored in config; values remoo writes itself go in the state directory, never in `config.lua`.
 - Item 06 shipped hardcoded default bindings; **this item replaces them** with the configurable mapping system.
 
 ## In scope
 - Mapping model: physical input → RetroPad button/axis, per system, with per-ROM overrides if cheap.
 - Per-system defaults for SNES, NES, and GB/GBC.
 - A remapping screen in TUI mode: select a button, press a key, conflict detection.
-- Persist mappings. `config.lua` is the user's code and temui never writes it (10), so a remap made in the UI needs a file temui writes (in the state or data directory), layered over the mappings in `config.lua`.
+- Persist mappings. `config.lua` is the user's code and remoo never writes it (10), so a remap made in the UI needs a file remoo writes (in the state or data directory), layered over the mappings in `config.lua`.
 - Design the model so gamepad inputs (item 15) can be added without changing its shape.
 
 ## Out of scope

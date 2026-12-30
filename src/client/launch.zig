@@ -102,13 +102,13 @@ pub fn start(arena: Allocator, io: Io, how: detach.Options, g: Game, l: Log, cwd
     const live = try registry.list(arena, io, dir);
     for (live.entries) |e| if (std.mem.eql(u8, &e.id, &id)) return .{ .meta = e.meta, .held = held };
     held.letGo(io);
-    try said.print("temui: session {s} ended before it could be shown\n", .{id});
+    try said.print("remoo: session {s} ended before it could be shown\n", .{id});
     try tellLog(arena, io, l, held.pid.?, said);
     return null;
 }
 
 fn tellLog(arena: Allocator, io: Io, l: Log, pid: u32, w: *Io.Writer) !void {
-    if (try l.ofSession(arena, io, pid)) |p| try w.print("temui: the session's log: {s}\n", .{p});
+    if (try l.ofSession(arena, io, pid)) |p| try w.print("remoo: the session's log: {s}\n", .{p});
 }
 
 const testing = std.testing;
@@ -195,13 +195,13 @@ test "a session whose starter goes away before joining ends itself, and runs no 
     defer in.deinit();
     defer in.killAll();
     var environ: std.process.Environ.Map = .init(arena);
-    try environ.put("TEMUI_RUNTIME_DIR", in.path);
+    try environ.put("REMOO_RUNTIME_DIR", in.path);
     var runtime = (try rundir.open(arena, testing.io, dirs.envFromProcess(&environ))).ok;
     defer runtime.deinit(arena, testing.io);
     const o = @import("test_options");
     const tmp = Io.Dir.path.dirname(in.path).?;
     var said: Io.Writer.Allocating = .init(arena);
-    var s = try start(arena, testing.io, .{ .exe = o.temui_exe, .environ = &environ }, .{
+    var s = try start(arena, testing.io, .{ .exe = o.remoo_exe, .environ = &environ }, .{
         .rom = try Io.Dir.cwd().realPathFileAlloc(testing.io, o.testcore_rom, arena),
         .core = try Io.Dir.cwd().realPathFileAlloc(testing.io, o.test_core_path, arena),
         .kind = .play,

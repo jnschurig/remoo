@@ -244,11 +244,11 @@ test "a save keeps what controls.lua holds even when the config doesn't require 
 test "save creates the config directory" {
     var f: Fixture = try .init();
     defer f.deinit();
-    const p = try Io.Dir.path.join(f.arena.allocator(), &.{ f.dir, "new", "temui", "controls.lua" });
+    const p = try Io.Dir.path.join(f.arena.allocator(), &.{ f.dir, "new", "remoo", "controls.lua" });
     var s: Store = .init(&f.cfg, p);
     s.set(.gb, map.System.gb.defaults());
     try s.save(testing.io, testing.allocator);
-    const back = try file.readBack(f.arena.allocator(), try f.read("new/temui/controls.lua"));
+    const back = try file.readBack(f.arena.allocator(), try f.read("new/remoo/controls.lua"));
     const def = map.System.gb.defaults();
     try testing.expect(back.get(.gb).?.eql(&def));
 }

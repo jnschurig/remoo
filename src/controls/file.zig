@@ -7,15 +7,15 @@ const lua = @import("../config/lua.zig");
 pub const name = "controls.lua";
 
 pub const header =
-    \\-- controls.lua: game controls remapped in temui's controls screen.
+    \\-- controls.lua: game controls remapped in remoo's controls screen.
     \\--
-    \\-- temui writes this file. config.lua loads it with
+    \\-- remoo writes this file. config.lua loads it with
     \\--
     \\--   controls = require "controls"
     \\--
     \\-- and removing that line stops these remaps from applying. You can edit
     \\-- the values by hand, but comments other than this header are lost when
-    \\-- temui saves.
+    \\-- remoo saves.
     \\
 ;
 

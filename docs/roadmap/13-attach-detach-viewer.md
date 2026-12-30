@@ -1,18 +1,18 @@
 # 13 · Attach / detach viewer
 
-> Seed prompt for `/spec-and-dev docs/roadmap/13-attach-detach-viewer.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/13-attach-detach-viewer.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Watch and control a running instance from any terminal, then detach and leave it running.
 
 ## Context
-- D5 — `temui attach` connects as a viewer; detaching never kills the instance.
+- D5 — `remoo attach` connects as a viewer; detaching never kills the instance.
 - D6 — the viewer uses the same protocol as `ctl` ([protocol.md](../protocol.md)). Item 12 built the transport: `attach {fps}` sends `frame` events that point into the shared-memory frame file, and an `exit` event with its reason; `src/control/client.zig` and `frame_shm.Reader` are the client side.
 - D8 — each viewer sets its own presentation rate; speed control.
 - D10 — only one process plays audio; `--audio` moves audio to the attaching viewer.
 
 ## In scope
-- `temui attach <instance> [--fps N] [--audio]`.
+- `remoo attach <instance> [--fps N] [--audio]`.
 - Receive frames (shared memory when local) and render them with item 04's renderers.
 - Forward keyboard input from the viewer to a `play` or browser instance, and to a **playable** `run` instance: one started as playable, as the session list (item 14) and the Rex plugin (item 30) do. **Any other `run` instance is watch-only:** a viewer never forwards input to it (scripts still drive it with `set_input`). An instance is playable or not from its start, and says so in its metadata and `info`, so every viewer treats it alike.
 - Speed and pause controls from the viewer: `+`/`=`, `-` and `0` change the focused instance's speed, as they do in `play` (like a focused buffer in nvim).
