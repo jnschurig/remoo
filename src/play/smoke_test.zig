@@ -147,6 +147,27 @@ test "play: the video menu changes the picture at once, also when paused" {
     try r.expectExit(0);
 }
 
+test "play: a resize without pixels asks for the cell size, and the answer redraws the picture, also after a panel" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var r = try runPlay(gpa, &.{ "--keyboard", "legacy", "--renderer", "kitty", "--scale", "1x", "--verbose" }, &.{
+        .{ .bytes = "", .log = "limited by assumed cell size", .signal = .WINCH },
+        .{ .bytes = "\x1b[6;32;14t", .out = "\x1b[16t" },
+        .{ .bytes = "", .log = "cell 14x32 px", .signal = .WINCH },
+        .{ .bytes = "\x1b[6;46;20t", .out = "\x1b[16t" },
+        .{ .bytes = " ", .log = "cell 20x46 px" },
+        .{ .bytes = "c", .log = "info(input): menu opened" },
+        .{ .bytes = "", .log = "controls opened from", .signal = .WINCH },
+        .{ .bytes = "\x1b[6;29;15t", .out = "\x1b[16t" },
+        .{ .bytes = " ", .log = "the terminal says a cell is 15x29 px" },
+        .{ .bytes = " ", .log = "cell 15x29 px" },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+}
+
 test "play: game input disabled, `i` rechecks the protocol: refused, then found and entered" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;

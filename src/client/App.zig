@@ -837,6 +837,7 @@ fn turn(a: *App) !?Closed {
     const t = a.clock.now();
     if (try a.feedKeys(wake, t)) |closed| return closed;
     a.term.afterKeys(&a.player.modes, t, &a.player.fx);
+    try a.learnCellPx();
     return a.act(try a.player.tick(a.remote(), t), t);
 }
 
@@ -984,6 +985,17 @@ fn resize(a: *App) !void {
     const window = a.term.window();
     a.panels.resize(window.cols, window.rows);
     a.empty.resize(window);
+    a.term.askCellPx();
+    try a.resizePicture();
+}
+
+fn learnCellPx(a: *App) !void {
+    const px = a.term.takeCellPx() orelse return;
+    const s = if (a.shown) |*s| s else return;
+    if (s.client.picture.viewer.learnCellPx(px)) try a.resizePicture();
+}
+
+fn resizePicture(a: *App) !void {
     if (a.panels.cover()) return;
     const p = if (a.shown) |*s| &s.client.picture else return;
     p.viewer.resize(a.term.events.winSize(), &p.stats) catch |err| {

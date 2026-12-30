@@ -244,7 +244,7 @@ Eight unthrottled instances together ran at 96 % of eight times one alone. An un
   - *Encoder:* a deflate encoder that knows the frame is made of blocks writes the enlarged zlib stream straight from the native frame. Zig's zlib is used for native frames and for inline-only sessions.
   - *Caps:* at most 2816×2016 px over shm and local inline zlib, and 2× per axis over temp files and in inline-only sessions (usually SSH). Over a cap the factor steps down and the terminal stretches more; the picture's size stays the same.
   - *Unread objects:* shm and file objects the terminal hasn't read stay below 256 MB. At the limit temui skips frames until it catches up.
-  - With an assumed cell size, filter and scale are ignored.
+  - *Cell size:* it can change with the font. A resize usually reports pixels, which give the new size; when one doesn't, as in `docker exec -it`, temui asks the terminal again (`CSI 16 t`) and redraws once it answers. With an assumed cell size, filter and scale are ignored.
 - **Half-block truecolor** (universal fallback): `▀` with foreground/background colors, two pixels per cell; only changed cells are redrawn.
 - **ASCII**: a brightness ramp with optional color. Resolution is the terminal's size in character cells (font size doesn't matter). Meant to be cheap when many instances are visible.
 

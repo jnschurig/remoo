@@ -1,6 +1,7 @@
 const std = @import("std");
 const keys = @import("keys.zig");
 const replies = @import("replies.zig");
+const CellPx = @import("caps.zig").CellPx;
 const text = @import("text.zig");
 
 const Event = keys.Event;
@@ -50,6 +51,7 @@ pub const Decoder = struct {
     last_ns: ?i96 = null,
     query: ?Query = null,
     answer: ?Answer = null,
+    cell_px: ?CellPx = null,
     suspect: bool = false,
     utf8: [4]u8 = undefined,
     utf8_len: u3 = 0,
@@ -74,6 +76,11 @@ pub const Decoder = struct {
     pub fn takeAnswer(d: *Decoder) ?Answer {
         defer d.answer = null;
         return d.answer;
+    }
+
+    pub fn takeCellPx(d: *Decoder) ?CellPx {
+        defer d.cell_px = null;
+        return d.cell_px;
     }
 
     pub fn switchToLegacy(d: *Decoder) void {
@@ -228,6 +235,12 @@ pub const Decoder = struct {
                     d.query = null;
                     d.answer = if ((q.flags orelse 0) != 0) .active else .inactive;
                 }
+                return null;
+            },
+            .cell_px => {
+                if (e.dims()) |hw| if (hw[0] > 0 and hw[1] > 0) {
+                    d.cell_px = .{ .w = hw[1], .h = hw[0] };
+                };
                 return null;
             },
             .other => {},
@@ -797,6 +810,19 @@ test "kitty: the answer is active for nonzero flags, inactive for zero flags or 
         try testing.expectEqual(c.want, d.takeAnswer().?);
         _ = feedAll(&d, c.reply, 0, &buf);
         try testing.expectEqual(null, d.takeAnswer());
+    }
+}
+
+test "a cell size reply is kept, the latest one, and never read as a key" {
+    var buf: [8]Input = undefined;
+    for ([_]Mode{ .kitty, .legacy }) |mode| {
+        var d: Decoder = .init(mode);
+        try testing.expectEqual(null, d.takeCellPx());
+        try expectInputsEql(&.{}, feedAll(&d, "\x1b[6;32;14t\x1b[6;46", 0, &buf));
+        try expectInputsEql(&.{}, feedAll(&d, ";20t\x1b[6;0;0t\x1b[6;9t", 1, &buf));
+        try testing.expect(!d.wantsQuery());
+        try testing.expectEqual(CellPx{ .w = 20, .h = 46 }, d.takeCellPx().?);
+        try testing.expectEqual(null, d.takeCellPx());
     }
 }
 

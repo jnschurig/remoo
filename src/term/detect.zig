@@ -22,11 +22,13 @@ const probe_order = [_]Transport{ .shm, .file, .zlib };
 
 const da1 = "\x1b[c";
 
+pub const cell_px_query = "\x1b[16t";
+
 const round1_queries = std.fmt.comptimePrint("\x1b_Gi={d},s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\", .{query_id}) ++
     "\x1b[?u" ++
     "\x1b[48:2::1:2:3m\x1bP$qm\x1b\\\x1b[0m" ++
     "\x1b[14t" ++
-    "\x1b[16t" ++
+    cell_px_query ++
     "\x1b[>0q";
 
 pub const Options = struct {

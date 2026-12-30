@@ -353,6 +353,13 @@ fn statsShown(v: *const Viewer) bool {
     return v.detailed_stats;
 }
 
+pub fn learnCellPx(v: *Viewer, px: caps.CellPx) bool {
+    if (v.cell_px_known and std.meta.eql(v.cell_px, px)) return false;
+    v.cell_px = px;
+    v.cell_px_known = true;
+    return true;
+}
+
 pub fn resize(v: *Viewer, ws: ?caps.WinSize, stats: *Stats) !void {
     v.buf.clearRetainingCapacity();
     const w = &v.buf.writer;
@@ -1095,6 +1102,27 @@ test "a resize that reports pixels makes the cell size known, and leftover pixel
     try testing.expect(!v.renderer.impl.kitty.plan(testSource(1).frame, v.rect, null).?.limits.contains(.assumed_cell));
     try v.resize(.{ .cols = 38, .rows = 6, .px_w = 542, .px_h = 200 }, &h.stats);
     try testing.expectEqual(caps.CellPx{ .w = 14, .h = 32 }, v.cell_px);
+}
+
+test "a cell size learned later applies at the next resize; the one already known changes nothing" {
+    var h: Harness = .{};
+    defer h.deinit();
+    var v = try h.viewerOn(.kitty, 100, 40);
+    defer v.deinit(&h.stats);
+    const no_px: caps.WinSize = .{ .cols = 100, .rows = 40, .px_w = 0, .px_h = 0 };
+    v.cell_px_known = false;
+    v.setLook(.{ .filter = .nearest, .scale = .{ .times = 2 } });
+    for ([_]caps.CellPx{ .{ .w = 14, .h = 32 }, .{ .w = 20, .h = 46 } }) |px| {
+        try testing.expect(v.learnCellPx(px));
+        try testing.expect(!v.learnCellPx(px));
+        try v.resize(no_px, &h.stats);
+        try testing.expectEqual(px, v.cell_px);
+        const frame = testSource(1).frame;
+        const p = v.renderer.impl.kitty.plan(frame, v.rect, null).?;
+        try testing.expectEqual(2, p.times.?);
+        try testing.expectEqual(2 * frame.height, p.y.size);
+        try testing.expectEqual(0, p.y.total() % px.h);
+    }
 }
 
 test "resize re-centers and redraws an open box" {
