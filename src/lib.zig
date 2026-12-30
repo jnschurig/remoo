@@ -2,6 +2,7 @@ pub const render = struct {
     pub const Renderer = @import("render/Renderer.zig");
     pub const layout = @import("render/layout.zig");
     pub const kitty = @import("render/kitty.zig");
+    pub const scale = @import("render/scale.zig");
 };
 
 pub const term = struct {

@@ -7,6 +7,7 @@ pub const Input = struct {
     start_ns: u64,
     end_ns: u64,
     acks: []const u64,
+    sends: ?[]const u64 = null,
     bytes: u64,
     self_cpu_ns: u64,
     term_cpu_ns: ?u64 = null,
@@ -20,6 +21,8 @@ pub const Stats = struct {
     max_fps: f64,
     windows: u64,
     p99_frame_ms: f64,
+    ack_p50_ms: ?f64,
+    ack_p99_ms: ?f64,
     bytes_per_s: f64,
     self_cpu_pct: f64,
     self_ms_per_frame: f64,
@@ -30,6 +33,15 @@ pub const Stats = struct {
 
 fn f(x: u64) f64 {
     return @floatFromInt(x);
+}
+
+fn sorted(ns: []u64) []const u64 {
+    std.mem.sort(u64, ns, {}, std.sort.asc(u64));
+    return ns;
+}
+
+fn percentileMs(sorted_ns: []const u64, pct: usize) f64 {
+    return f(sorted_ns[(sorted_ns.len * pct + 99) / 100 - 1]) / std.time.ns_per_ms;
 }
 
 pub fn compute(in: Input, scratch: []u64) Stats {
@@ -65,10 +77,18 @@ pub fn compute(in: Input, scratch: []u64) Stats {
             o.* = a -| prev;
             prev = a;
         }
-        std.mem.sort(u64, iv, {}, std.sort.asc(u64));
-        const rank = (iv.len * 99 + 99) / 100;
-        p99_ms = f(iv[rank - 1]) / std.time.ns_per_ms;
+        p99_ms = percentileMs(sorted(iv), 99);
     }
+
+    var ack_p50_ms: ?f64 = null;
+    var ack_p99_ms: ?f64 = null;
+    if (in.sends) |sends| if (frames > 0) {
+        const took = scratch[0..in.acks.len];
+        for (in.acks, sends[0..in.acks.len], took) |a, s, *o| o.* = a -| s;
+        _ = sorted(took);
+        ack_p50_ms = percentileMs(took, 50);
+        ack_p99_ms = percentileMs(took, 99);
+    };
 
     const per_frame = struct {
         fn ms(cpu: u64, n: u64) f64 {
@@ -84,6 +104,8 @@ pub fn compute(in: Input, scratch: []u64) Stats {
         .max_fps = max_fps,
         .windows = windows,
         .p99_frame_ms = p99_ms,
+        .ack_p50_ms = ack_p50_ms,
+        .ack_p99_ms = ack_p99_ms,
         .bytes_per_s = f(in.bytes) / wall_s,
         .self_cpu_pct = 100 * f(in.self_cpu_ns) / f(wall_ns),
         .self_ms_per_frame = per_frame(in.self_cpu_ns, frames),
@@ -149,6 +171,23 @@ test "p99 frame interval uses nearest rank" {
         const s = compute(.{ .start_ns = start, .end_ns = t, .acks = &buf, .bytes = 0, .self_cpu_ns = 0 }, &scratch);
         try testing.expectApproxEqAbs(c.want, s.p99_frame_ms, 1e-9);
     }
+}
+
+test "time from sending to acknowledgement" {
+    const ms = std.time.ns_per_ms;
+    var sends: [100]u64 = undefined;
+    var acks: [100]u64 = undefined;
+    var scratch: [100]u64 = undefined;
+    for (&sends, &acks, 0..) |*s, *a, i| {
+        s.* = start + i * 16 * ms;
+        a.* = s.* + (if (i < 2) @as(u64, 30) else 4) * ms;
+    }
+    var in: Input = .{ .start_ns = start, .end_ns = start + 2 * s_ns, .acks = &acks, .sends = &sends, .bytes = 0, .self_cpu_ns = 0 };
+    const s = compute(in, &scratch);
+    try testing.expectApproxEqAbs(@as(f64, 4), s.ack_p50_ms.?, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 30), s.ack_p99_ms.?, 1e-9);
+    in.sends = null;
+    try testing.expectEqual(null, compute(in, &scratch).ack_p99_ms);
 }
 
 test "no frames fails; short runs use avg for min/max" {

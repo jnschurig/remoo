@@ -11,6 +11,14 @@ pub const Scale = union(enum) {
     auto,
     times: u8,
 
+    pub fn parse(text: []const u8) ?Scale {
+        if (std.mem.eql(u8, text, "fill")) return .fill;
+        if (std.mem.eql(u8, text, "auto")) return .auto;
+        const digits = if (std.mem.endsWith(u8, text, "x")) text[0 .. text.len - 1] else text;
+        if (digits.len != 1 or digits[0] < '1' or digits[0] > '9') return null;
+        return .{ .times = digits[0] - '0' };
+    }
+
     pub fn format(s: Scale, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (s) {
             .fill, .auto => try w.writeAll(@tagName(s)),
@@ -49,6 +57,7 @@ pub const Input = struct {
     aspect: f32,
     look: Look = .{},
     cap: Cap = .{},
+    factors: ?[2]u32 = null,
 };
 
 pub const Axis = struct {
@@ -179,6 +188,7 @@ pub fn plan(in: Input) ?Plan {
     if (p.filter == .sharp) {
         fx = @max(1, place.x.shown / in.width);
         fy = @max(1, place.y.shown / in.height);
+        if (in.factors) |forced| fx, fy = forced;
     }
     while (true) {
         p.x = .scaled(in.width, in.width * fx, place.x);
@@ -412,6 +422,26 @@ test "cap: the larger factor steps down, and the picture keeps its box" {
     try testing.expectEqual(Filter.sharp, near.filter);
     try testing.expectEqual([2]?u32{ 2, 2 }, .{ near.x.factor(), near.y.factor() });
     try testing.expect(near.limits.contains(.cap));
+}
+
+test "forced factors replace sharp's own, in the same box" {
+    var in = snes(246, 65, .{});
+    const free = plan(in).?;
+    for ([_][2]u32{ .{ 1, 1 }, .{ 3, 2 }, .{ 11, 9 }, .{ 14, 12 } }) |factors| {
+        in.factors = factors;
+        const p = plan(in).?;
+        try testing.expectEqual(free.box, p.box);
+        try expectSize(256 * factors[0], 224 * factors[1], p);
+    }
+}
+
+test "a scale's name parses back" {
+    for ([_]Scale{ .fill, .auto, .{ .times = 1 }, .{ .times = 9 } }) |s| {
+        var buf: [8]u8 = undefined;
+        try testing.expectEqual(s, Scale.parse(try std.mem.print(&buf, "{f}", .{s})).?);
+    }
+    try testing.expectEqual(Scale{ .times = 2 }, Scale.parse("2").?);
+    for ([_][]const u8{ "", "x", "0", "0x", "10x", "2xx", "-1", "Fill", "2.5x" }) |bad| try testing.expectEqual(null, Scale.parse(bad));
 }
 
 test "cap: a row stays inside deflate's window and the terminals' largest side" {

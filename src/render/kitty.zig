@@ -53,6 +53,7 @@ pub const Options = struct {
     cell_px_known: bool = true,
     clock: ?time.Clock = null,
     max_unread: u64 = max_unread,
+    factors: ?[2]u32 = null,
 };
 
 const Logged = struct {
@@ -74,6 +75,7 @@ pub const Kitty = struct {
     cell_px_known: bool,
     look: scale.Look = .{ .filter = .smooth },
     most_lines: ?u32 = null,
+    factors: ?[2]u32 = null,
     z: i32,
     pair: u32,
     ids: [2]u32,
@@ -119,6 +121,7 @@ pub const Kitty = struct {
             .cell_px_known = opts.cell_px_known,
             .z = opts.z,
             .max_unread = opts.max_unread,
+            .factors = opts.factors,
             .pair = pair,
             .ids = .{ 2 * pair + 1, 2 * pair + 2 },
             .transports = order,
@@ -172,6 +175,7 @@ pub const Kitty = struct {
             .aspect = aspect orelse frame.aspect(),
             .look = k.look,
             .cap = k.cap(),
+            .factors = k.factors,
         });
     }
 
@@ -179,11 +183,12 @@ pub const Kitty = struct {
         return k.transports.slice()[k.current];
     }
 
-    fn isLocal(k: *const Kitty) bool {
+    pub fn isLocal(k: *const Kitty) bool {
         return k.transports.contains(.shm) or k.transports.contains(.file);
     }
 
     fn cap(k: *const Kitty) scale.Cap {
+        if (k.factors != null) return .{};
         return capOf(k.transport(), k.isLocal());
     }
 

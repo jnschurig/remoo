@@ -2,7 +2,7 @@ const std = @import("std");
 const temui = @import("temui");
 const host = temui.host;
 
-pub const Source = enum { scroll, sprites, testcore };
+pub const Source = enum { scroll, sprites, noise, testcore };
 
 const tile = 16;
 const map_tiles = 8;
@@ -72,6 +72,10 @@ fn put(out: []u8, idx: usize, px: Rgb) void {
 pub fn render(scene: Source, w: u32, h: u32, f: u32, out: []u8) void {
     std.debug.assert(scene != .testcore);
     std.debug.assert(out.len == @as(usize, w) * h * 3);
+    if (scene == .noise) {
+        var prng: std.Random.DefaultPrng = .init(f % loop_frames);
+        return prng.random().bytes(out);
+    }
     const shift: u32 = if (scene == .scroll) f % loop_frames else 0;
     for (0..h) |y| for (0..w) |x| {
         put(out, y * w + x, background(@as(u32, @intCast(x)) + shift, @as(u32, @intCast(y)) + shift));
@@ -171,7 +175,7 @@ fn changedRatio(a: []const u8, b: []const u8) f64 {
 
 test "scenes are deterministic and loop seamlessly" {
     const gpa = testing.allocator;
-    for ([_]Source{ .scroll, .sprites }) |scene| {
+    for ([_]Source{ .scroll, .sprites, .noise }) |scene| {
         var l = try Loop.initScene(gpa, scene, 256, 224);
         defer l.deinit(gpa);
         const again = try gpa.alloc(u8, l.frame_len);
