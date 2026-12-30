@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub extern fn temui_core_log(level: c_int, fmt: ?[*:0]const u8, ...) callconv(.c) void;
+pub extern fn remoo_core_log(level: c_int, fmt: ?[*:0]const u8, ...) callconv(.c) void;
 
 const Sink = *const fn (level: std.log.Level, msg: []const u8) void;
 
@@ -16,7 +16,7 @@ fn mapLevel(level: c_int) std.log.Level {
     };
 }
 
-export fn temui_core_log_sink(level: c_int, msg: [*]const u8, len: usize) callconv(.c) void {
+export fn remoo_core_log_sink(level: c_int, msg: [*]const u8, len: usize) callconv(.c) void {
     sink(mapLevel(level), msg[0..len]);
 }
 
@@ -58,7 +58,7 @@ fn withCapture() Sink {
 }
 
 const LogFn = *const fn (c_int, ?[*:0]const u8, ...) callconv(.c) void;
-const logp: LogFn = &temui_core_log;
+const logp: LogFn = &remoo_core_log;
 
 test "formats integers, strings, chars and percent" {
     const prev = withCapture();

@@ -64,15 +64,15 @@ jobs:
               return 1
             fi
           }
-          check zig-out/linux-x86_64/temui      '^ELF 64-bit LSB .*x86-64.*dynamically linked'
-          check zig-out/linux-aarch64/temui     '^ELF 64-bit LSB .*ARM aarch64.*dynamically linked'
-          check zig-out/windows-x86_64/temui.exe  '^PE32\+ executable .*x86-64'
-          check zig-out/windows-aarch64/temui.exe '^PE32\+ executable .*Aarch64'
+          check zig-out/linux-x86_64/remoo      '^ELF 64-bit LSB .*x86-64.*dynamically linked'
+          check zig-out/linux-aarch64/remoo     '^ELF 64-bit LSB .*ARM aarch64.*dynamically linked'
+          check zig-out/windows-x86_64/remoo.exe  '^PE32\+ executable .*x86-64'
+          check zig-out/windows-aarch64/remoo.exe '^PE32\+ executable .*Aarch64'
 
       - name: Check glibc floor (2.28)
         run: |
           set -euo pipefail
-          for bin in zig-out/linux-x86_64/temui zig-out/linux-aarch64/temui; do
+          for bin in zig-out/linux-x86_64/remoo zig-out/linux-aarch64/remoo; do
             dynamic=$(readelf -d "$bin")
             grep -q 'NEEDED.*\[libc\.so\.6\]' <<<"$dynamic" \
               || { echo "::error file=$bin::no NEEDED libc.so.6"; exit 1; }
@@ -87,7 +87,7 @@ jobs:
       - name: Check linked libraries (glibc only)
         run: |
           set -euo pipefail
-          for bin in zig-out/linux-x86_64/temui zig-out/linux-aarch64/temui; do
+          for bin in zig-out/linux-x86_64/remoo zig-out/linux-aarch64/remoo; do
             readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tee "$RUNNER_TEMP/needed.txt"
             bad=$(grep -Ev '^(libc|libm|libdl|libpthread|librt)\.so\.[0-9]+$|^ld-linux-[a-z0-9_-]+\.so\.[0-9]+$' "$RUNNER_TEMP/needed.txt" || true)
             if [ -n "$bad" ]; then
@@ -98,26 +98,26 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: temui-linux-x86_64
-          path: zig-out/linux-x86_64/temui
+          name: remoo-linux-x86_64
+          path: zig-out/linux-x86_64/remoo
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: temui-linux-aarch64
-          path: zig-out/linux-aarch64/temui
+          name: remoo-linux-aarch64
+          path: zig-out/linux-aarch64/remoo
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: temui-windows-x86_64
-          path: zig-out/windows-x86_64/temui.exe
+          name: remoo-windows-x86_64
+          path: zig-out/windows-x86_64/remoo.exe
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: temui-windows-aarch64
-          path: zig-out/windows-aarch64/temui.exe
+          name: remoo-windows-aarch64
+          path: zig-out/windows-aarch64/remoo.exe
           retention-days: 14
           if-no-files-found: error
 
@@ -146,13 +146,13 @@ jobs:
               return 1
             fi
           }
-          check zig-out/macos-x86_64/temui  '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
-          check zig-out/macos-aarch64/temui '^Mach-O 64-bit (executable arm64|arm64 executable)'
+          check zig-out/macos-x86_64/remoo  '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
+          check zig-out/macos-aarch64/remoo '^Mach-O 64-bit (executable arm64|arm64 executable)'
 
       - name: Check linked libraries (no frameworks)
         run: |
           set -euo pipefail
-          for bin in zig-out/macos-x86_64/temui zig-out/macos-aarch64/temui; do
+          for bin in zig-out/macos-x86_64/remoo zig-out/macos-aarch64/remoo; do
             linked=$(otool -L "$bin")
             echo "$linked"
             if tail -n +2 <<<"$linked" | grep '\.framework/' >/dev/null; then
@@ -163,14 +163,14 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: temui-macos-x86_64
-          path: zig-out/macos-x86_64/temui
+          name: remoo-macos-x86_64
+          path: zig-out/macos-x86_64/remoo
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: temui-macos-aarch64
-          path: zig-out/macos-aarch64/temui
+          name: remoo-macos-aarch64
+          path: zig-out/macos-aarch64/remoo
           retention-days: 14
           if-no-files-found: error
 
@@ -212,18 +212,18 @@ jobs:
         run: |
           set -eo pipefail
           version=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' build.zig.zon)
-          log_dir=$(zig-out/bin/temui --help | sed -n 's/^Logs: //p')
+          log_dir=$(zig-out/bin/remoo --help | sed -n 's/^Logs: //p')
           [ -n "$log_dir" ] || { echo "::error::no 'Logs:' line in --help"; exit 1; }
           if [ "$RUNNER_OS" = Windows ]; then log_dir=$(cygpath -u "$log_dir"); fi
           echo "log dir: $log_dir"
 
-          list_logs() { { ls "$log_dir" 2>/dev/null || true; } | { grep -E '^temui-.*\.log$' || true; } | sort; }
+          list_logs() { { ls "$log_dir" 2>/dev/null || true; } | { grep -E '^remoo-.*\.log$' || true; } | sort; }
           list_logs > "$RUNNER_TEMP/before.txt"
 
-          zig-out/bin/temui --verbose --version > "$RUNNER_TEMP/stdout.txt"
-          printf 'temui %s\n' "$version" > "$RUNNER_TEMP/expected.txt"
+          zig-out/bin/remoo --verbose --version > "$RUNNER_TEMP/stdout.txt"
+          printf 'remoo %s\n' "$version" > "$RUNNER_TEMP/expected.txt"
           diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/stdout.txt" \
-            || { echo "::error::stdout is not exactly 'temui $version'"; exit 1; }
+            || { echo "::error::stdout is not exactly 'remoo $version'"; exit 1; }
 
           list_logs > "$RUNNER_TEMP/after.txt"
           comm -13 "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt" > "$RUNNER_TEMP/new.txt"
@@ -232,5 +232,5 @@ jobs:
           fi
           new="$log_dir/$(cat "$RUNNER_TEMP/new.txt")"
           echo "new log file: $new"; cat "$new"
-          grep -q "debug(default): temui $version " "$new" \
+          grep -q "debug(default): remoo $version " "$new" \
             || { echo "::error::startup line missing from $new"; exit 1; }

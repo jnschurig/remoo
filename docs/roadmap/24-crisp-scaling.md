@@ -1,21 +1,21 @@
 # 24 · Crisp scaling
 
-> Seed prompt for `/spec-and-dev docs/roadmap/24-crisp-scaling.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/24-crisp-scaling.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Kitty-graphics frames look pixel-sharp at any window size, including a fullscreen terminal, instead of blurry.
 
 ## Context
-- D7: the kitty renderer sends frames at native resolution (for example 256×224) and the terminal stretches them over the fitted cell box (`c=`/`r=`, `src/render/kitty.zig`). Ghostty and Rex scale with linear filtering, so a fullscreen 4K window blurs a roughly 9× blow-up. The kitty protocol has no key that asks for nearest-neighbour scaling, so temui has to do the scaling itself.
-- D7 rejects "scaling in temui" because it wastes bandwidth. This item revisits that trade-off and amends D7 with what it measures.
+- D7: the kitty renderer sends frames at native resolution (for example 256×224) and the terminal stretches them over the fitted cell box (`c=`/`r=`, `src/render/kitty.zig`). Ghostty and Rex scale with linear filtering, so a fullscreen 4K window blurs a roughly 9× blow-up. The kitty protocol has no key that asks for nearest-neighbour scaling, so remoo has to do the scaling itself.
+- D7 rejects "scaling in remoo" because it wastes bandwidth. This item revisits that trade-off and amends D7 with what it measures.
 - Cell pixel size comes from `term/caps.zig` (`CSI 16 t`, then `TIOCGWINSZ`, then an assumed 10×20). The box's pixel size is `cols × cell.w` by `rows × cell.h`.
-- Frame budgets from 02 and 04 (M2 Max, 256×224, 60 fps): temui costs 0.3–0.6 ms per frame, and temui plus the terminal costs 3.7 ms (Ghostty, shm) and 5.9 ms (Rex, zlib). Rex drops inline images of 10 MB or more.
+- Frame budgets from 02 and 04 (M2 Max, 256×224, 60 fps): remoo costs 0.3–0.6 ms per frame, and remoo plus the terminal costs 3.7 ms (Ghostty, shm) and 5.9 ms (Rex, zlib). Rex drops inline images of 10 MB or more.
 - The cores' display aspect is not always square pixels (SNES 8:7). `layout.fit` already letterboxes to the core's aspect.
 
 ## In scope
 - A filter for the kitty renderer:
-  - **sharp** (proposed default): temui enlarges the frame by the largest whole-number factor per axis that fits the box, copying each pixel as a hard-edged block. The terminal stretches only the remainder (less than 2×), which gives the usual "sharp bilinear" look.
-  - **nearest**: temui scales to the exact box pixel size. Every edge is hard, and pixel widths may come out uneven.
+  - **sharp** (proposed default): remoo enlarges the frame by the largest whole-number factor per axis that fits the box, copying each pixel as a hard-edged block. The terminal stretches only the remainder (less than 2×), which gives the usual "sharp bilinear" look.
+  - **nearest**: remoo scales to the exact box pixel size. Every edge is hard, and pixel widths may come out uneven.
   - **smooth**: today's behaviour. The terminal does all the scaling.
 - A `--filter` flag on `play`, `attach` and the ROM explorer, with a config key, a video menu and a palette command. `--scale` sets the picture's size: `fill`, `auto` (the largest whole number that fits) or `1x` to `9x`.
 - Rescaling on resize, and reusing the scaled buffer between frames so steady-state play doesn't allocate.
@@ -25,7 +25,7 @@ Kitty-graphics frames look pixel-sharp at any window size, including a fullscree
 
 ## Out of scope
 - Half-block and ASCII, which already draw at cell resolution.
-- Sixel (17), which scales in temui anyway.
+- Sixel (17), which scales in remoo anyway.
 - Shader-style filters: CRT, scanlines, xBR.
 - Partial-image updates (`a=f`) and faster zlib (parallel slices, libdeflate). Take them up only if the benchmarks show a transport missing 60 fps at a capped size.
 

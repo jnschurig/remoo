@@ -381,7 +381,7 @@ test "a session is paused and resumed without attaching, also under a panel, whe
 test "without a usable runtime directory the list says why; one still being made is dropped" {
     const lv = logs.quiet();
     defer logs.restore(lv);
-    var l: Lister = .init(testing.allocator, testing.io, .{ .temui_runtime_dir = "relative" });
+    var l: Lister = .init(testing.allocator, testing.io, .{ .remoo_runtime_dir = "relative" });
     defer l.deinit();
     const got = try listed(&l);
     try testing.expect(got.failed.message().len > 0);

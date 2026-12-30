@@ -347,7 +347,7 @@ const Session = struct {
         errdefer s.p.deinit();
         try s.peer.accept(&s.r.link);
         try s.expect("\"cmd\":\"hello\"");
-        try s.say("{{\"id\":1,\"ok\":true,\"result\":{{\"protocol\":1,\"temui\":\"9\",\"instance\":{{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"playable\":true,\"protocol\":1,\"temui\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"}},\"commands\":" ++ all_commands ++ "}}}}\n", .{});
+        try s.say("{{\"id\":1,\"ok\":true,\"result\":{{\"protocol\":1,\"remoo\":\"9\",\"instance\":{{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"playable\":true,\"protocol\":1,\"remoo\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"}},\"commands\":" ++ all_commands ++ "}}}}\n", .{});
         try s.expect("\"cmd\":\"join\"");
         try s.say("{{\"id\":2,\"ok\":true,\"result\":{{\"mode\":\"game\",\"paused\":false,\"clients\":1}}}}\n", .{});
         try testing.expectEqual(null, s.p.nextDeadline(&s.r, 0));

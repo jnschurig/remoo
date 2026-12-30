@@ -3,7 +3,7 @@
 A freestanding `vsnprintf` used to format the messages libretro cores send
 through their variadic log callback (`retro_log_printf_t`). Zig 0.17.1 cannot
 define C variadic functions on every target (`@cVaStart` is disabled on
-aarch64-linux and x86_64-windows), and temui links no libc on Windows, so
+aarch64-linux and x86_64-windows), and remoo links no libc on Windows, so
 `src/libretro/core_log.c` formats with this header instead of libc. It needs only
 compiler-provided headers (`<stdarg.h>`, `<stddef.h>`).
 

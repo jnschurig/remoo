@@ -11,7 +11,7 @@ const Memory = @import("../memory/Memory.zig");
 const dirs = @import("../fs/dirs.zig");
 const fs_path = @import("../fs/path.zig");
 const reason = @import("../fs/reason.zig");
-const temui_log = @import("../log.zig");
+const remoo_log = @import("../log.zig");
 const layout = @import("../saves/layout.zig");
 const States = @import("../saves/States.zig");
 const Engine = @import("../play/Engine.zig");
@@ -160,14 +160,14 @@ pub fn start(i: *Instance, gpa: Allocator, io: Io, engine: *Engine, saves: *Game
     i.meta = .{
         .id = try arena.dupe(u8, &i.claim.id),
         .name = if (cfg.name) |n| try arena.dupe(u8, n) else null,
-        .pid = temui_log.pid(),
+        .pid = remoo_log.pid(),
         .kind = cfg.kind,
         .detached = cfg.detached,
         .playable = cfg.playable,
         .saves = if (saves.sramPath()) |p| try utf8(arena, p) else null,
         .frame_limit = engine.frame_limit,
         .protocol = proto.version,
-        .temui = build_options.version,
+        .remoo = build_options.version,
         .rom = try romPath(arena, io),
         .core = try utf8(arena, host.systemInfo().name),
         .system = if (cfg.system == .other) null else @tagName(cfg.system),
@@ -188,7 +188,7 @@ fn cantServe(i: *const Instance, name: ?[]const u8, err: anyerror, diag: *host.D
             return error.NameTaken;
         },
         error.InvalidName => diag.set("'{s}' can't be an instance's name: use at most {d} of a-z, 0-9, _ and -", .{ name.?, registry.max_name }),
-        error.RegistryBusy => diag.set("the runtime directory {s} stays locked by another temui", .{i.run.path}),
+        error.RegistryBusy => diag.set("the runtime directory {s} stays locked by another remoo", .{i.run.path}),
         else => diag.set("cannot register in the runtime directory {s}: {s}", .{ i.run.path, reason.of(err) }),
     }
     return error.CantServe;
@@ -538,7 +538,7 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
     const i: *Instance = @ptrCast(@alignCast(ctx));
     const e = i.engine;
     switch (args) {
-        .hello => return .{ .ok = .{ .hello = .{ .temui = build_options.version, .instance = i.meta } } },
+        .hello => return .{ .ok = .{ .hello = .{ .remoo = build_options.version, .instance = i.meta } } },
         .info => return .{ .ok = .{ .info = try i.info(arena, from) } },
         .pause => {
             i.players.pause();
@@ -1036,7 +1036,7 @@ const Fixture = struct {
             .name = name,
             .playable = f.playable,
             .system = f.system,
-            .env = .{ .temui_runtime_dir = f.dir },
+            .env = .{ .remoo_runtime_dir = f.dir },
             .hooks = .{ .ctx = f, .endFn = noteEnd },
         }, f.fc.t, &f.diag);
         f.loop = .{ .server = &f.i.server, .ctx = f, .turnFn = turn };
@@ -1134,7 +1134,7 @@ test "registered from start to stop, and hello says as what" {
     try testing.expectEqual(@typeInfo(proto.Command).@"enum".field_names.len, h.commands.len);
     try testing.expectEqualStrings("bot", h.instance.name.?);
     try testing.expectEqualStrings("snes", h.instance.system.?);
-    try testing.expectEqualStrings("temui test core", h.instance.core);
+    try testing.expectEqualStrings("remoo test core", h.instance.core);
     try testing.expectEqual(600, h.instance.frame_limit.?);
     try testing.expect(Io.Dir.path.isAbsolute(h.instance.rom));
 
@@ -1163,11 +1163,11 @@ test "info" {
     var want: proto.Info = .{
         .id = f.i.meta.id,
         .name = null,
-        .pid = temui_log.pid(),
+        .pid = remoo_log.pid(),
         .kind = .run,
         .detached = false,
         .rom = f.i.meta.rom,
-        .core = "temui test core",
+        .core = "remoo test core",
         .system = "snes",
         .frame = 2,
         .frame_limit = 8,
@@ -2975,14 +2975,14 @@ test "what keeps an instance from starting is said, and leaves nothing behind" {
     for ([_]struct { ?[]const u8, []const u8, []const u8, anyerror }{
         .{ "bot", f.dir, "another instance is already named 'bot'", error.NameTaken },
         .{ "Bot", f.dir, "'Bot' can't be an instance's name: use at most 32 of a-z, 0-9, _ and -", error.CantServe },
-        .{ null, "r", "TEMUI_RUNTIME_DIR must be an absolute path, not r", error.CantServe },
+        .{ null, "r", "REMOO_RUNTIME_DIR must be an absolute path, not r", error.CantServe },
     }) |case| {
         var second: Instance = undefined;
         try testing.expectError(case[3], second.start(testing.allocator, testing.io, &f.engine, &f.saves, .{
             .kind = .run,
             .name = case[0],
             .system = .other,
-            .env = .{ .temui_runtime_dir = case[1] },
+            .env = .{ .remoo_runtime_dir = case[1] },
             .hooks = f.i.hooks,
         }, 0, &f.diag));
         try testing.expectEqualStrings(case[2], f.diag.message());

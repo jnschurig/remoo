@@ -3,7 +3,7 @@ set -u
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 1
 OUT=$1 WIN=$2 SC=$3; shift 3
 mkdir -p "$OUT"
-BIN=$PWD/zig-out/bin/temui CORE=$PWD/zig-out/lib/temui_test_libretro.dylib ROM=$PWD/testdata/testcore.rom
+BIN=$PWD/zig-out/bin/remoo CORE=$PWD/zig-out/lib/remoo_test_libretro.dylib ROM=$PWD/testdata/testcore.rom
 n=0
 shot() {
   n=$((n + 1))

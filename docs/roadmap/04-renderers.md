@@ -1,6 +1,6 @@
 # 04 · Renderers
 
-> Seed prompt for `/spec-and-dev docs/roadmap/04-renderers.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/04-renderers.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Build the production renderer interface and its three backends, with automatic selection and an override flag.

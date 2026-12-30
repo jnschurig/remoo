@@ -91,7 +91,7 @@ pub fn open(gpa: Allocator, meta: *const registry.Metadata, timeout: Io.Duration
     }
     errdefer l.out.deinit(gpa);
     errdefer l.asked.deinit(gpa);
-    _ = try l.request(.{ .hello = .{ .protocol = proto.version, .client = "temui" } });
+    _ = try l.request(.{ .hello = .{ .protocol = proto.version, .client = "remoo" } });
     if (sock.dial(path, l.ready)) |s| l.socket = s else |err| l.end = .{ .cant_connect = err };
     return l;
 }
@@ -278,7 +278,7 @@ const Peer = @import("../testing/Peer.zig");
 const Server = @import("../control/Server.zig");
 const Events = @import("../play/Events.zig");
 
-const hello_reply = "{\"id\":1,\"ok\":true,\"result\":{\"protocol\":1,\"temui\":\"9\",\"instance\":{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"protocol\":1,\"temui\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"},\"commands\":[\"hello\"],\"later\":{}}}\n";
+const hello_reply = "{\"id\":1,\"ok\":true,\"result\":{\"protocol\":1,\"remoo\":\"9\",\"instance\":{\"id\":\"abcdef\",\"pid\":7,\"kind\":\"run\",\"protocol\":1,\"remoo\":\"9\",\"rom\":\"/a\",\"core\":\"c\",\"started\":1,\"socket\":\"s\"},\"commands\":[\"hello\"],\"later\":{}}}\n";
 
 const Pair = struct {
     p: Peer,
@@ -298,9 +298,9 @@ const Pair = struct {
     }
 
     fn greet(f: *Pair) !void {
-        try f.p.expect(&f.l, "{\"id\":1,\"cmd\":\"hello\",\"protocol\":1,\"client\":\"temui\"}");
+        try f.p.expect(&f.l, "{\"id\":1,\"cmd\":\"hello\",\"protocol\":1,\"client\":\"remoo\"}");
         try f.p.say(&f.l, hello_reply);
-        try testing.expectEqualStrings("9", (try f.l.next()).?.reply.result.ok.hello.temui);
+        try testing.expectEqualStrings("9", (try f.l.next()).?.reply.result.ok.hello.remoo);
         try testing.expect(f.l.greeted);
     }
 
@@ -480,7 +480,7 @@ test "the loop's wait wakes for the link, and a real server refuses and hangs up
     var up = true;
     defer if (up) s.server.deinit();
     const now = Io.Clock.awake.now(testing.io).nanoseconds;
-    var l: Link = try .open(testing.allocator, &.{ .id = "", .pid = 0, .kind = .run, .protocol = proto.version, .temui = "", .rom = "", .core = "", .started = 0, .socket = path }, wait.default_timeout, now);
+    var l: Link = try .open(testing.allocator, &.{ .id = "", .pid = 0, .kind = .run, .protocol = proto.version, .remoo = "", .rom = "", .core = "", .started = 0, .socket = path }, wait.default_timeout, now);
     defer l.deinit();
     var ev: Events = try .init(testing.io, .{ .in = null, .out = undefined, .control = &s.server, .link = &l });
     defer ev.deinit();
@@ -493,7 +493,7 @@ test "the loop's wait wakes for the link, and a real server refuses and hangs up
     try testing.expectEqual(End.garbled, refused);
 
     l.deinit();
-    l = try .open(testing.allocator, &.{ .id = "", .pid = 0, .kind = .run, .protocol = proto.version, .temui = "", .rom = "", .core = "", .started = 0, .socket = path }, wait.default_timeout, now);
+    l = try .open(testing.allocator, &.{ .id = "", .pid = 0, .kind = .run, .protocol = proto.version, .remoo = "", .rom = "", .core = "", .started = 0, .socket = path }, wait.default_timeout, now);
     while (!l.connected) l.service(now);
     ev.opts.control = null;
     s.server.deinit();

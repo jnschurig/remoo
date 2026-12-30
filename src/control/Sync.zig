@@ -267,7 +267,7 @@ fn doAll(s: *Sync, running: bool, ops: []const Op) !Result {
 test "on its own, with no way to find the others" {
     const lv = logs.quiet();
     defer logs.restore(lv);
-    var s: Sync = .init(testing.allocator, testing.io, .{ .temui_runtime_dir = "relative" });
+    var s: Sync = .init(testing.allocator, testing.io, .{ .remoo_runtime_dir = "relative" });
     defer s.deinit();
     try testing.expectEqual(Result{ .act = .pause, .alone = true }, try doAll(&s, true, &.{.toggle_pause}));
     try testing.expectEqual(Result{ .act = .@"resume", .alone = true }, try doAll(&s, false, &.{.toggle_pause}));

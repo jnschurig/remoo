@@ -38,14 +38,14 @@ fn path(io: Io, arena: Allocator, lopts: load.Options, out: *Writer, err: *Write
     const p = try load.resolvePath(arena, lopts) orelse return noHome(err);
     try out.print("{s}\n", .{p});
     Io.Dir.cwd().access(io, p, .{}) catch |e| switch (e) {
-        error.FileNotFound => try err.writeAll("temui: no file there: built-in defaults apply ('temui config init' writes one)\n"),
-        else => try err.print("temui: cannot read it: {s}\n", .{fs_reason.of(e)}),
+        error.FileNotFound => try err.writeAll("remoo: no file there: built-in defaults apply ('remoo config init' writes one)\n"),
+        else => try err.print("remoo: cannot read it: {s}\n", .{fs_reason.of(e)}),
     };
     return 0;
 }
 
 fn noHome(err: *Writer) !u8 {
-    try err.writeAll("temui: no config path: home directory not set (use --config <file>)\n");
+    try err.writeAll("remoo: no config path: home directory not set (use --config <file>)\n");
     return 1;
 }
 
@@ -117,7 +117,7 @@ fn init(io: Io, arena: Allocator, lopts: load.Options, force: bool, confirm: ?*c
         cwd.access(io, f, .{}) catch |e| switch (e) {
             error.FileNotFound => continue,
             else => {
-                try err.print("temui: cannot read {s}: {t}\n", .{ f, e });
+                try err.print("remoo: cannot read {s}: {t}\n", .{ f, e });
                 return 1;
             },
         };
@@ -129,18 +129,18 @@ fn init(io: Io, arena: Allocator, lopts: load.Options, force: bool, confirm: ?*c
         for (existing.items) |f| try q.writer.print("{s} already exists\n", .{f});
         const ask = confirm orelse {
             try err.writeAll(q.written());
-            try err.print("temui: nothing written; --force replaces {s} (keeping a backup)\n", .{them});
+            try err.print("remoo: nothing written; --force replaces {s} (keeping a backup)\n", .{them});
             return 1;
         };
         try q.writer.print("Replace {s}? Each is kept as a backup first. [y/N] ", .{them});
         if (!ask(io, q.written())) {
-            try err.writeAll("temui: nothing written\n");
+            try err.writeAll("remoo: nothing written\n");
             return 1;
         }
     }
 
     if (dir) |d| cwd.createDirPath(io, d) catch |e| {
-        try err.print("temui: cannot create {s}: {t}\n", .{ d, e });
+        try err.print("remoo: cannot create {s}: {t}\n", .{ d, e });
         return 1;
     };
     for (files, datas) |f, data| {
@@ -158,20 +158,20 @@ fn init(io: Io, arena: Allocator, lopts: load.Options, force: bool, confirm: ?*c
 
 fn replaceKeepingBackup(io: Io, arena: Allocator, file: []const u8, data: []const u8, err: *Writer) !?[]const u8 {
     const bak = backup(io, arena, file) catch |e| {
-        try err.print("temui: cannot back up {s}: {t}\n", .{ file, e });
+        try err.print("remoo: cannot back up {s}: {t}\n", .{ file, e });
         return null;
     };
     if (try writeNew(io, file, data, err)) return bak;
     const cwd = Io.Dir.cwd();
     cwd.renamePreserve(bak, cwd, file, io) catch |e| {
-        try err.print("temui: cannot put {s} back from {s}: {t}\n", .{ file, bak, e });
+        try err.print("remoo: cannot put {s} back from {s}: {t}\n", .{ file, bak, e });
     };
     return null;
 }
 
 fn writeNew(io: Io, file: []const u8, data: []const u8, err: *Writer) !bool {
     createWhole(io, file, data) catch |e| {
-        try err.print("temui: cannot write {s}: {t}\n", .{ file, e });
+        try err.print("remoo: cannot write {s}: {t}\n", .{ file, e });
         return false;
     };
     return true;
@@ -203,16 +203,16 @@ fn backup(io: Io, arena: Allocator, file: []const u8) ![]const u8 {
 
 pub fn template(w: *Writer) Writer.Error!void {
     try w.writeAll(
-        \\-- temui config: a Lua file that returns a table. temui reads it when it
+        \\-- remoo config: a Lua file that returns a table. remoo reads it when it
         \\-- starts, so a change applies at the next start. Check it with
-        \\-- `temui config check`.
+        \\-- `remoo config check`.
         \\--
         \\-- Every key is shown at its default, commented out: uncomment a line to
         \\-- change it. A key with a simple value can also be set for one run on the
-        \\-- command line, such as `temui --emulation.speed 2`.
+        \\-- command line, such as `remoo --emulation.speed 2`.
         \\return {
-        \\  -- Game controls: the remaps made in temui's controls screen (leader c),
-        \\  -- which temui saves to controls.lua beside this file; that file also
+        \\  -- Game controls: the remaps made in remoo's controls screen (leader c),
+        \\  -- which remoo saves to controls.lua beside this file; that file also
         \\  -- lists every system's default keys. Removing this line stops the remaps
         \\  -- from applying. To set some systems here and take the rest from
         \\  -- controls.lua, merge them instead (a system set here wins):
@@ -394,22 +394,22 @@ test "config init: existing files are refused, or asked about, or forced; backup
     const a = t.d.a();
     const p = try t.d.configPath();
     const cp = try Io.Dir.path.join(a, &.{ Io.Dir.path.dirname(p).?, "controls.lua" });
-    try t.d.write("temui/controls.lua", "-- mine\nreturn {}");
+    try t.d.write("remoo/controls.lua", "-- mine\nreturn {}");
 
     try testing.expectEqual(1, try t.cmd(&.{ "config", "init" }));
-    try testing.expectEqualStrings(try a.print("{s} already exists\ntemui: nothing written; --force replaces it (keeping a backup)\n", .{cp}), t.err.written());
+    try testing.expectEqualStrings(try a.print("{s} already exists\nremoo: nothing written; --force replaces it (keeping a backup)\n", .{cp}), t.err.written());
     try testing.expectEqualStrings("", t.out.written());
-    try testing.expectError(error.FileNotFound, t.d.read("temui/config.lua"));
+    try testing.expectError(error.FileNotFound, t.d.read("remoo/config.lua"));
 
     try testing.expectEqual(1, try t.cmdAsking(&.{ "config", "init" }, no));
     try testing.expectEqualStrings(try a.print("{s} already exists\nReplace it? Each is kept as a backup first. [y/N] ", .{cp}), asked.?);
-    try testing.expectEqualStrings("temui: nothing written\n", t.err.written());
-    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("temui/controls.lua"));
+    try testing.expectEqualStrings("remoo: nothing written\n", t.err.written());
+    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("remoo/controls.lua"));
 
     try testing.expectEqual(0, try t.cmdAsking(&.{ "config", "init" }, yes));
     try testing.expectEqualStrings(try a.print("wrote {s}\nbacked up {s} to {s}.bak\nwrote {s}\n", .{ p, cp, cp, cp }), t.out.written());
-    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("temui/controls.lua.bak"));
-    try testing.expect(std.mem.startsWith(u8, try t.d.read("temui/controls.lua"), controls_file.header));
+    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("remoo/controls.lua.bak"));
+    try testing.expect(std.mem.startsWith(u8, try t.d.read("remoo/controls.lua"), controls_file.header));
 
     asked = null;
     try testing.expectEqual(1, try t.cmdAsking(&.{ "config", "init" }, no));
@@ -421,7 +421,7 @@ test "config init: existing files are refused, or asked about, or forced; backup
     try testing.expectEqual(0, try t.cmd(&.{ "config", "init", "--force" }));
     try testing.expect(std.mem.find(u8, t.out.written(), "controls.lua.2.bak\n") != null);
     try testing.expect(std.mem.find(u8, t.out.written(), "config.lua.1.bak\n") != null);
-    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("temui/controls.lua.bak"));
+    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("remoo/controls.lua.bak"));
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
 }
 
@@ -430,8 +430,8 @@ test "config check: controls.lua, alone and required" {
     defer t.deinit();
     const a = t.d.a();
     const p = try t.d.configPath();
-    const cp = try Io.Dir.path.join(a, &.{ t.d.path, "temui", "controls.lua" });
-    try t.d.write("temui/controls.lua", "return { gb = { { keys = { x = 'm' } } } }");
+    const cp = try Io.Dir.path.join(a, &.{ t.d.path, "remoo", "controls.lua" });
+    try t.d.write("remoo/controls.lua", "return { gb = { { keys = { x = 'm' } } } }");
     try testing.expectEqual(1, try t.cmd(&.{ "config", "check" }));
     try testing.expectEqualStrings(try a.print(
         \\{s}: no file; built-in defaults apply
@@ -439,17 +439,17 @@ test "config check: controls.lua, alone and required" {
         \\{s}: 1 error
         \\
     , .{ p, cp }), t.out.written());
-    try t.d.write("temui/config.lua", "return { controls = require 'controls' }");
+    try t.d.write("remoo/config.lua", "return { controls = require 'controls' }");
     try testing.expectEqual(1, try t.cmd(&.{ "config", "check" }));
     try testing.expectEqualStrings(try a.print(
         \\error: controls.lua: gb[1].keys.x: gb has no x button; it has up, down, left, right, a, b, start or select
         \\{s} and {s}: 1 error
         \\
     , .{ p, cp }), t.out.written());
-    try t.d.write("temui/controls.lua", "return { gb = { { keys = { a = 'm' } } } }");
+    try t.d.write("remoo/controls.lua", "return { gb = { { keys = { a = 'm' } } } }");
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
     try testing.expectEqualStrings(try a.print("{s} and {s}: ok\n", .{ p, cp }), t.out.written());
-    try t.d.write("temui/config.lua", "return {}");
+    try t.d.write("remoo/config.lua", "return {}");
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
     try testing.expect(std.mem.find(u8, t.out.written(), "note: the config doesn't require \"controls\"") != null);
 }
@@ -486,14 +486,14 @@ test "config init: a file that can't be written is put back from its backup" {
     var t: Tmp = try .init();
     defer t.deinit();
     const p = try t.d.configPath();
-    try t.d.write("temui/config.lua", "-- mine\nreturn {}");
+    try t.d.write("remoo/config.lua", "-- mine\nreturn {}");
     var vtable = testing.io.vtable.*;
     vtable.dirCreateFile = refuseToCreate;
     const full_disk: Io = .{ .userdata = testing.io.userdata, .vtable = &vtable };
     try testing.expectEqual(null, try replaceKeepingBackup(full_disk, t.d.a(), p, "new", &t.err.writer));
-    try testing.expectEqualStrings(try t.d.a().print("temui: cannot write {s}: NoSpaceLeft\n", .{p}), t.err.written());
-    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("temui/config.lua"));
-    try testing.expectError(error.FileNotFound, t.d.read("temui/config.lua.bak"));
+    try testing.expectEqualStrings(try t.d.a().print("remoo: cannot write {s}: NoSpaceLeft\n", .{p}), t.err.written());
+    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("remoo/config.lua"));
+    try testing.expectError(error.FileNotFound, t.d.read("remoo/config.lua.bak"));
 }
 
 fn runOutOfSpace(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
@@ -513,23 +513,23 @@ test "config init: a file that is only partly written is replaced by its backup"
     var t: Tmp = try .init();
     defer t.deinit();
     const p = try t.d.configPath();
-    try t.d.write("temui/config.lua", "-- mine\nreturn {}");
+    try t.d.write("remoo/config.lua", "-- mine\nreturn {}");
     var vtable = testing.io.vtable.*;
     vtable.operate = runOutOfSpace;
     const filling_disk: Io = .{ .userdata = testing.io.userdata, .vtable = &vtable };
     try testing.expectEqual(null, try replaceKeepingBackup(filling_disk, t.d.a(), p, "new file", &t.err.writer));
-    try testing.expectEqualStrings(try t.d.a().print("temui: cannot write {s}: NoSpaceLeft\n", .{p}), t.err.written());
-    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("temui/config.lua"));
-    try testing.expectError(error.FileNotFound, t.d.read("temui/config.lua.bak"));
+    try testing.expectEqualStrings(try t.d.a().print("remoo: cannot write {s}: NoSpaceLeft\n", .{p}), t.err.written());
+    try testing.expectEqualStrings("-- mine\nreturn {}", try t.d.read("remoo/config.lua"));
+    try testing.expectError(error.FileNotFound, t.d.read("remoo/config.lua.bak"));
 }
 
 test "config init: a file that another program just made is left alone" {
     var t: Tmp = try .init();
     defer t.deinit();
     const p = try t.d.configPath();
-    try t.d.write("temui/config.lua", "-- theirs");
+    try t.d.write("remoo/config.lua", "-- theirs");
     try testing.expectEqual(false, try writeNew(testing.io, p, "new file", &t.err.writer));
-    try testing.expectEqualStrings("-- theirs", try t.d.read("temui/config.lua"));
+    try testing.expectEqualStrings("-- theirs", try t.d.read("remoo/config.lua"));
 }
 
 test "config init writes where --config says" {

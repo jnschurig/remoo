@@ -224,7 +224,7 @@ fn stateItems(comptime sram: []const u8) [11]MenuItem {
     out[10] = .{ .key = 's', .label = sram, .action = .sram, .direct = false };
     return out;
 }
-const quit_item: MenuItem = .{ .key = 'q', .label = "quit temui", .action = .quit, .direct = false };
+const quit_item: MenuItem = .{ .key = 'q', .label = "quit remoo", .action = .quit, .direct = false };
 const sessions_item: MenuItem = .{ .key = 'e', .label = "explore sessions", .action = .sessions, .direct = false };
 pub const quit_items = [_]MenuItem{ quit_item, sessions_item };
 pub const session_items = [_]MenuItem{

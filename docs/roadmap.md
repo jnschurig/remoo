@@ -1,4 +1,4 @@
-# temui — Roadmap
+# remoo — Roadmap
 
 Work items are listed in dependency order. Each is sized for one `/spec-and-dev` cycle and has a seed prompt in [`roadmap/`](roadmap/). Decisions are referenced by number (D1–D15) from [decisions.md](decisions.md).
 
@@ -9,7 +9,7 @@ Work items are listed in dependency order. Each is sized for one `/spec-and-dev`
 3. Run `/spec-and-dev docs/roadmap/NN-slug.md`. The seed becomes the starting prompt for Phase 1, and its open questions drive the requirements interview.
 4. When the cycle finishes, change the item's status here from ☐ to ☑ (and add the date). If the cycle changed a decision, update `decisions.md` in the same commit.
 
-A seed with a "Before anything else" section depends on something outside temui that changes quickly: do that recheck before the interview, even if the seed looks current.
+A seed with a "Before anything else" section depends on something outside remoo that changes quickly: do that recheck before the interview, even if the seed looks current.
 
 Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks before the work that depends on them. Their output can change a decision; if it does, amend `decisions.md` before starting the dependent item. Spike code is throwaway and lives in `spikes/`, which git ignores; the results are committed to `docs/spikes/`. A spike that needs CI is force-added (`git add -f`) on a branch that is never merged.
 
@@ -37,7 +37,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 16 | [Release pipeline](roadmap/16-release-pipeline.md) | next | 01 | ☐ |
 | 17 | [Sixel renderer](roadmap/17-sixel-renderer.md) | later | 04 | ☐ |
 | 18 | [Python client](roadmap/18-python-client.md) | later | 12, 29 | ☐ |
-| 19 | [libtemui embed](roadmap/19-libtemui-embed.md) | later | 12 | ☐ |
+| 19 | [libremoo embed](roadmap/19-libremoo-embed.md) | later | 12 | ☐ |
 | 20 | [Packaging](roadmap/20-packaging.md) | later | 16 | ☐ |
 | 21 | [More systems](roadmap/21-more-systems.md) | later | 03, 07, 11 | ☐ |
 | 22 | [Multi-instance input broadcast](roadmap/22-multi-instance-input-broadcast.md) | later | 12, 13, 14 | ☐ |
@@ -58,10 +58,10 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 ## MVP — playable SNES / NES / GB in a terminal
 
 ### 01 · Scaffold and build matrix
-- **Goal:** a repo that builds an empty `temui` binary for all six targets and runs tests in CI.
+- **Goal:** a repo that builds an empty `remoo` binary for all six targets and runs tests in CI.
 - **Scope:** `mise.toml` (Zig 0.17.1); `build.zig` + `build.zig.zon` with the 6-target matrix (glibc 2.28, `win10_rs4`); vendored `libretro.h`; file logging with `--verbose`; GitHub Actions using mise-action that cross-compiles every target and runs `zig build test` on native runners; `.gitignore`.
 - **Decisions:** D1, D2, D12, D13, D14.
-- **Acceptance sketch:** `mise install && zig build` succeeds locally. CI is green, with artifacts for all six targets. `temui --version` runs. Logs go to the platform log path, never to stdout.
+- **Acceptance sketch:** `mise install && zig build` succeeds locally. CI is green, with artifacts for all six targets. `remoo --version` runs. Logs go to the platform log path, never to stdout.
 - **Seed:** [roadmap/01-scaffold.md](roadmap/01-scaffold.md)
 
 ### 02 · Spike: terminal graphics throughput
@@ -73,7 +73,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 03 · libretro host and test core
 - **Goal:** load a core, run it headless, and get correct pixels out.
-- **Scope:** a Zig test core (pattern video, a tone, echoed input, SRAM, serialize); the host (`std.DynLib` load, a minimal set of environment callbacks, conversion of the three pixel formats); `temui run --headless --frames N --dump-ppm`.
+- **Scope:** a Zig test core (pattern video, a tone, echoed input, SRAM, serialize); the host (`std.DynLib` load, a minimal set of environment callbacks, conversion of the three pixel formats); `remoo run --headless --frames N --dump-ppm`.
 - **Decisions:** D3, D14.
 - **Acceptance sketch:** the test core runs N frames and its PPM matches a golden image. Pixel-format unit tests pass. A real nightly snes9x core, loaded by local path, runs a ROM headless.
 - **Seed:** [roadmap/03-libretro-host-and-test-core.md](roadmap/03-libretro-host-and-test-core.md)
@@ -86,7 +86,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Seed:** [roadmap/04-renderers.md](roadmap/04-renderers.md)
 
 ### 05 · Play loop
-- **Goal:** `temui play <rom> --core <path>` shows a running game.
+- **Goal:** `remoo play <rom> --core <path>` shows a running game.
 - **Scope:** wall-clock pacing; pause / fast-forward / slow motion / step; presentation decoupled from emulation (frameskip, per-viewer fps); resize handling; the stats overlay. No control socket yet (that comes in 12).
 - **Decisions:** D5, D8, D13.
 - **Acceptance sketch:** the test core holds 60.0 emulated fps at 1×. N× speed and unthrottled mode work. The overlay shows emulated fps, presented fps and bytes/s. Resizing the terminal doesn't crash or corrupt the display.
@@ -100,14 +100,14 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Seed:** [roadmap/06-keyboard-input-and-modes.md](roadmap/06-keyboard-input-and-modes.md)
 
 ### 07 · Core acquisition
-- **Goal:** `temui core install snes` fetches a working core.
-- **Scope:** per-core zips from the nightly buildbot over std TLS; `std.zip` extraction; per-user cache; pinning on first download and `core update`; investigating `.sig` verification; the system→core map; `temui core install/list/update`; the local-path override; a clear message on windows-aarch64.
+- **Goal:** `remoo core install snes` fetches a working core.
+- **Scope:** per-core zips from the nightly buildbot over std TLS; `std.zip` extraction; per-user cache; pinning on first download and `core update`; investigating `.sig` verification; the system→core map; `remoo core install/list/update`; the local-path override; a clear message on windows-aarch64.
 - **Decisions:** D2, D4.
 - **Acceptance sketch:** install works on macOS, Linux and Windows CI runners (TLS certificates verified on each). A second install is a no-op. A changed upstream file requires `core update`. The `.sig` outcome is recorded in `decisions.md`.
 - **Seed:** [roadmap/07-core-acquisition.md](roadmap/07-core-acquisition.md)
 
 ### 08 · TUI shell and ROM browser
-- **Goal:** `temui` with no arguments opens a browser and launches games.
+- **Goal:** `remoo` with no arguments opens a browser and launches games.
 - **Scope:** the TUI shell; a one-directory-at-a-time browser starting in the last launch directory; vim-style navigation; the `?` help overlay; `/` search; the `:` path prompt; launching a ROM with its mapped core (installing the core after asking); `e` back to the browser with the game paused; Space `r` reset.
 - **Decisions:** D15, D4, D11.
 - **Acceptance sketch:** pick a ROM with `j`/`k` and Enter, play it, press `e` in TUI mode, and return to the browser with the game paused. Search filters the list as you type. `?` lists the key bindings.
@@ -122,7 +122,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 10 · Config (Lua)
 - **Goal:** settings live in a Lua config file, read at startup, with clear errors and command-line overrides.
-- **Scope:** vendored PUC Lua behind a C shim; `config.lua` in the platform config directory (`--config`, `--no-config`); validation that reports every error with the file and line or key path; keys for the ROM directory, leader and mode keys, audio, renderer, speed, status line, log level and buildbot URL; dotted-key flags (`--emulation.speed 2`); `temui config path/check/init`; remembered audio level and last ROM in `state.json`.
+- **Scope:** vendored PUC Lua behind a C shim; `config.lua` in the platform config directory (`--config`, `--no-config`); validation that reports every error with the file and line or key path; keys for the ROM directory, leader and mode keys, audio, renderer, speed, status line, log level and buildbot URL; dotted-key flags (`--emulation.speed 2`); `remoo config path/check/init`; remembered audio level and last ROM in `state.json`.
 - **Decisions:** D1, D4, D11, D15.
 - **Acceptance sketch:** the config is read from the standard path on each OS. A broken config gives a clear error before the terminal is touched. A flag beats the config. The audio level survives a restart.
 - **Seed:** [roadmap/10-config.md](roadmap/10-config.md)
@@ -152,23 +152,23 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 13 · Attach / detach viewer
 - **Goal:** every game is a background session, and the terminal a client that shows it, so any game can be detached and attached again.
-- **Scope:** `temui attach`; `play` and the ROM browser as clients; several clients on one session; sound streamed to the client; automatic saving that never overwrites newer progress; the empty screen; the session browser (moved here from 14); SRAM export and import.
+- **Scope:** `remoo attach`; `play` and the ROM browser as clients; several clients on one session; sound streamed to the client; automatic saving that never overwrites newer progress; the empty screen; the session browser (moved here from 14); SRAM export and import.
 - **Decisions:** D5, D6, D8, D9, D10, D11, D15.
 - **Acceptance sketch:** detach and reattach: the game state persists. Two clients at different fps rates work at the same time. From key press to picture, at most 2 ms more than the in-process `play` before it.
 - **Seed:** [roadmap/13-attach-detach-viewer.md](roadmap/13-attach-detach-viewer.md)
 
 ### 14 · Command palette
-- **Goal:** do anything the session commands (`temui <command> <session>`) can from the TUI, in every terminal.
-- **Scope:** a command palette with completion that sends the same commands as the command line, where the command now comes first: `temui kill bot`, not `temui ctl bot kill`. The session list planned here was built in 13. No splits or grid (D5).
+- **Goal:** do anything the session commands (`remoo <command> <session>`) can from the TUI, in every terminal.
+- **Scope:** a command palette with completion that sends the same commands as the command line, where the command now comes first: `remoo kill bot`, not `remoo ctl bot kill`. The session list planned here was built in 13. No splits or grid (D5).
 - **Decisions:** D5, D6, D15.
 - **Acceptance sketch:** a session is spawned, attached, paused, stepped, saved and ended from the palette. Every palette command has an equivalent on the command line.
 - **Seed:** [roadmap/14-sessions-and-command-palette.md](roadmap/14-sessions-and-command-palette.md)
 
 ### 30 · Rex plugin
 - **Goal:** many sessions side by side in Rex's own panes, and games started from Rex's file browser.
-- **Scope:** **first, recheck Rex's plugin API against the seed's baseline**, since it is new and changing; a Lua plugin in `integrations/rex/` that calls the `temui` CLI; a session manager block that starts, attaches, detaches and kills sessions in splits; opening ROMs from the file browser.
+- **Scope:** **first, recheck Rex's plugin API against the seed's baseline**, since it is new and changing; a Lua plugin in `integrations/rex/` that calls the `remoo` CLI; a session manager block that starts, attaches, detaches and kills sessions in splits; opening ROMs from the file browser.
 - **Decisions:** D5, D6, D7.
-- **Acceptance sketch:** the baseline is updated. Two sessions are started in splits, detached, reattached, balanced and killed from the session manager. A ROM selected in the file browser starts in temui.
+- **Acceptance sketch:** the baseline is updated. Two sessions are started in splits, detached, reattached, balanced and killed from the session manager. A ROM selected in the file browser starts in remoo.
 - **Seed:** [roadmap/30-rex-plugin.md](roadmap/30-rex-plugin.md)
 
 ### 15 · Gamepad
@@ -187,8 +187,8 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 24 · Crisp scaling
 - **Goal:** pixel-sharp kitty-graphics frames at any window size, instead of the blur from the terminal's linear scaling.
-- **Scope:** temui enlarges frames itself with `--filter sharp|nearest|smooth`; whole-number pixel copies plus a small terminal stretch by default; `--scale fill|auto|1x…9x` for the picture's size; both also in the config, a video menu and the command palette; a cap on the upload size that steps the factor down; fullscreen benchmarks per transport in Ghostty and Rex.
-- **Decisions:** D7 (revisits "scaling in temui").
+- **Scope:** remoo enlarges frames itself with `--filter sharp|nearest|smooth`; whole-number pixel copies plus a small terminal stretch by default; `--scale fill|auto|1x…9x` for the picture's size; both also in the config, a video menu and the command palette; a cap on the upload size that steps the factor down; fullscreen benchmarks per transport in Ghostty and Rex.
+- **Decisions:** D7 (revisits "scaling in remoo").
 - **Acceptance sketch:** hard pixel edges fullscreen in Ghostty and Rex; 60 fps at 4K, or a cap that keeps it; smooth mode unchanged; D7 amended with the measured costs.
 - **Seed:** [roadmap/24-crisp-scaling.md](roadmap/24-crisp-scaling.md)
 
@@ -206,8 +206,8 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 ### 18 · Python client
 - **Goal:** a Python client over the control protocol, plus an optional Gym wrapper. **Decisions:** D6. **Acceptance sketch:** a Gym env steps a headless instance deterministically. **Seed:** [roadmap/18-python-client.md](roadmap/18-python-client.md)
 
-### 19 · libtemui embed
-- **Goal:** the engine as a C-ABI library. **Decisions:** D5, D6. **Acceptance sketch:** a C program links libtemui and steps a core. **Seed:** [roadmap/19-libtemui-embed.md](roadmap/19-libtemui-embed.md)
+### 19 · libremoo embed
+- **Goal:** the engine as a C-ABI library. **Decisions:** D5, D6. **Acceptance sketch:** a C program links libremoo and steps a core. **Seed:** [roadmap/19-libremoo-embed.md](roadmap/19-libremoo-embed.md)
 
 ### 20 · Packaging
 - **Goal:** Homebrew, Scoop, and macOS signing/notarization. **Decisions:** D12. **Acceptance sketch:** `brew install` and `scoop install` work; a notarized binary passes Gatekeeper. **Seed:** [roadmap/20-packaging.md](roadmap/20-packaging.md)
@@ -225,7 +225,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Goal:** Lua scripts that run alongside a game: frame and event hooks, memory access, input injection, overlays. **Decisions:** D6, D8. **Acceptance sketch:** a script shows a RAM value in an overlay each frame; a runaway script is stopped without freezing the game. **Seed:** [roadmap/27-lua-scripting-api.md](roadmap/27-lua-scripting-api.md)
 
 ### 28 · First-run config offer
-- **Goal:** bare `temui` without a config offers, once, to create one (remembered in `state.json`).
+- **Goal:** bare `remoo` without a config offers, once, to create one (remembered in `state.json`).
 - **Decisions:** D11, D15.
 - **Acceptance sketch:** shown once on a first start; declining sticks across restarts; accepting writes what `config init` writes; never in `play` or `run`.
 - **Seed:** [roadmap/28-first-run-config-offer.md](roadmap/28-first-run-config-offer.md)
@@ -242,7 +242,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 32 · Memory view
 - **Goal:** watch chosen memory addresses of a running session in a terminal of its own, beside the game or anywhere else.
-- **Scope:** a client that attaches to a session in a memory view mode, without splits in temui; addresses as rows with their earlier values, or as columns in a scrolling log; formats per place; adding and removing places while it runs.
+- **Scope:** a client that attaches to a session in a memory view mode, without splits in remoo; addresses as rows with their earlier values, or as columns in a scrolling log; formats per place; adding and removing places while it runs.
 - **Decisions:** D5, D6.
 - **Acceptance sketch:** chosen addresses change in one terminal as the game is played in another; opening and closing the view changes nothing about the game; many watched places don't slow a session at full speed.
 - **Seed:** [roadmap/32-memory-view.md](roadmap/32-memory-view.md)
@@ -255,15 +255,15 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Seed:** [roadmap/33-memory-editor.md](roadmap/33-memory-editor.md)
 
 ### 34 · Core explorer
-- **Goal:** see, console by console, which cores are available, which are downloaded and which one is active, and manage them without leaving temui.
-- **Scope:** a panel with a tree like the controls screen's, from the consoles to each one's cores and their details; exactly one active core per console, remembered and used by every launch without `--core`; download, check for updates, update and remove from the panel; the active core in `temui core list`, and a command to set it.
+- **Goal:** see, console by console, which cores are available, which are downloaded and which one is active, and manage them without leaving remoo.
+- **Scope:** a panel with a tree like the controls screen's, from the consoles to each one's cores and their details; exactly one active core per console, remembered and used by every launch without `--core`; download, check for updates, update and remove from the panel; the active core in `remoo core list`, and a command to set it.
 - **Decisions:** D4, D11, D15.
 - **Acceptance sketch:** making nestopia active starts the next NES game in it, also after a restart; `--core fceumm` runs fceumm once and leaves nestopia active; the explorer works offline for what is downloaded.
 - **Seed:** [roadmap/34-core-explorer.md](roadmap/34-core-explorer.md)
 
 ### 35 · Desktop app
-- **Goal:** start temui from a desktop icon, in a window of its own, without a terminal. The terminal application and the command line stay as they are.
+- **Goal:** start remoo from a desktop icon, in a window of its own, without a terminal. The terminal application and the command line stay as they are.
 - **Scope:** a spike of a window built on `libghostty-vt`, which leaves the window, drawing and fonts to us; the same interface as in a terminal; packages with an icon for macOS, Windows and Linux.
 - **Decisions:** D1, D5, D7, D9, D12, D15.
-- **Acceptance sketch:** on a clean machine the icon opens the ROM explorer and a game plays at 60 fps with sound and held keys; `temui ls` lists that game, and a terminal can attach to it; the command line still works without a display.
+- **Acceptance sketch:** on a clean machine the icon opens the ROM explorer and a game plays at 60 fps with sound and held keys; `remoo ls` lists that game, and a terminal can attach to it; the command line still works without a display.
 - **Seed:** [roadmap/35-desktop-app.md](roadmap/35-desktop-app.md)

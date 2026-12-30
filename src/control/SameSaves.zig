@@ -121,7 +121,7 @@ const Fixture = struct {
     }
 
     fn meta(c: *const registry.Claim, kind: registry.Kind, saves: ?[]const u8, rom: []const u8) registry.Metadata {
-        return .{ .id = &c.id, .pid = 1, .kind = kind, .saves = saves, .protocol = 1, .temui = "", .rom = rom, .core = "", .started = 0, .socket = "" };
+        return .{ .id = &c.id, .pid = 1, .kind = kind, .saves = saves, .protocol = 1, .remoo = "", .rom = rom, .core = "", .started = 0, .socket = "" };
     }
 
     fn around(f: *Fixture) Guard.Around {

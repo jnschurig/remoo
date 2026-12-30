@@ -1,4 +1,4 @@
-temui-bench control (fast): test core, 20000 frames per run, 5 rounds
+remoo-bench control (fast): test core, 20000 frames per run, 5 rounds
 
 Cost per frame against no server: median (min to max) of the rounds, in %
 one instance          frames/s  events/s  time                   cycles                 instructions           target

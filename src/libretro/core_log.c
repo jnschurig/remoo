@@ -3,14 +3,14 @@
 #define STB_SPRINTF_NOUNALIGNED
 #include "stb_sprintf.h"
 
-#define TEMUI_CORE_LOG_MAX 1024
+#define REMOO_CORE_LOG_MAX 1024
 
-extern void temui_core_log_sink(int level, const char *msg, size_t len);
+extern void remoo_core_log_sink(int level, const char *msg, size_t len);
 
-void temui_core_log(int level, const char *fmt, ...)
+void remoo_core_log(int level, const char *fmt, ...)
 {
    static const char ellipsis[] = "\xe2\x80\xa6";
-   char buf[TEMUI_CORE_LOG_MAX];
+   char buf[REMOO_CORE_LOG_MAX];
    size_t len;
    int n;
    va_list ap;
@@ -37,5 +37,5 @@ void temui_core_log(int level, const char *fmt, ...)
       if (len > 0 && buf[len - 1] == '\r')
          len--;
    }
-   temui_core_log_sink(level, buf, len);
+   remoo_core_log_sink(level, buf, len);
 }

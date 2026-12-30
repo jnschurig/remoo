@@ -448,10 +448,10 @@ test "confirmation, error and help boxes; a message on the status line" {
     try testing.expect(h.lineHas(14, "SNES: back to the built-in controls"));
 
     h.ctl.out.clear();
-    h.ctl.screen.showError(&.{ "could not save controls.lua: AccessDenied", "kept until temui quits" }, &h.ctl.out);
+    h.ctl.screen.showError(&.{ "could not save controls.lua: AccessDenied", "kept until remoo quits" }, &h.ctl.out);
     try h.render();
     const e = h.rowOf("could not save controls.lua: AccessDenied").?;
-    try testing.expect(h.lineHas(e + 1, "kept until temui quits"));
+    try testing.expect(h.lineHas(e + 1, "kept until remoo quits"));
     h.char('x');
 
     h.char('?');

@@ -244,7 +244,7 @@ fn runHere(io: Io, arena: Allocator, opts: Options) error{OutOfMemory}!Result {
         .event = Run.event,
         .@"error" = Run.failed,
     };
-    const status = temui_lua_run(&cfg);
+    const status = remoo_lua_run(&cfg);
     if (r.oom) return error.OutOfMemory;
     return .{
         .output = r.out.items,
@@ -258,7 +258,7 @@ fn runHere(io: Io, arena: Allocator, opts: Options) error{OutOfMemory}!Result {
 }
 
 pub fn version() []const u8 {
-    return std.mem.span(temui_lua_version());
+    return std.mem.span(remoo_lua_version());
 }
 
 const Kind = enum(c_int) {
@@ -296,8 +296,8 @@ const CConfig = extern struct {
     @"error": *const fn (*Run, [*]const u8, usize) callconv(.c) void,
 };
 
-extern fn temui_lua_run(cfg: *const CConfig) callconv(.c) c_int;
-extern fn temui_lua_version() callconv(.c) [*:0]const u8;
+extern fn remoo_lua_run(cfg: *const CConfig) callconv(.c) c_int;
+extern fn remoo_lua_version() callconv(.c) [*:0]const u8;
 
 const Run = struct {
     io: Io,
@@ -444,7 +444,7 @@ const Found = union(enum) {
 fn findModule(r: *Run, name: []const u8) error{OutOfMemory}!Found {
     const dir = r.module_dir orelse return .{ .not_found = "no module directory" };
     if (!validModuleName(name)) return .{
-        .not_found = "not a module name temui can look up (dot-separated names of letters, digits, '_' and '-')",
+        .not_found = "not a module name remoo can look up (dot-separated names of letters, digits, '_' and '-')",
     };
     const rel = try r.arena.dupe(u8, name);
     std.mem.replaceScalar(u8, rel, '.', '/');

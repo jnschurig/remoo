@@ -44,7 +44,7 @@ pub fn deinit(p: *Peer) void {
 }
 
 pub fn meta(p: *const Peer) registry.Metadata {
-    return .{ .id = "abcdef", .pid = 7, .kind = .run, .protocol = proto.version, .temui = "9", .rom = "/a", .core = "c", .started = 1, .socket = p.path };
+    return .{ .id = "abcdef", .pid = 7, .kind = .run, .protocol = proto.version, .remoo = "9", .rom = "/a", .core = "c", .started = 1, .socket = p.path };
 }
 
 pub fn accept(p: *Peer, l: *Link) !void {

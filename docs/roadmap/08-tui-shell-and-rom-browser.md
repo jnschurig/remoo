@@ -1,12 +1,12 @@
 # 08 · TUI shell and ROM browser
 
-> Seed prompt for `/spec-and-dev docs/roadmap/08-tui-shell-and-rom-browser.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/08-tui-shell-and-rom-browser.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-Running `temui` with no arguments opens a TUI that browses the user's ROMs and launches them, with vim-style navigation.
+Running `remoo` with no arguments opens a TUI that browses the user's ROMs and launches them, with vim-style navigation.
 
 ## Context
-- D15 — TUI mode keys (`h`/`j`/`k`/`l`, `?`, `/`, Enter, arrows); `temui` with no arguments opens the ROM browser. Done in 08: D15 now records the browser's keys, `e`, Space `r` and pause-on-return.
+- D15 — TUI mode keys (`h`/`j`/`k`/`l`, `?`, `/`, Enter, arrows); `remoo` with no arguments opens the ROM browser. Done in 08: D15 now records the browser's keys, `e`, Space `r` and pause-on-return.
 - D4 — launching a ROM uses the system→core map and installs the core if missing, after asking.
 - D11 — the browser's one piece of state, the last launch directory.
 
@@ -26,7 +26,7 @@ Running `temui` with no arguments opens a TUI that browses the user's ROMs and l
 - Box art and metadata scraping (project-wide out of scope).
 
 ## Acceptance sketch
-- `temui` lists the start directory's subdirectories and ROMs; `j`/`k` and arrows move; `l`/`h` go in and out; Enter launches.
+- `remoo` lists the start directory's subdirectories and ROMs; `j`/`k` and arrows move; `l`/`h` go in and out; Enter launches.
 - `/` filters as you type; Enter keeps the filter, Esc clears it.
 - `?` shows the help overlay.
 - From a game, `e` returns to the browser with the game paused and the ROM selected.

@@ -148,7 +148,7 @@ export fn retro_deinit() void {
 export fn retro_get_system_info(info: ?*c.struct_retro_system_info) void {
     const i = info orelse return;
     i.* = .{
-        .library_name = "temui test core",
+        .library_name = "remoo test core",
         .library_version = "1",
         .valid_extensions = null,
         .need_fullpath = false,
@@ -184,11 +184,11 @@ export fn retro_reset() void {
 export fn retro_load_game(info: ?*const c.struct_retro_game_info) bool {
     game = .{};
     const gi = info orelse {
-        log(c.RETRO_LOG_ERROR, "temui test core: content is required\n", .{});
+        log(c.RETRO_LOG_ERROR, "remoo test core: content is required\n", .{});
         return false;
     };
     const data_ptr = gi.data orelse {
-        log(c.RETRO_LOG_ERROR, "temui test core: content data is required (need_fullpath is false)\n", .{});
+        log(c.RETRO_LOG_ERROR, "remoo test core: content data is required (need_fullpath is false)\n", .{});
         return false;
     };
     const data = @as([*]const u8, @ptrCast(data_ptr))[0..gi.size];
@@ -208,7 +208,7 @@ export fn retro_load_game(info: ?*const c.struct_retro_game_info) bool {
         .rgb565, .xrgb8888 => {
             var pf: c.enum_retro_pixel_format = if (game.format == .rgb565) c.RETRO_PIXEL_FORMAT_RGB565 else c.RETRO_PIXEL_FORMAT_XRGB8888;
             if (!env(c.RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &pf)) {
-                log(c.RETRO_LOG_ERROR, "temui test core: pixel format refused\n", .{});
+                log(c.RETRO_LOG_ERROR, "remoo test core: pixel format refused\n", .{});
                 return false;
             }
         },
@@ -226,7 +226,7 @@ export fn retro_load_game(info: ?*const c.struct_retro_game_info) bool {
     if (optionIs(memory_map_key, "on")) sendMemoryMap();
     game.fresh = true;
     game.loaded = true;
-    log(c.RETRO_LOG_INFO, "temui test core: loaded %u bytes, crc32 %08x, format %s\n", .{
+    log(c.RETRO_LOG_INFO, "remoo test core: loaded %u bytes, crc32 %08x, format %s\n", .{
         @as(c_uint, @intCast(data.len)),
         @as(c_uint, game.seed),
         @as([*:0]const u8, @tagName(game.format)),
@@ -246,7 +246,7 @@ fn sendMemoryMap() void {
         .{ .ptr = @constCast(&spec.fixed_bytes), .start = bus.fixed.start, .len = bus.fixed.len, .flags = c.RETRO_MEMDESC_CONST },
     };
     var map: c.struct_retro_memory_map = .{ .descriptors = &descriptors, .num_descriptors = descriptors.len };
-    if (!env(c.RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map)) log(c.RETRO_LOG_WARN, "temui test core: memory map refused\n", .{});
+    if (!env(c.RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map)) log(c.RETRO_LOG_WARN, "remoo test core: memory map refused\n", .{});
 }
 
 fn optionValue(key: [*:0]const u8) ?[]const u8 {
@@ -284,16 +284,16 @@ fn neverReturns() callconv(.c) void {
 export fn retro_run() void {
     if (!game.loaded) return;
     if (game.hang_after != 0 and game.frame >= game.hang_after) {
-        log(c.RETRO_LOG_INFO, "temui test core: hanging after %u frames\n", .{game.frame});
+        log(c.RETRO_LOG_INFO, "remoo test core: hanging after %u frames\n", .{game.frame});
         if (@import("builtin").os.tag != .windows) _ = atexit(neverReturns);
         sleepForever();
     }
     if (game.crash_after != 0 and game.frame >= game.crash_after) {
-        log(c.RETRO_LOG_INFO, "temui test core: crashing after %u frames\n", .{game.frame});
+        log(c.RETRO_LOG_INFO, "remoo test core: crashing after %u frames\n", .{game.frame});
         std.c.abort();
     }
     if (game.stall_after != 0 and game.frame == game.stall_after) {
-        log(c.RETRO_LOG_INFO, "temui test core: stalling after %u frames\n", .{game.frame});
+        log(c.RETRO_LOG_INFO, "remoo test core: stalling after %u frames\n", .{game.frame});
         sleepMs(500);
     }
     if (cb.input_poll) |f| f();
@@ -306,7 +306,7 @@ export fn retro_run() void {
         }
     }
     for (ports, &game.ports, 0..) |now, *was, port| {
-        if (now != was.*) log(c.RETRO_LOG_DEBUG, "temui test core: port %u buttons 0x%04x\n", .{ @as(c_uint, @intCast(port)), @as(c_uint, now) });
+        if (now != was.*) log(c.RETRO_LOG_DEBUG, "remoo test core: port %u buttons 0x%04x\n", .{ @as(c_uint, @intCast(port)), @as(c_uint, now) });
         was.* = now;
     }
     const buttons = ports[0];

@@ -1,8 +1,8 @@
 # The control protocol, version 1
 
-Every running game is an *instance*, also called a session: a process of its own, whether `temui play`, the ROM explorer or `temui run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
+Every running game is an *instance*, also called a session: a process of its own, whether `remoo play`, the ROM explorer or `remoo run --headless` started it. It listens on a Unix domain socket, on Windows too, and takes commands as lines of JSON. Scripts can pause it, step it, press buttons at exact frames, save and load states, read and write memory, and fetch frames. Decisions D5 and D6 in [decisions.md](decisions.md) say why it works this way.
 
-`temui` has a command for most of the commands here, given as `temui <command> <session>`, such as `temui watch-ram <session>` for [`watch_ram`](#watch_ram), and `temui raw <session>` sends lines as they are, for when nothing else can open the socket.
+`remoo` has a command for most of the commands here, given as `remoo <command> <session>`, such as `remoo watch-ram <session>` for [`watch_ram`](#watch_ram), and `remoo raw <session>` sends lines as they are, for when nothing else can open the socket.
 
 - [Finding an instance](#finding-an-instance)
 - [Framing](#framing)
@@ -17,16 +17,16 @@ Every running game is an *instance*, also called a session: a process of its own
 
 ## Finding an instance
 
-`temui run --headless --detach` prints the new instance's id once it is listening. `temui ls --json` lists all of them, as an array of [`info`](#info) results. Both use the *runtime directory*:
+`remoo run --headless --detach` prints the new instance's id once it is listening. `remoo ls --json` lists all of them, as an array of [`info`](#info) results. Both use the *runtime directory*:
 
 | System | Runtime directory |
 |---|---|
-| Linux | `$XDG_RUNTIME_DIR/temui`, else `/tmp/temui-<uid>` |
-| macOS | `$TMPDIR/temui`, else `/tmp/temui-<uid>` |
-| Windows | `%LOCALAPPDATA%\temui\run` |
-| any, when set | `$TEMUI_RUNTIME_DIR` |
+| Linux | `$XDG_RUNTIME_DIR/remoo`, else `/tmp/remoo-<uid>` |
+| macOS | `$TMPDIR/remoo`, else `/tmp/remoo-<uid>` |
+| Windows | `%LOCALAPPDATA%\remoo\run` |
+| any, when set | `$REMOO_RUNTIME_DIR` |
 
-On Linux and macOS, `/tmp/temui-<uid>` is also used when the default directory's path is too long for a socket. The directory is private to its user (mode `0700`), and that is the only access control: whoever can open the socket can do everything below.
+On Linux and macOS, `/tmp/remoo-<uid>` is also used when the default directory's path is too long for a socket. The directory is private to its user (mode `0700`), and that is the only access control: whoever can open the socket can do everything below.
 
 An instance has up to four files there, named by its id:
 
@@ -37,7 +37,7 @@ An instance has up to four files there, named by its id:
 | `<id>.frame` | The [shared-memory frame file](#the-shared-memory-frame-file). |
 | `<id>.lock` | Locked for as long as the instance lives. |
 
-An instance that crashed leaves its files behind until the next `temui ls`, session command (`temui <command> <session>`) or instance start removes them. So a `<id>.json` may name a socket that nobody listens on; run `temui ls` first, or treat a refused connection as a dead instance.
+An instance that crashed leaves its files behind until the next `remoo ls`, session command (`remoo <command> <session>`) or instance start removes them. So a `<id>.json` may name a socket that nobody listens on; run `remoo ls` first, or treat a refused connection as a dead instance.
 
 ## Framing
 
@@ -88,15 +88,15 @@ Opens the connection. `client`, optional, is a name for the instance's log.
 
 ```json
 {"id":1,"cmd":"hello","protocol":1,"client":"my-bot"}
-{"id":1,"ok":true,"result":{"protocol":1,"temui":"0.0.0","instance":{"version":1,"id":"l6tvho","name":"bot","pid":435726,"kind":"run","detached":true,"playable":false,"saves":null,"ending":false,"frame_limit":null,"protocol":1,"temui":"0.0.0","rom":"/roms/snes/Game.sfc","core":"Snes9x","system":"snes","started":1797989871,"socket":"/run/user/1000/temui/l6tvho.sock"},"commands":["hello","info","pause","resume","step","set_speed","set_input","save_state","load_state","list_states","find_state","delete_state","reset","export_sram","import_sram","memory","read_ram","write_ram","batch_ram","watch_ram","unwatch_ram","grab_frame","attach","set_viewer_fps","detach","kill","join","leave","set_mode","hold","panel","listen"]}}
+{"id":1,"ok":true,"result":{"protocol":1,"remoo":"0.0.0","instance":{"version":1,"id":"l6tvho","name":"bot","pid":435726,"kind":"run","detached":true,"playable":false,"saves":null,"ending":false,"frame_limit":null,"protocol":1,"remoo":"0.0.0","rom":"/roms/snes/Game.sfc","core":"Snes9x","system":"snes","started":1797989871,"socket":"/run/user/1000/remoo/l6tvho.sock"},"commands":["hello","info","pause","resume","step","set_speed","set_input","save_state","load_state","list_states","find_state","delete_state","reset","export_sram","import_sram","memory","read_ram","write_ram","batch_ram","watch_ram","unwatch_ram","grab_frame","attach","set_viewer_fps","detach","kill","join","leave","set_mode","hold","panel","listen"]}}
 ```
 
 | Result field | |
 |---|---|
 | `protocol` | The version spoken: 1. |
-| `temui` | temui's version. |
-| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` says what started it: `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the ROM explorer and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when temui can't tell; `started` is Unix time in seconds. |
-| `commands` | The commands this instance takes. Check here for one that a later temui added. |
+| `remoo` | remoo's version. |
+| `instance` | The metadata: only what doesn't change while the instance runs, except `ending`. `kind` says what started it: `play`, `run` or `browser`; `playable` is true for a game that a person plays (`play`, the ROM explorer and `run --playable`); `saves` is the SRAM file it saves to, with links resolved, so two instances with the same one share their saves, or null if it saves none; `ending` is true once it writes its last saves; `name` is from `--name`; `frame_limit` is from `--frames`; `system` is null when remoo can't tell; `started` is Unix time in seconds. |
+| `commands` | The commands this instance takes. Check here for one that a later remoo added. |
 
 ### `info`
 
@@ -113,8 +113,8 @@ What the instance runs, and how it is doing.
 | `frame_limit`, `progress` | `--frames N`, and how much of it has run, from 0 to 1. Null without one. |
 | `paused` | |
 | `covered` | A client has a [`panel`](#panel) open over the game (an explorer, the controls, the named states), so it doesn't run. |
-| `stopped` | Whether it is paused apart from any panel, by `pause` or by TUI mode, and so stays paused when the last one closes. Left out by an older temui. |
-| `stepping` | Whether a [`step`](#step) is under way. Left out by an older temui. |
+| `stopped` | Whether it is paused apart from any panel, by `pause` or by TUI mode, and so stays paused when the last one closes. Left out by an older remoo. |
+| `stepping` | Whether a [`step`](#step) is under way. Left out by an older remoo. |
 | `speed` | A multiple of the normal speed, or `"max"`: as fast as it can. |
 | `fps` | Frames run per second, measured. |
 | `uptime` | Seconds since the game started. |
@@ -203,7 +203,7 @@ Saves the game's state, and replies when the file is written. Give one of:
 
 ```json
 {"id":10,"cmd":"save_state","slot":1}
-{"id":10,"ok":true,"result":{"path":"/home/me/.local/share/temui/runs/bot/states/snes/Game/slot1.state","frame":1560}}
+{"id":10,"ok":true,"result":{"path":"/home/me/.local/share/remoo/runs/bot/states/snes/Game/slot1.state","frame":1560}}
 ```
 
 - Slots and names go to the instance's save directory, `persist` in [`info`](#info). A run with neither `--persist` nor `--playable` has none: `no_save_dir`. A `path` always works.
@@ -216,7 +216,7 @@ Loads a state: the same fields as `save_state`, and the slot `"resume"`, written
 
 ```json
 {"id":11,"cmd":"load_state","name":"before the boss"}
-{"id":11,"ok":true,"result":{"path":"/home/me/.local/share/temui/runs/bot/states/snes/Game/named/before the boss.state","frame":1560}}
+{"id":11,"ok":true,"result":{"path":"/home/me/.local/share/remoo/runs/bot/states/snes/Game/named/before the boss.state","frame":1560}}
 ```
 
 - `frame` is unchanged, and inputs waiting for later frames keep waiting.
@@ -243,7 +243,7 @@ Tells whether a state is there, by `slot` or by `name`. The filesystem's own rul
 
 ```json
 {"id":47,"cmd":"find_state","name":"before the boss"}
-{"id":47,"ok":true,"result":{"path":"/home/me/.local/share/temui/runs/bot/states/snes/Game/named/before the boss.state","exists":true}}
+{"id":47,"ok":true,"result":{"path":"/home/me/.local/share/remoo/runs/bot/states/snes/Game/named/before the boss.state","exists":true}}
 ```
 
 `exists` says only that there is a file: it may be unreadable. A file that can't be checked counts as there.
@@ -254,7 +254,7 @@ Deletes a state, by `slot` (1 to 9, or `"quick"`) or by `name`. The file is kept
 
 ```json
 {"id":13,"cmd":"delete_state","name":"before the boss"}
-{"id":13,"ok":true,"result":{"path":"/home/me/.local/share/temui/runs/bot/states/snes/Game/named/before the boss.state"}}
+{"id":13,"ok":true,"result":{"path":"/home/me/.local/share/remoo/runs/bot/states/snes/Game/named/before the boss.state"}}
 ```
 
 `io_error` when there is no such state; `no_save_dir` for a run that saves nothing, which can't delete the player's.
@@ -318,12 +318,12 @@ Lists the memory spaces there are for this game.
 |---|---|
 | `size` | The space's size in bytes. For `bus` it is the extent of its addresses, not how much is there: most of it is unmapped. |
 | `read_only` | True for `rom`; absent when the space can be written. |
-| `source` | Only for `bus`: `core` when the core describes its memory itself, `fallback` when temui uses its own [layout](#bus-layouts). |
+| `source` | Only for `bus`: `core` when the core describes its memory itself, `fallback` when remoo uses its own [layout](#bus-layouts). |
 | `ranges` | Only for `bus`: what is mapped, sorted by `start`. |
 
 **`rom`** is the file as loaded, with any header it has (iNES, an SNES copier's) and without patches that a core applies itself. It is absent when the core opens the file itself and the file is larger than 64 MiB or can't be read.
 
-**`bus`** is absent when the core doesn't describe its memory and temui has no layout for the system.
+**`bus`** is absent when the core doesn't describe its memory and remoo has no layout for the system.
 
 - Every byte of a listed range can be read, and written unless the range is `read_only`. The list isn't exhaustive: mirrors work too but aren't listed, and it is cut at 1024 ranges.
 - An access may cross from one range into the next when no address between them is unmapped.
@@ -636,7 +636,7 @@ How the session is doing, for a [client](#join) to show. It always has every fie
 | `paused`, `paused_by` | Null unless paused: `"panel"` while a client has a [`panel`](#panel) open, `"mode"` when TUI mode paused it and game mode will resume it, and `"pause"` when it stays paused until someone resumes it. |
 | `speed` | As in [`info`](#info). |
 | `panel_elsewhere` | Another client has a panel open. |
-| `sound` | `"here"` if this client gets the sound, else null. An older temui sends the sound to one client only, and says `"elsewhere"` to the others. |
+| `sound` | `"here"` if this client gets the sound, else null. An older remoo sends the sound to one client only, and says `"elsewhere"` to the others. |
 | `saving` | What is saved without being asked: `sram`, the game's own save (null for a game that has none), and `state`, the progress when the game ends. Null for an instance that saves nothing. `off` says why a [playable](#join) instance saves neither at the moment, or is null: `"detached"`, nobody has joined; `"other_session"`, another instance saves to the same files; `"files_changed"`, the files aren't the ones this instance last read or wrote. The last two stay until someone saves by hand, with `save_state` or `export_sram`, while no other such instance is left. |
 | `notice` | A message for people about something that has just happened, sent once. Usually null. |
 | `stats` | `frame`, the last frame run; `fps`, as in `info`; and `rebases`, how often the game fell so far behind its speed that it gave up catching up. |
@@ -682,14 +682,14 @@ The last line before the instance closes the connection. It comes once everythin
 
 ## Compatibility
 
-`protocol` is one whole number, and an instance speaks exactly one. Within a version, temui only ever adds: commands, optional request fields, fields in replies and events, events, error codes, memory spaces. So a client must
+`protocol` is one whole number, and an instance speaks exactly one. Within a version, remoo only ever adds: commands, optional request fields, fields in replies and events, events, error codes, memory spaces. So a client must
 
 - ignore fields and events it doesn't know,
 - take an error code it doesn't know as a plain failure,
 - skip memory spaces it doesn't know, and not assume that a whole space can be read: `bus` is mostly unmapped,
 - look in `hello`'s `commands` before relying on a command that wasn't there from the start.
 
-An instance is strict instead: a command or field it doesn't know is an error, so a typo, or something only a newer temui has, is never silently ignored. Anything that would break a client that keeps to these rules gets a new version number.
+An instance is strict instead: a command or field it doesn't know is an error, so a typo, or something only a newer remoo has, is never silently ignored. Anything that would break a client that keeps to these rules gets a new version number.
 
 ## The shared-memory frame file
 
@@ -697,7 +697,7 @@ An instance is strict instead: a command or field it doesn't know is an error, s
 
 | Offset | Size | Header |
 |---|---|---|
-| 0 | 8 | `TEMUIFRM` |
+| 0 | 8 | `REMOOFRM` |
 | 8 | 4 | Layout version: 1 |
 | 12 | 4 | Number of slots: 2 |
 | 16 | 4 | Widest frame there is room for |
@@ -730,11 +730,11 @@ The file is deleted when the instance ends. A mapping made before that stays val
 
 ## A session with socat and jq
 
-Recorded on Linux with temui's test core, which counts its frames in the first four bytes of its save RAM. `ask` sends the handshake and then its input, and prints the replies.
+Recorded on Linux with remoo's test core, which counts its frames in the first four bytes of its save RAM. `ask` sends the handshake and then its input, and prints the replies.
 
 ```console
-$ id=$(temui run --headless --detach --paused --rom testcore.rom --core ./temui_test_libretro.so)
-$ sock=$(jq -r .socket "$XDG_RUNTIME_DIR/temui/$id.json")
+$ id=$(remoo run --headless --detach --paused --rom testcore.rom --core ./remoo_test_libretro.so)
+$ sock=$(jq -r .socket "$XDG_RUNTIME_DIR/remoo/$id.json")
 $ ask() { { echo '{"id":0,"cmd":"hello","protocol":1}'; cat; } | socat -t 60 - "UNIX-CONNECT:$sock" | tail -n +2; }
 $ echo '{"id":1,"cmd":"info"}' | ask | jq -c '.result | {frame, paused, speed, spaces}'
 {"frame":0,"paused":true,"speed":"max","spaces":[{"space":"save_ram","size":8192},{"space":"system_ram","size":2048},{"space":"rom","size":72}]}
@@ -761,12 +761,12 @@ $ echo '{"id":1,"cmd":"read_ram","space":"save_ram","addr":0,"len":4}' | ask | j
          60
 ```
 
-A frame as an image, the same one `temui grab-frame` writes:
+A frame as an image, the same one `remoo grab-frame` writes:
 
 ```console
 $ echo '{"id":1,"cmd":"grab_frame","transport":"inline"}' | ask > grab.json
 $ { jq -r '.result | "P6\n\(.width) \(.height)\n255"' grab.json; jq -r .result.data grab.json | base64 -d; } > frame.ppm
-$ temui grab-frame "$id" --out same.ppm
+$ remoo grab-frame "$id" --out same.ppm
 frame 60, 256x224: same.ppm
 $ cmp frame.ppm same.ppm && echo same
 same

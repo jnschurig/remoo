@@ -15,8 +15,8 @@ const Screen = @This();
 
 pub const Config = keyname.Reserved;
 
-pub const not_saved_text = "--no-config: remaps here last only until temui quits";
-pub const not_required_text = "config.lua doesn't require \"controls\": remaps here last only until temui quits";
+pub const not_saved_text = "--no-config: remaps here last only until remoo quits";
+pub const not_required_text = "config.lua doesn't require \"controls\": remaps here last only until remoo quits";
 pub const overridden_text = "config.lua overrides controls.lua";
 const chord_text = "chords can't be bound: press the key alone";
 
@@ -1029,9 +1029,9 @@ test "an error box closes on any key" {
     defer h.destroy();
     h.openAt(.snes);
     var long: [2000]u8 = @splat('x');
-    h.screen.showError(&.{ "could not save controls.lua: AccessDenied", "kept until temui quits", &long }, &h.out);
+    h.screen.showError(&.{ "could not save controls.lua: AccessDenied", "kept until remoo quits", &long }, &h.out);
     try testing.expectEqual(3, h.screen.errLines().len);
-    try testing.expectEqualStrings("kept until temui quits", h.screen.errLines()[1]);
+    try testing.expectEqualStrings("kept until remoo quits", h.screen.errLines()[1]);
     try testing.expect(h.screen.errLines()[2].len < long.len);
     _ = h.char('j');
     try testing.expectEqual(null, h.screen.overlay);

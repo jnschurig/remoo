@@ -270,7 +270,7 @@ test "e2e: ls lists play among runs that come and go" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
+    const env = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(env);
     const log_path = try gpa.printSentinel("{s}/play.log", .{Io.Dir.path.dirname(in.path).?}, 0);
     defer gpa.free(log_path);
@@ -278,7 +278,7 @@ test "e2e: ls lists play among runs that come and go" {
     defer gpa.free(rom_z);
     const core = try gpa.dupeSentinel(u8, test_options.test_core_path, 0);
     defer gpa.free(core);
-    var r = try pty.runTemui(gpa, .{
+    var r = try pty.runRemoo(gpa, .{
         .args = &.{ "play", rom_z, "--core", core, "--renderer", "ascii", "--keyboard", "legacy", "--no-audio", "--no-config", "--log-file", log_path },
         .log_path = log_path,
         .env = &.{env},
@@ -499,7 +499,7 @@ test "e2e: a playable run resumes by itself, and says that it is playable and wh
     const spawned = try in.run(&listed);
     defer spawned.deinit();
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, spawned.term);
-    try testing.expectStringStartsWith(spawned.stderr, "temui: Resumed");
+    try testing.expectStringStartsWith(spawned.stderr, "remoo: Resumed");
     var l = try in.list();
     defer l.deinit();
     try testing.expectEqual(1, l.entries.len);
@@ -679,7 +679,7 @@ test "e2e: another user can't connect, for the directory's mode and the socket's
     }
     var in: Instances = try .init();
     defer in.deinit();
-    const root = try testing.allocator.print("/tmp/temui-e2e-{d}-{d}", .{ std.c.getpid(), Io.Clock.awake.now(testing.io).nanoseconds });
+    const root = try testing.allocator.print("/tmp/remoo-e2e-{d}-{d}", .{ std.c.getpid(), Io.Clock.awake.now(testing.io).nanoseconds });
     defer testing.allocator.free(root);
     try Io.Dir.cwd().createDir(testing.io, root, .default_dir);
     defer Io.Dir.cwd().deleteTree(testing.io, root) catch {};

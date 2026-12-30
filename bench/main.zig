@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const temui = @import("temui");
+const remoo = @import("remoo");
 const bench_options = @import("bench_options");
 const scene = @import("scene.zig");
 const live = @import("live.zig");
@@ -9,30 +9,30 @@ const control = @import("control.zig");
 const memory = @import("memory.zig");
 const delay = @import("delay.zig");
 
-const caps = temui.term.caps;
-const Renderer = temui.render.Renderer;
-const scale = temui.render.scale;
+const caps = remoo.term.caps;
+const Renderer = remoo.render.Renderer;
+const scale = remoo.render.scale;
 const Io = std.Io;
 
 pub const std_options: std.Options = .{
     .log_level = .debug,
-    .logFn = temui.log.logFn,
+    .logFn = remoo.log.logFn,
 };
 
 pub const panic = std.debug.FullPanic(panicRestoring);
 
 fn panicRestoring(msg: []const u8, first_trace_addr: ?usize) noreturn {
-    temui.term.session.restore();
+    remoo.term.session.restore();
     std.debug.defaultPanic(msg, first_trace_addr);
 }
 
 const usage_text =
-    \\usage: temui-bench encode [options]
-    \\       temui-bench live [options]
-    \\       temui-bench wake [options]
-    \\       temui-bench control [options]
-    \\       temui-bench memory [options]
-    \\       temui-bench delay [options]
+    \\usage: remoo-bench encode [options]
+    \\       remoo-bench live [options]
+    \\       remoo-bench wake [options]
+    \\       remoo-bench control [options]
+    \\       remoo-bench memory [options]
+    \\       remoo-bench delay [options]
     \\
     \\common:
     \\  --source <s>        scroll (default), sprites, noise or testcore
@@ -40,7 +40,7 @@ const usage_text =
     \\  --cells <CxR>       draw into CxR cells (encode default 128x56 at 10x20 px
     \\                      cells; live default: the whole window)
     \\  --out <file>        also write results as JSON lines to <file>
-    \\  --log-file <file>   log here instead of temui's log directory
+    \\  --log-file <file>   log here instead of remoo's log directory
     \\
     \\encode and live, kitty only:
     \\  --filter <f>        smooth (default), sharp or nearest
@@ -73,7 +73,7 @@ const usage_text =
     \\  --rounds <n>        times each read is measured (default 5)
     \\
     \\delay (POSIX):
-    \\  --temui <path>      the temui to measure (default: the one built with this bench)
+    \\  --remoo <path>      the remoo to measure (default: the one built with this bench)
     \\  --through <cmd>     play (default), or attach: a client of a detached session
     \\  --rounds <n>        runs without and with audio, in turn (default 5)
     \\  --presses <n>       key presses per run (default 100)
@@ -106,7 +106,7 @@ const Options = struct {
     max_inflight: u32 = 8,
     waits: u32 = 500,
     presses: u32 = 100,
-    temui: ?[:0]const u8 = null,
+    remoo: ?[:0]const u8 = null,
     through: delay.Through = .play,
     audio: delay.Audio = .both,
     buffer_ms: ?u8 = null,
@@ -182,8 +182,8 @@ fn parse(args: []const [:0]const u8, err_buf: []u8) union(enum) { ok: Options, e
         } else if (std.mem.eql(u8, a, "--presses")) {
             o.presses = std.fmt.parseInt(u32, v, 10) catch return bad;
             if (o.presses == 0) return bad;
-        } else if (std.mem.eql(u8, a, "--temui")) {
-            o.temui = v;
+        } else if (std.mem.eql(u8, a, "--remoo")) {
+            o.remoo = v;
         } else if (std.mem.eql(u8, a, "--through")) {
             o.through = std.meta.stringToEnum(delay.Through, v) orelse return bad;
         } else if (std.mem.eql(u8, a, "--audio")) {
@@ -229,19 +229,19 @@ pub fn main(init: std.process.Init) !u8 {
             return 0;
         },
         .err => |e| {
-            try stderr.print("temui-bench: {s}\n\n{s}", .{ e, usage_text });
+            try stderr.print("remoo-bench: {s}\n\n{s}", .{ e, usage_text });
             try stderr.flush();
             return 2;
         },
     };
 
-    const log_dir: ?[]const u8 = temui.fs.dirs.logDir(arena, builtin.os.tag, temui.fs.dirs.envFromProcess(init.environ_map)) catch null;
-    temui.log.init(gpa, io, .{ .level = .debug, .log_file = opts.log_file, .log_dir = log_dir }) catch |err| {
-        try stderr.print("temui-bench: warning: logging disabled: {t}\n", .{err});
+    const log_dir: ?[]const u8 = remoo.fs.dirs.logDir(arena, builtin.os.tag, remoo.fs.dirs.envFromProcess(init.environ_map)) catch null;
+    remoo.log.init(gpa, io, .{ .level = .debug, .log_file = opts.log_file, .log_dir = log_dir }) catch |err| {
+        try stderr.print("remoo-bench: warning: logging disabled: {t}\n", .{err});
         try stderr.flush();
     };
-    defer temui.log.deinit();
-    std.log.info("temui-bench ({s}) args: {f}", .{ bench_options.optimize, std.json.fmt(args[1..], .{}) });
+    defer remoo.log.deinit();
+    std.log.info("remoo-bench ({s}) args: {f}", .{ bench_options.optimize, std.json.fmt(args[1..], .{}) });
 
     if (opts.mode == .wake) {
         const res = try wake.run(gpa, io, opts.waits, @intFromFloat(opts.interval_ms * std.time.ns_per_ms));
@@ -268,7 +268,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (opts.frames) |n| o.frames = n;
         control.run(gpa, io, init.environ_map, o, stdout, if (fw) |*w| &w.interface else null) catch |err| {
             try stdout.flush();
-            try stderr.print("temui-bench: control: {t} (see the log)\n", .{err});
+            try stderr.print("remoo-bench: control: {t} (see the log)\n", .{err});
             try stderr.flush();
             return 1;
         };
@@ -291,7 +291,7 @@ pub fn main(init: std.process.Init) !u8 {
         var buf: [1024]u8 = undefined;
         var fw: ?Io.File.Writer = if (file) |f| f.writer(io, &buf) else null;
         delay.run(gpa, io, .{
-            .temui = opts.temui,
+            .remoo = opts.remoo,
             .through = opts.through,
             .rounds = opts.rounds,
             .presses = opts.presses,
@@ -300,7 +300,7 @@ pub fn main(init: std.process.Init) !u8 {
             .period_ms = opts.period_ms,
         }, stdout, if (fw) |*w| &w.interface else null) catch |err| {
             try stdout.flush();
-            try stderr.print("temui-bench: delay: {t} (see the log)\n", .{err});
+            try stderr.print("remoo-bench: delay: {t} (see the log)\n", .{err});
             try stderr.flush();
             return 1;
         };
@@ -312,9 +312,9 @@ pub fn main(init: std.process.Init) !u8 {
         .testcore => scene.Loop.initTestCore(gpa, io, .{
             .core_path = bench_options.test_core_path,
             .rom_path = bench_options.testcore_rom,
-            .scratch_dir = temui.term.kitty_objects.defaultTmpDir(),
+            .scratch_dir = remoo.term.kitty_objects.defaultTmpDir(),
         }) catch |err| {
-            try stderr.print("temui-bench: could not run the test core: {t} (see the log)\n", .{err});
+            try stderr.print("remoo-bench: could not run the test core: {t} (see the log)\n", .{err});
             try stderr.flush();
             return 1;
         },
@@ -323,7 +323,7 @@ pub fn main(init: std.process.Init) !u8 {
     defer loop.deinit(gpa);
 
     const out_file: ?Io.File = if (opts.out) |path| Io.Dir.cwd().createFile(io, path, .{}) catch |err| {
-        try stderr.print("temui-bench: could not create {s}: {t}\n", .{ path, err });
+        try stderr.print("remoo-bench: could not create {s}: {t}\n", .{ path, err });
         try stderr.flush();
         return 1;
     } else null;
@@ -356,8 +356,8 @@ pub fn main(init: std.process.Init) !u8 {
             }, bench_options.optimize) catch |err| {
                 const e: anyerror = err;
                 if (e == error.NotATerminal) {
-                    try stderr.writeAll("temui-bench: live needs a terminal on stdin and stdout (POSIX)\n");
-                } else try stderr.print("temui-bench: live: {t} (see the log)\n", .{e});
+                    try stderr.writeAll("remoo-bench: live needs a terminal on stdin and stdout (POSIX)\n");
+                } else try stderr.print("remoo-bench: live: {t} (see the log)\n", .{e});
                 try stderr.flush();
                 return if (e == error.Interrupted) 130 else 1;
             };
@@ -436,7 +436,7 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
     const frames = opts.frames orelse 600;
     const rect: Renderer.Rect = .{ .col = 1, .row = 1, .cols = cells[0], .rows = cells[1] };
     const cell_px: caps.CellPx = .{ .w = 10, .h = 20 };
-    try out.print("temui-bench encode ({s}): {t} {d}x{d}, {d} frames into {d}x{d} cells at {d}x{d} px\n\n", .{
+    try out.print("remoo-bench encode ({s}): {t} {d}x{d}, {d} frames into {d}x{d} cells at {d}x{d} px\n\n", .{
         bench_options.optimize, opts.source, loop.width, loop.height, frames, rect.cols, rect.rows, cell_px.w, cell_px.h,
     });
     try out.print("{s:<10} {s:<10} {s:>9} {s:>9} {s:>12}  {s}\n", .{ "backend", "variant", "ms/frame", "max ms", "bytes/frame", "target" });
@@ -446,14 +446,14 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
     var aw: Io.Writer.Allocating = .init(gpa);
     defer aw.deinit();
     for (encode_cases) |c| {
-        if (c.transport) |t| if (t.first() != .zlib and !temui.render.kitty.posix) continue;
+        if (c.transport) |t| if (t.first() != .zlib and !remoo.render.kitty.posix) continue;
         const choice: caps.Choice = .{
             .backend = c.backend,
             .transports = if (c.transport) |t| t.order(.init(&.{.shm})) else .init(&.{.zlib}),
             .ascii_color = c.ascii_color,
             .cell_px = cell_px,
         };
-        var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "temui-bench", .factors = opts.factors } });
+        var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "remoo-bench", .factors = opts.factors } });
         defer r.deinit();
         r.setLook(opts.look);
         const upload = live.uploadOf(&r, loop.frame(0), rect, opts.aspect);
@@ -518,7 +518,7 @@ fn encode(gpa: std.mem.Allocator, io: Io, loop: *const scene.Loop, opts: Options
 }
 
 fn reapAll(r: *Renderer) void {
-    if (r.impl == .kitty and temui.render.kitty.posix) r.impl.kitty.reap(std.math.maxInt(i96));
+    if (r.impl == .kitty and remoo.render.kitty.posix) r.impl.kitty.reap(std.math.maxInt(i96));
 }
 
 test {
@@ -563,9 +563,9 @@ test "parse: modes, options and errors" {
     try testing.expectEqual(3, d.rounds);
     try testing.expectEqual(null, d.frames);
 
-    const e = parse(&.{ "delay", "--presses", "20", "--temui", "/x/temui" }, &buf).ok;
+    const e = parse(&.{ "delay", "--presses", "20", "--remoo", "/x/remoo" }, &buf).ok;
     try testing.expectEqual(20, e.presses);
-    try testing.expectEqualStrings("/x/temui", e.temui.?);
+    try testing.expectEqualStrings("/x/remoo", e.remoo.?);
     try testing.expectEqual(delay.Through.play, e.through);
     try testing.expectEqual(delay.Through.attach, parse(&.{ "delay", "--through", "attach" }, &buf).ok.through);
     try testing.expect(parse(&.{ "delay", "--through", "run" }, &buf) == .err);
@@ -598,5 +598,5 @@ test "encode smoke: every case runs and writes bytes" {
         try testing.expect(parsed.value.bytes_per_frame > 0);
         try testing.expect(!parsed.value.fell_back);
     }
-    try testing.expectEqual(if (temui.render.kitty.posix) encode_cases.len else encode_cases.len - 2, n);
+    try testing.expectEqual(if (remoo.render.kitty.posix) encode_cases.len else encode_cases.len - 2, n);
 }

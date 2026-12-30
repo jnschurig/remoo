@@ -8,8 +8,8 @@ cd "$root" || exit 1
 
 read -ra build_args <<<"${STRESS_BUILD_ARGS:-}"
 zig build test-bin ${build_args[@]+"${build_args[@]}"} || exit 1
-bin=$root/zig-out/bin/temui-tests
-out=$(mktemp -d "${TMPDIR:-/tmp}/temui-stress.XXXXXX")
+bin=$root/zig-out/bin/remoo-tests
+out=$(mktemp -d "${TMPDIR:-/tmp}/remoo-stress.XXXXXX")
 cpus=$(getconf _NPROCESSORS_ONLN)
 shards=$((cpus / 2))
 [ "$shards" -gt 8 ] && shards=8

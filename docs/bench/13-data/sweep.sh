@@ -21,7 +21,7 @@ done
 for period in ${PERIODS:-3 5 10}; do
   for buffer in ${BUFFERS:-2 4 6 8 12 16}; do echo "$buffer $period"; done
 done | xargs -P "${JOBS:-6}" -L 1 sh -c '
-  zig-out/bin/temui-bench delay --audio on --buffer-ms "$3" --period-ms "$4" --rounds 1 --presses "$1" \
+  zig-out/bin/remoo-bench delay --audio on --buffer-ms "$3" --period-ms "$4" --rounds 1 --presses "$1" \
     --log-file "$2/$3-$4.log" --out "$2/$3-$4.jsonl" >/dev/null
 ' sh "${PRESSES:-300}" "$TMP"
 

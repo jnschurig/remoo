@@ -4,7 +4,7 @@ Audio playback (D10): miniaudio opens the system's default output device and
 resamples the core's audio to its rate. It loads each OS audio backend (Core
 Audio, WASAPI, PulseAudio, ALSA, …) at run time, so it adds no link-time
 dependencies. `src/audio/ma_shim.c` compiles the implementation and exposes the
-small C ABI temui uses, so Zig never translates the whole header.
+small C ABI remoo uses, so Zig never translates the whole header.
 
 Dual-licensed public domain (Unlicense) / MIT-0 (see [LICENSE](LICENSE)).
 
@@ -20,7 +20,7 @@ The file is unmodified.
 
 ## Build options
 
-`ma_shim.c` defines these before including the implementation. temui only plays
+`ma_shim.c` defines these before including the implementation. remoo only plays
 raw PCM through a device and its resampler, so everything above that layer is
 left out, which also keeps the compiled code (and its attack surface) small:
 
@@ -30,7 +30,7 @@ left out, which also keeps the compiled code (and its attack surface) small:
 | `MA_NO_GENERATION` | No waveform or noise generators. |
 | `MA_NO_RESOURCE_MANAGER` | No asynchronous file loading. |
 | `MA_NO_NODE_GRAPH`, `MA_NO_ENGINE` | No mixing graph or high-level engine. |
-| `MA_NO_NULL` | No null backend. It is last in the default list, so without this a machine with no audio device would "open" a silent fake one; with it, opening fails and temui falls back to wall-clock pacing with the reason logged. |
+| `MA_NO_NULL` | No null backend. It is last in the default list, so without this a machine with no audio device would "open" a silent fake one; with it, opening fails and remoo falls back to wall-clock pacing with the reason logged. |
 
 Runtime linking (the default) stays on: backends are `dlopen`ed /
 `LoadLibrary`ed, never linked (`MA_NO_RUNTIME_LINKING` is not set).

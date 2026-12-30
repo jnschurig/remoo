@@ -34,9 +34,9 @@ Pass is at least 60 fps in every 1 s window and a p99 frame interval of at most 
 | | 1792×1344 | 60 | 21.3 ms | 7.3 ms | 6.8 ms |
 | | 2560×2016 | 60 | 20.1 ms | 4.9 ms | 9.6 ms |
 
-With `smooth`, which uploads 256×224, the p99 acknowledgement is about 1 ms, except 6 ms for shm in Rex, and the terminal's CPU is 4.6 ms (Rex, zlib) and 3.5 ms (Ghostty, shm). The acknowledgement stands for the terminal's share of the delay from a key press to the picture, which `temui-bench delay` can't see with kitty graphics. With the transports temui picks, `sharp` adds at most 8 ms to it in Rex and 2 ms in Ghostty, less than a frame.
+With `smooth`, which uploads 256×224, the p99 acknowledgement is about 1 ms, except 6 ms for shm in Rex, and the terminal's CPU is 4.6 ms (Rex, zlib) and 3.5 ms (Ghostty, shm). The acknowledgement stands for the terminal's share of the delay from a key press to the picture, which `remoo-bench delay` can't see with kitty graphics. With the transports remoo picks, `sharp` adds at most 8 ms to it in Rex and 2 ms in Ghostty, less than a frame.
 
-temui itself takes 2.8 to 3.3 ms of CPU per frame in Rex (`smooth`: about 2.5 ms) and 1.2 to 2.1 ms in Ghostty (`smooth`: 0.5 ms).
+remoo itself takes 2.8 to 3.3 ms of CPU per frame in Rex (`smooth`: about 2.5 ms) and 1.2 to 2.1 ms in Ghostty (`smooth`: 0.5 ms).
 
 ## Rex keeps inline zlib at every size
 
@@ -53,7 +53,7 @@ In Rex at 2560×1792, three 10 s runs of each, taken in turn:
 | Fixed codes | 60 | 23.9 to 24.4 ms | 10.7 to 10.9 ms | 17.5 ms | 560 KB |
 | Codes for the frame | 60 | 23.8 to 24.8 ms | 9.4 to 10.8 ms | 17.3 ms | 391 KB |
 
-Rex takes about as long either way, so the smaller output doesn't allow a higher cap, and the cap stays. The margin is thin: one more run with the new codes, before these six, had a p99 interval of 25.7 ms, over the limit of 25 ms, while still holding 60 fps. `temui-bench live` prints PASS from the fps alone, so the p99 interval has to be read separately.
+Rex takes about as long either way, so the smaller output doesn't allow a higher cap, and the cap stays. The margin is thin: one more run with the new codes, before these six, had a p99 interval of 25.7 ms, over the limit of 25 ms, while still holding 60 fps. `remoo-bench live` prints PASS from the fps alone, so the p99 interval has to be read separately.
 
 ## Encoding without a terminal
 
@@ -70,7 +70,7 @@ An inline-only session sends 25 KB per `scroll` frame at its cap of 2×, and 12 
 
 ## Sound
 
-`temui play` with the test core, which produces silent samples, for 60 s per filter at the largest size: 0 underruns and 0 restarts with `smooth` and with `sharp`, in Rex (2048×1792, zlib) and Ghostty (2304×2016, shm).
+`remoo play` with the test core, which produces silent samples, for 60 s per filter at the largest size: 0 underruns and 0 restarts with `smooth` and with `sharp`, in Rex (2048×1792, zlib) and Ghostty (2304×2016, shm).
 
 ## Not measured
 
@@ -85,5 +85,5 @@ After `zig build bench`, in a fullscreen window, with the cell size in pixels:
 ```sh
 docs/bench/24-data/measure.sh rex 15 29 10 out zlib shm
 docs/bench/24-data/measure.sh ghostty 14 32 10 out shm zlib
-zig-out/bin/temui-bench encode --factors 11x9 --aspect 1.306 --cells 200x90 --frames 120
+zig-out/bin/remoo-bench encode --factors 11x9 --aspect 1.306 --cells 200x90 --frames 120
 ```

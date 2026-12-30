@@ -1,7 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 
-const magic = "TEMUISTA";
+const magic = "REMOOSTA";
 const version: u32 = 1;
 
 const fixed_len = magic.len + 4 + 4 + 8 + 8 + 8;
@@ -145,7 +145,7 @@ test "corrupt and short files are refused" {
     const d = try decodeHeader(bytes);
 
     try testing.expectError(error.BadHeader, decodeHeader(""));
-    try testing.expectError(error.BadHeader, decodeHeader("not a temui save state at all, sorry"));
+    try testing.expectError(error.BadHeader, decodeHeader("not a remoo save state at all, sorry"));
     try testing.expectError(error.Truncated, decodeHeader(bytes[0..4]));
     try testing.expectError(error.Truncated, decodeHeader(bytes[0 .. fixed_len - 1]));
     try testing.expectError(error.Truncated, decodeHeader(bytes[0 .. d.header_len - 1]));

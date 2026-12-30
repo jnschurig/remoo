@@ -1,9 +1,9 @@
 # 14 · Command palette
 
-> Seed prompt for `/spec-and-dev docs/roadmap/14-sessions-and-command-palette.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/14-sessions-and-command-palette.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-Run any control command from the TUI, with the same power as `temui <command> <session>`. Works in every terminal.
+Run any control command from the TUI, with the same power as `remoo <command> <session>`. Works in every terminal.
 
 The session list planned here was built in item 13, as the session explorer (Space `q` `e`, D15).
 
@@ -18,7 +18,7 @@ The session list planned here was built in item 13, as the session explorer (Spa
 - In a watch-only session: the commands it takes.
 
 ## Out of scope
-- Splits, a grid, tiles and layouts inside temui (D5).
+- Splits, a grid, tiles and layouts inside remoo (D5).
 - The Rex plugin (item 30).
 - Broadcasting input to several sessions (item 22).
 

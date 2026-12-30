@@ -6,7 +6,7 @@ const host = @import("../libretro/host.zig");
 const proto = @import("proto.zig");
 const registry = @import("registry.zig");
 
-const magic = "TEMUIFRM".*;
+const magic = "REMOOFRM".*;
 const layout_version: u32 = 1;
 const slot_count = 2;
 
@@ -487,7 +487,7 @@ test "files that aren't frame files are refused" {
         defer r.close();
         try testing.expectError(error.BadFrameFile, r.read(testing.allocator, &buf, 0, 2));
     }
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = &test_name, .data = "TEMUIFRM" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = &test_name, .data = "REMOOFRM" });
     try testing.expectError(error.BadFrameFile, Reader.open(testing.io, tmp.dir, &test_name));
 }
 

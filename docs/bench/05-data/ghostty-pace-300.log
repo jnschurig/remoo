@@ -1,7 +1,7 @@
 2026-11-25T05:10:15.403Z info(term): detect: terminal=ghostty 1.4.0 TERM=xterm-ghostty TERM_PROGRAM=ghostty COLORTERM=truecolor da1=true kitty_graphics=true transports_ok={shm=true,file=true,zlib=true} kitty_keyboard=0 truecolor=true cell_px=14x32 (reply) winsize=.{ .cols = 245, .rows = 65, .px_w = 3432, .px_h = 2096 }
 2026-11-25T05:10:15.403Z info(play): renderer: kitty (auto) transports={ .shm, .file, .zlib } kitty_z=-1073741825 cell_px=14x32
-2026-11-25T05:10:15.404Z info(core): temui test core: loaded 72 bytes, crc32 ec8c6999, format xrgb8888
-2026-11-25T05:10:15.404Z info(libretro): loaded temui test core 1 with ~/git/temui/testdata/testcore.rom: 256x224 at 60.000 fps, 48000 Hz, XRGB8888
+2026-11-25T05:10:15.404Z info(core): remoo test core: loaded 72 bytes, crc32 ec8c6999, format xrgb8888
+2026-11-25T05:10:15.404Z info(libretro): loaded remoo test core 1 with ~/git/remoo/testdata/testcore.rom: 256x224 at 60.000 fps, 48000 Hz, XRGB8888
 2026-11-25T05:10:15.404Z info(play): play: core 60.000 fps, speed 1x, present at most 60.000 fps
 2026-11-25T05:10:16.406Z info(play): stats: emu 60.9 · pres 60.9 · 1× · 16.3 kB/s · enc 20 ms/s · wr 2.7 ms/s
 2026-11-25T05:10:17.405Z info(play): stats: emu 60.0 · pres 60.0 · 1× · 14.4 kB/s · enc 19 ms/s · wr 2.3 ms/s

@@ -1,9 +1,9 @@
 # 07 · Core acquisition
 
-> Seed prompt for `/spec-and-dev docs/roadmap/07-core-acquisition.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/07-core-acquisition.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-`temui core install <system>` downloads, verifies, and caches a working core, so users don't have to find cores themselves.
+`remoo core install <system>` downloads, verifies, and caches a working core, so users don't have to find cores themselves.
 
 ## Context
 - D4 — nightly buildbot per-core zips; pinned on first download; `core update` is the only way to move a pinned core; local-path override; system→core map.
@@ -13,7 +13,7 @@
 ## In scope
 - Download over HTTPS with Zig std; extract with `std.zip`; store in a per-user cache.
 - Pin record: core name, source URL, download date, SHA-256 of the extracted library.
-- `temui core install|list|update|remove`; `--core <path>` override everywhere a core is used.
+- `remoo core install|list|update|remove`; `--core <path>` override everywhere a core is used.
 - Built-in system→core map: SNES → snes9x; NES → fceumm (alt nestopia); GB/GBC → gambatte (alt sameboy, not available on linux-aarch64).
 - Spike: find RetroArch's core-signature format and public key, and decide whether to verify `.sig` files.
 - Spike: confirm std TLS loads system certificates on Linux and Windows (CI runners).
@@ -24,7 +24,7 @@
 - Core options UI.
 
 ## Acceptance sketch
-- `temui core install snes` works on macOS, Linux and Windows x86_64, and on the aarch64 runners that exist.
+- `remoo core install snes` works on macOS, Linux and Windows x86_64, and on the aarch64 runners that exist.
 - A second `install` is a no-op; after the upstream file changes, the pinned core is still used until `core update`.
 - A tampered cached file is detected (hash mismatch) and reported.
 - On windows-aarch64, `install` explains that cores must be given by path.

@@ -5,7 +5,7 @@ const File = std.Io.File;
 const registry = @import("registry.zig");
 const session = @import("../term/session.zig");
 const stdio = @import("../play/stdio.zig");
-const temui_log = @import("../log.zig");
+const remoo_log = @import("../log.zig");
 const win = std.os.windows;
 
 const is_windows = builtin.os.tag == .windows;
@@ -53,7 +53,7 @@ pub fn launch(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8, stdout
 pub fn start(gpa: std.mem.Allocator, io: Io, args: []const []const u8, o: Options, stderr: *Io.Writer) !Started {
     const own_exe: ?[:0]u8 = if (o.exe != null) null else std.process.executablePathAlloc(io, gpa) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return failed(stderr, "cannot find temui's own executable: {t}", .{err}),
+        else => return failed(stderr, "cannot find remoo's own executable: {t}", .{err}),
     };
     defer if (own_exe) |e| gpa.free(e);
     const exe = o.exe orelse own_exe.?;
@@ -109,7 +109,7 @@ pub fn start(gpa: std.mem.Allocator, io: Io, args: []const []const u8, o: Option
 }
 
 fn failed(stderr: *Io.Writer, comptime fmt: []const u8, args: anytype) Io.Writer.Error!Started {
-    try stderr.print("temui: " ++ fmt ++ "\n", args);
+    try stderr.print("remoo: " ++ fmt ++ "\n", args);
     try stderr.flush();
     return .{ .failed = 1 };
 }
@@ -184,7 +184,7 @@ pub const Child = struct {
     contained: bool = false,
 
     pub fn contain(c: *Child) error{ContainFailed}!?stdio.Drain {
-        if (is_windows or !temui_log.isActive()) return null;
+        if (is_windows or !remoo_log.isActive()) return null;
         const pipe = session.openStdioPipe() orelse return error.ContainFailed;
         for ([_]*File.Writer{ c.stdout, c.stderr }, [_]std.c.fd_t{ 1, 2 }) |w, fd| {
             const own = std.c.fcntl(fd, std.c.F.DUPFD_CLOEXEC, @as(c_int, 3));
@@ -266,9 +266,9 @@ test "run --detach prints the id of a run that goes on by itself" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    const r = try in.run(&.{ "run", "--headless", "--rom", rom, "--detach", "--paused", "--option", "temui_test_nope=1" });
+    const r = try in.run(&.{ "run", "--headless", "--rom", rom, "--detach", "--paused", "--option", "remoo_test_nope=1" });
     defer r.deinit();
-    try testing.expectEqualStrings("temui: warning: option \"temui_test_nope\" is not declared by the core; ignored\n", r.stderr);
+    try testing.expectEqualStrings("remoo: warning: option \"remoo_test_nope\" is not declared by the core; ignored\n", r.stderr);
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, r.term);
 
     var l = try in.list();
@@ -325,13 +325,13 @@ test "run --detach fails with the run's reason and status" {
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, first.term);
     for ([_]Case{
         .{ .args = &(base ++ .{ "--rom", "gone.rom" }), .code = 1, .err = "gone.rom" },
-        .{ .args = &(base ++ .{ "--rom", rom, "--name", "bot" }), .code = 1, .err = "temui: another instance is already named 'bot'\n" },
+        .{ .args = &(base ++ .{ "--rom", rom, "--name", "bot" }), .code = 1, .err = "remoo: another instance is already named 'bot'\n" },
         .{ .args = &(base ++ .{ "--rom", rom, "--persist", "Not A Name" }), .code = 2, .err = "'--persist'" },
     }) |case| {
         const r = try in.run(case.args);
         defer r.deinit();
         try testing.expectEqualStrings("", r.stdout);
-        try testing.expectStringStartsWith(r.stderr, "temui: ");
+        try testing.expectStringStartsWith(r.stderr, "remoo: ");
         if (std.mem.find(u8, r.stderr, case.err) == null) {
             std.debug.print("no {s} in: {s}\n", .{ case.err, r.stderr });
             return error.TestUnexpectedResult;
@@ -349,7 +349,7 @@ test "run --detach fails without a usable runtime directory: nothing could reach
     try in.tmp.dir.writeFile(testing.io, .{ .sub_path = "r", .data = "" });
     const r = try in.run(&.{ "run", "--headless", "--rom", rom, "--detach" });
     defer r.deinit();
-    try testing.expectStringStartsWith(r.stderr, "temui: no control socket: ");
+    try testing.expectStringStartsWith(r.stderr, "remoo: no control socket: ");
     try testing.expectEqualStrings("", r.stdout);
     try testing.expectEqual(std.process.Child.Term{ .exited = 1 }, r.term);
 }

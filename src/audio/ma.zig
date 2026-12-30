@@ -2,11 +2,11 @@ const std = @import("std");
 
 const log = std.log.scoped(.audio);
 
-extern fn temui_ma_version() callconv(.c) [*:0]const u8;
-extern fn temui_ma_result_description(result: c_int) callconv(.c) [*:0]const u8;
+extern fn remoo_ma_version() callconv(.c) [*:0]const u8;
+extern fn remoo_ma_result_description(result: c_int) callconv(.c) [*:0]const u8;
 
 pub fn version() []const u8 {
-    return std.mem.span(temui_ma_version());
+    return std.mem.span(remoo_ma_version());
 }
 
 pub const Failure = struct {
@@ -17,7 +17,7 @@ pub const Failure = struct {
     pub const no_device: c_int = -204;
 
     pub fn description(f: Failure) []const u8 {
-        return std.mem.span(temui_ma_result_description(f.code));
+        return std.mem.span(remoo_ma_result_description(f.code));
     }
 };
 
@@ -65,9 +65,9 @@ pub const Info = extern struct {
 
 const Handle = opaque {};
 
-extern fn temui_audio_open(config: *const CConfig, info: *Info, out: *?*Handle) callconv(.c) c_int;
-extern fn temui_audio_start(h: *Handle) callconv(.c) c_int;
-extern fn temui_audio_close(h: *Handle) callconv(.c) void;
+extern fn remoo_audio_open(config: *const CConfig, info: *Info, out: *?*Handle) callconv(.c) c_int;
+extern fn remoo_audio_start(h: *Handle) callconv(.c) c_int;
+extern fn remoo_audio_close(h: *Handle) callconv(.c) void;
 
 pub const Device = struct {
     handle: *Handle,
@@ -90,7 +90,7 @@ pub const Device = struct {
         };
         var info: Info = undefined;
         var handle: ?*Handle = null;
-        const r = temui_audio_open(&c, &info, &handle);
+        const r = remoo_audio_open(&c, &info, &handle);
         if (r != 0) {
             failure.* = .{ .code = r };
             return error.AudioDevice;
@@ -99,7 +99,7 @@ pub const Device = struct {
     }
 
     pub fn start(d: *Device, failure: *Failure) error{AudioDevice}!void {
-        const r = temui_audio_start(d.handle);
+        const r = remoo_audio_start(d.handle);
         if (r != 0) {
             failure.* = .{ .code = r };
             return error.AudioDevice;
@@ -107,7 +107,7 @@ pub const Device = struct {
     }
 
     pub fn close(d: *Device) void {
-        temui_audio_close(d.handle);
+        remoo_audio_close(d.handle);
         d.* = undefined;
     }
 };
@@ -122,10 +122,10 @@ fn onLog(_: ?*anyopaque, level: c_int, msg: [*:0]const u8) callconv(.c) void {
 
 const CResampler = opaque {};
 
-extern fn temui_resampler_init(rate_in: u32, rate_out: u32, result: *c_int) callconv(.c) ?*CResampler;
-extern fn temui_resampler_process(r: *CResampler, in: [*]const f32, in_frames: *u64, out: [*]f32, out_frames: *u64) callconv(.c) c_int;
-extern fn temui_resampler_set_rate_in(r: *CResampler, rate_in: u32) callconv(.c) void;
-extern fn temui_resampler_uninit(r: *CResampler) callconv(.c) void;
+extern fn remoo_resampler_init(rate_in: u32, rate_out: u32, result: *c_int) callconv(.c) ?*CResampler;
+extern fn remoo_resampler_process(r: *CResampler, in: [*]const f32, in_frames: *u64, out: [*]f32, out_frames: *u64) callconv(.c) c_int;
+extern fn remoo_resampler_set_rate_in(r: *CResampler, rate_in: u32) callconv(.c) void;
+extern fn remoo_resampler_uninit(r: *CResampler) callconv(.c) void;
 
 pub const Resampler = struct {
     r: *CResampler,
@@ -142,7 +142,7 @@ pub const Resampler = struct {
         else
             .{ @intFromFloat(@min(@round(rate_in), max)), rate_out };
         var r: c_int = 0;
-        const c = temui_resampler_init(in, out, &r) orelse {
+        const c = remoo_resampler_init(in, out, &r) orelse {
             failure.* = .{ .code = r };
             return error.Resampler;
         };
@@ -152,11 +152,11 @@ pub const Resampler = struct {
     pub fn setCorrection(rs: *Resampler, factor: f64) void {
         std.debug.assert(factor > 0.5 and factor < 2);
         const in = @round(@as(f64, @floatFromInt(rs.rate_in)) * factor);
-        temui_resampler_set_rate_in(rs.r, @intFromFloat(@min(in, std.math.maxInt(u32))));
+        remoo_resampler_set_rate_in(rs.r, @intFromFloat(@min(in, std.math.maxInt(u32))));
     }
 
     pub fn deinit(rs: *Resampler) void {
-        temui_resampler_uninit(rs.r);
+        remoo_resampler_uninit(rs.r);
         rs.* = undefined;
     }
 
@@ -165,7 +165,7 @@ pub const Resampler = struct {
     pub fn process(rs: *Resampler, in: []const f32, out: []f32) Processed {
         var in_frames: u64 = in.len / 2;
         var out_frames: u64 = out.len / 2;
-        const r = temui_resampler_process(rs.r, in.ptr, &in_frames, out.ptr, &out_frames);
+        const r = remoo_resampler_process(rs.r, in.ptr, &in_frames, out.ptr, &out_frames);
         std.debug.assert(r == 0);
         return .{ .in = @intCast(in_frames), .out = @intCast(out_frames) };
     }

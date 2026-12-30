@@ -647,7 +647,7 @@ test "push counts an overrun when the ring is full" {
     try testing.expectEqual(o.ring.capacity(), o.ring.fill());
 }
 
-test "a stop temui asked for isn't a failure; one it didn't is" {
+test "a stop remoo asked for isn't a failure; one it didn't is" {
     const lv = logs.quiet();
     defer logs.restore(lv);
     var o = try testOutput(48000);

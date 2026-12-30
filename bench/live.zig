@@ -1,16 +1,16 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const temui = @import("temui");
+const remoo = @import("remoo");
 const scene = @import("scene.zig");
 const stats = @import("stats.zig");
 const procstat = @import("procstat.zig");
 
 const c = std.c;
-const caps = temui.term.caps;
-const session = temui.term.session;
-const replies = temui.term.replies;
-const Renderer = temui.render.Renderer;
-const scale = temui.render.scale;
+const caps = remoo.term.caps;
+const session = remoo.term.session;
+const replies = remoo.term.replies;
+const Renderer = remoo.render.Renderer;
+const scale = remoo.render.scale;
 const log = std.log.scoped(.bench);
 
 const ms = std.time.ns_per_ms;
@@ -230,7 +230,7 @@ const Reader = struct {
     }
 };
 
-const writeAll = temui.term.session.writeFd;
+const writeAll = remoo.term.session.writeFd;
 
 pub const Error = error{ NotATerminal, TerminalNotResponding };
 
@@ -243,7 +243,7 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
     };
     defer session.restore();
 
-    const cs = try temui.term.detect.run(arena, io, env, .{});
+    const cs = try remoo.term.detect.run(arena, io, env, .{});
     var choice = caps.select(cs, cfg.renderer, .posix);
     if (cfg.transport) |route| choice.transports = route.order(choice.transports);
     const win = cs.winsize orelse return error.NotATerminal;
@@ -258,7 +258,7 @@ pub fn run(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, env: *c
     const disc = try procstat.discover(arena, cfg.term_pids);
     log.info("terminal processes: {f}", .{std.json.fmt(disc, .{})});
 
-    var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "temui-bench", .factors = cfg.factors } });
+    var r: Renderer = try .init(gpa, io, choice, .{ .kitty = .{ .prefix = "remoo-bench", .factors = cfg.factors } });
     defer r.deinit();
     r.setLook(cfg.look);
     const first_transport: ?caps.Transport = if (r.impl == .kitty) r.impl.kitty.transport() else null;
@@ -432,7 +432,7 @@ pub fn printSummary(w: *std.Io.Writer, res: Result) !void {
     const s = res.stats;
     try w.print("terminal: {s}   window: ", .{res.terminal orelse "unknown"});
     if (res.window) |ws| try w.print("{d}x{d} cells, {d}x{d} px", .{ ws.cols, ws.rows, ws.px_w, ws.px_h }) else try w.writeAll("unknown");
-    try w.print("   cell: {d}x{d} px   temui-bench: {s}\n", .{ res.cell_px.w, res.cell_px.h, res.optimize });
+    try w.print("   cell: {d}x{d} px   remoo-bench: {s}\n", .{ res.cell_px.w, res.cell_px.h, res.optimize });
     try w.print("renderer: {t}", .{res.backend});
     if (res.transport) |t| try w.print(" ({t}{s})", .{ t, if (res.transport_fell_back) ", fell back" else "" });
     if (res.ascii_color) |a| try w.print(" ({t})", .{a});
@@ -447,7 +447,7 @@ pub fn printSummary(w: *std.Io.Writer, res: Result) !void {
         s.avg_fps, s.min_fps, s.max_fps, s.windows, s.p99_frame_ms,
     });
     if (s.ack_p50_ms) |p50| try w.print("sent to acknowledged: p50 {d:.2} ms  p99 {d:.2} ms\n", .{ p50, s.ack_p99_ms.? });
-    try w.print("temui: {d:.2} ms/frame CPU ({d:.0} %), present+write {d:.3} ms/frame, {d:.0} bytes/frame\n", .{
+    try w.print("remoo: {d:.2} ms/frame CPU ({d:.0} %), present+write {d:.3} ms/frame, {d:.0} bytes/frame\n", .{
         s.self_ms_per_frame, s.self_cpu_pct, res.present_ms, res.bytes_per_frame,
     });
     if (s.term_cpu_pct) |pct| {
@@ -476,7 +476,7 @@ test "the reader stops on a read error instead of spinning" {
     var r: Reader = try .init(testing.allocator, fd);
     defer r.deinit(testing.allocator);
     try r.start();
-    var d: temui.testing.wait.Deadline = .start(testing.io, "the reader to give up");
+    var d: remoo.testing.wait.Deadline = .start(testing.io, "the reader to give up");
     while (!r.quit.load(.acquire)) try d.tick();
     try testing.expect(r.read_errno.load(.acquire) != 0);
 }

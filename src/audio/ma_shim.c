@@ -8,34 +8,34 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 
-const char *temui_ma_version(void)
+const char *remoo_ma_version(void)
 {
    return ma_version_string();
 }
 
-const char *temui_ma_result_description(int result)
+const char *remoo_ma_result_description(int result)
 {
    return ma_result_description((ma_result)result);
 }
 
-typedef void (*temui_audio_data_fn)(void *user, float *out, ma_uint32 frames);
-typedef void (*temui_audio_event_fn)(void *user, int event);
-typedef void (*temui_audio_log_fn)(void *user, int level, const char *msg);
+typedef void (*remoo_audio_data_fn)(void *user, float *out, ma_uint32 frames);
+typedef void (*remoo_audio_event_fn)(void *user, int event);
+typedef void (*remoo_audio_log_fn)(void *user, int level, const char *msg);
 
-enum temui_audio_event {
-   TEMUI_AUDIO_STOPPED = 0,
-   TEMUI_AUDIO_REROUTED = 1,
-   TEMUI_AUDIO_INTERRUPTION_BEGAN = 2,
-   TEMUI_AUDIO_INTERRUPTION_ENDED = 3,
+enum remoo_audio_event {
+   REMOO_AUDIO_STOPPED = 0,
+   REMOO_AUDIO_REROUTED = 1,
+   REMOO_AUDIO_INTERRUPTION_BEGAN = 2,
+   REMOO_AUDIO_INTERRUPTION_ENDED = 3,
 };
 
 typedef struct {
-   temui_audio_data_fn on_data;
-   temui_audio_event_fn on_event;
-   temui_audio_log_fn on_log;
+   remoo_audio_data_fn on_data;
+   remoo_audio_event_fn on_event;
+   remoo_audio_log_fn on_log;
    void *user;
    ma_uint32 period_ms;
-} temui_audio_config;
+} remoo_audio_config;
 
 typedef struct {
    char backend[32];
@@ -43,44 +43,44 @@ typedef struct {
    ma_uint32 sample_rate;
    ma_uint32 period_frames;
    ma_uint32 periods;
-} temui_audio_info;
+} remoo_audio_info;
 
 typedef struct {
    ma_log log;
    ma_context context;
    ma_device device;
-   temui_audio_config config;
-} temui_audio;
+   remoo_audio_config config;
+} remoo_audio;
 
-static void temui_audio_on_log(void *user, ma_uint32 level, const char *msg)
+static void remoo_audio_on_log(void *user, ma_uint32 level, const char *msg)
 {
-   temui_audio_config *config = (temui_audio_config *)user;
+   remoo_audio_config *config = (remoo_audio_config *)user;
    if (level == MA_LOG_LEVEL_ERROR || level == MA_LOG_LEVEL_WARNING)
       config->on_log(config->user, (int)level, msg);
 }
 
-static void temui_audio_on_data(ma_device *device, void *out, const void *in, ma_uint32 frames)
+static void remoo_audio_on_data(ma_device *device, void *out, const void *in, ma_uint32 frames)
 {
-   temui_audio *a = (temui_audio *)device->pUserData;
+   remoo_audio *a = (remoo_audio *)device->pUserData;
    (void)in;
    a->config.on_data(a->config.user, (float *)out, frames);
 }
 
-static void temui_audio_on_notification(const ma_device_notification *n)
+static void remoo_audio_on_notification(const ma_device_notification *n)
 {
-   temui_audio *a = (temui_audio *)n->pDevice->pUserData;
+   remoo_audio *a = (remoo_audio *)n->pDevice->pUserData;
    int event;
    switch (n->type) {
-   case ma_device_notification_type_stopped: event = TEMUI_AUDIO_STOPPED; break;
-   case ma_device_notification_type_rerouted: event = TEMUI_AUDIO_REROUTED; break;
-   case ma_device_notification_type_interruption_began: event = TEMUI_AUDIO_INTERRUPTION_BEGAN; break;
-   case ma_device_notification_type_interruption_ended: event = TEMUI_AUDIO_INTERRUPTION_ENDED; break;
+   case ma_device_notification_type_stopped: event = REMOO_AUDIO_STOPPED; break;
+   case ma_device_notification_type_rerouted: event = REMOO_AUDIO_REROUTED; break;
+   case ma_device_notification_type_interruption_began: event = REMOO_AUDIO_INTERRUPTION_BEGAN; break;
+   case ma_device_notification_type_interruption_ended: event = REMOO_AUDIO_INTERRUPTION_ENDED; break;
    default: return;
    }
    a->config.on_event(a->config.user, event);
 }
 
-static void temui_copy_name(char *dst, size_t cap, const char *src)
+static void remoo_copy_name(char *dst, size_t cap, const char *src)
 {
    size_t i = 0;
    if (src)
@@ -89,15 +89,15 @@ static void temui_copy_name(char *dst, size_t cap, const char *src)
    dst[i] = '\0';
 }
 
-int temui_audio_open(const temui_audio_config *config, temui_audio_info *info, temui_audio **out)
+int remoo_audio_open(const remoo_audio_config *config, remoo_audio_info *info, remoo_audio **out)
 {
-   temui_audio *a;
+   remoo_audio *a;
    ma_context_config ccfg;
    ma_device_config dcfg;
    ma_result r;
 
    *out = NULL;
-   a = (temui_audio *)ma_calloc(sizeof *a, NULL);
+   a = (remoo_audio *)ma_calloc(sizeof *a, NULL);
    if (!a)
       return MA_OUT_OF_MEMORY;
    a->config = *config;
@@ -105,7 +105,7 @@ int temui_audio_open(const temui_audio_config *config, temui_audio_info *info, t
    r = ma_log_init(NULL, &a->log);
    if (r != MA_SUCCESS)
       goto fail_free;
-   r = ma_log_register_callback(&a->log, ma_log_callback_init(temui_audio_on_log, &a->config));
+   r = ma_log_register_callback(&a->log, ma_log_callback_init(remoo_audio_on_log, &a->config));
    if (r != MA_SUCCESS)
       goto fail_log;
 
@@ -123,15 +123,15 @@ int temui_audio_open(const temui_audio_config *config, temui_audio_info *info, t
    dcfg.periodSizeInMilliseconds = config->period_ms;
    dcfg.noPreSilencedOutputBuffer = MA_TRUE;
    dcfg.noFixedSizedCallback = MA_TRUE;
-   dcfg.dataCallback = temui_audio_on_data;
-   dcfg.notificationCallback = temui_audio_on_notification;
+   dcfg.dataCallback = remoo_audio_on_data;
+   dcfg.notificationCallback = remoo_audio_on_notification;
    dcfg.pUserData = a;
    r = ma_device_init(&a->context, &dcfg, &a->device);
    if (r != MA_SUCCESS)
       goto fail_context;
 
-   temui_copy_name(info->backend, sizeof info->backend, ma_get_backend_name(a->context.backend));
-   temui_copy_name(info->device, sizeof info->device, a->device.playback.name);
+   remoo_copy_name(info->backend, sizeof info->backend, ma_get_backend_name(a->context.backend));
+   remoo_copy_name(info->device, sizeof info->device, a->device.playback.name);
    info->sample_rate = a->device.sampleRate;
    info->period_frames = a->device.playback.internalPeriodSizeInFrames;
    info->periods = a->device.playback.internalPeriods;
@@ -147,12 +147,12 @@ fail_free:
    return r;
 }
 
-int temui_audio_start(temui_audio *a)
+int remoo_audio_start(remoo_audio *a)
 {
    return ma_device_start(&a->device);
 }
 
-void temui_audio_close(temui_audio *a)
+void remoo_audio_close(remoo_audio *a)
 {
    ma_device_uninit(&a->device);
    ma_context_uninit(&a->context);
@@ -160,14 +160,14 @@ void temui_audio_close(temui_audio *a)
    ma_free(a, NULL);
 }
 
-void temui_resampler_set_rate_in(ma_resampler *r, ma_uint32 rate_in)
+void remoo_resampler_set_rate_in(ma_resampler *r, ma_uint32 rate_in)
 {
    ma_linear_resampler *l = &r->state.linear;
    l->inAdvanceInt = rate_in / l->config.sampleRateOut;
    l->inAdvanceFrac = rate_in % l->config.sampleRateOut;
 }
 
-ma_resampler *temui_resampler_init(ma_uint32 rate_in, ma_uint32 rate_out, int *result)
+ma_resampler *remoo_resampler_init(ma_uint32 rate_in, ma_uint32 rate_out, int *result)
 {
    ma_resampler_config cfg;
    ma_resampler *r;
@@ -187,17 +187,17 @@ ma_resampler *temui_resampler_init(ma_uint32 rate_in, ma_uint32 rate_out, int *r
    }
    r->state.linear.config.sampleRateIn = rate_in;
    r->state.linear.config.sampleRateOut = rate_out;
-   temui_resampler_set_rate_in(r, rate_in);
+   remoo_resampler_set_rate_in(r, rate_in);
    *result = MA_SUCCESS;
    return r;
 }
 
-int temui_resampler_process(ma_resampler *r, const float *in, ma_uint64 *in_frames, float *out, ma_uint64 *out_frames)
+int remoo_resampler_process(ma_resampler *r, const float *in, ma_uint64 *in_frames, float *out, ma_uint64 *out_frames)
 {
    return ma_resampler_process_pcm_frames(r, in, in_frames, out, out_frames);
 }
 
-void temui_resampler_uninit(ma_resampler *r)
+void remoo_resampler_uninit(ma_resampler *r)
 {
    ma_resampler_uninit(r, NULL);
    ma_free(r, NULL);

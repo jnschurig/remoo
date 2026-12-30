@@ -1,6 +1,6 @@
 # 16 · Release pipeline
 
-> Seed prompt for `/spec-and-dev docs/roadmap/16-release-pipeline.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/16-release-pipeline.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Pushing a version tag publishes a GitHub Release that users can download and verify.
@@ -23,7 +23,7 @@ Pushing a version tag publishes a GitHub Release that users can download and ver
 ## Acceptance sketch
 - Pushing `v0.1.0` produces a release with six archives and `SHA256SUMS`.
 - Checksums verify, and the downloaded binary runs on macOS and Linux.
-- `temui --version` reports the tag.
+- `remoo --version` reports the tag.
 
 ## Depends on
 - [01](./01-scaffold.md) — the CI matrix.

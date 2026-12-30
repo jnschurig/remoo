@@ -134,7 +134,7 @@ pub fn run(
     if (opts.playable) {
         if (opts.state_file) |p| try saves.loadStartState(.{ .path = p, .arg = opts.state.? }, diag) else saves.loadResume();
         if (notice.take()) |n| {
-            if (!opts.await_client) stderr.print("temui: {s}\n", .{n}) catch {};
+            if (!opts.await_client) stderr.print("remoo: {s}\n", .{n}) catch {};
             instance.greetWith(n);
         }
         if (opts.await_client and opts.paused) r.engine.apply(.step, clock.now());
@@ -178,7 +178,7 @@ pub fn run(
 }
 
 fn warn(stderr: *std.Io.Writer, comptime fmt: []const u8, args: anytype) void {
-    stderr.print("temui: warning: " ++ fmt ++ "\n", args) catch {};
+    stderr.print("remoo: warning: " ++ fmt ++ "\n", args) catch {};
 }
 
 const Run = struct {
@@ -292,7 +292,7 @@ fn loadState(gpa: std.mem.Allocator, io: std.Io, p: []const u8, stderr: *std.Io.
         return error.StateLoadFailed;
     };
     defer l.deinit();
-    if (l.version_differs) stderr.print("temui: warning: {s} was saved by another version of the core; loaded anyway\n", .{p}) catch {};
+    if (l.version_differs) stderr.print("remoo: warning: {s} was saved by another version of the core; loaded anyway\n", .{p}) catch {};
 }
 
 fn dumpFrame(io: std.Io, dir: std.Io.Dir, dir_path: []const u8, i: u64, diag: *host.Diagnostic) error{DumpFailed}!void {
@@ -375,7 +375,7 @@ test "run dumps every K-th frame and the last, and prints a summary" {
     var cap: Captured = .{};
     try cap.run(&opts);
     try testing.expect(!host.isLoaded());
-    try testing.expectEqualStrings("temui test core 1: 5 frames, 256x224, XRGB8888\n", cap.out);
+    try testing.expectEqualStrings("remoo test core 1: 5 frames, 256x224, XRGB8888\n", cap.out);
     try testing.expectEqualStrings("", cap.err);
 
     var dir = try tmp.dir.openDir(testing.io, "dumps/nested", .{ .iterate = true });
@@ -413,11 +413,11 @@ test "run reports option warnings on stderr and fails cleanly on a bad core" {
 
     defer logs.restore(lv);
     var opts = testRun(1);
-    opts.option_buf[0] = .{ .key = "temui_test_nope", .value = "1" };
+    opts.option_buf[0] = .{ .key = "remoo_test_nope", .value = "1" };
     opts.option_len = 1;
     try cap.run(&opts);
     try testing.expectEqualStrings(
-        "temui: warning: option \"temui_test_nope\" is not declared by the core; ignored\n",
+        "remoo: warning: option \"remoo_test_nope\" is not declared by the core; ignored\n",
         cap.err,
     );
 
@@ -657,7 +657,7 @@ test "run without --frames goes on until it is killed" {
             try c.expectLast("\"event\":\"exit\",\"reason\":\"kill\"");
         }
     }.script);
-    try testing.expectStringStartsWith(cap.out, "temui test core 1: ");
+    try testing.expectStringStartsWith(cap.out, "remoo test core 1: ");
     try testing.expectEqualStrings("", cap.err);
 }
 
@@ -673,7 +673,7 @@ test "run --paused --frames: steps end at the limit, and so does the run" {
             try c.expectLast("\"event\":\"exit\",\"reason\":\"frame_limit\",\"frame\":10");
         }
     }.script);
-    try testing.expectEqualStrings("temui test core 1: 10 frames, 256x224, XRGB8888\n", cap.out);
+    try testing.expectEqualStrings("remoo test core 1: 10 frames, 256x224, XRGB8888\n", cap.out);
 }
 
 test "run without a usable runtime directory warns and runs; --no-server doesn't look for one" {
@@ -685,8 +685,8 @@ test "run without a usable runtime directory warns and runs; --no-server doesn't
     var cap: Captured = .{};
     var opts = testRun(2);
     try cap.runIn(&in, &opts);
-    try testing.expectStringStartsWith(cap.err, "temui: warning: no control socket: ");
-    try testing.expectEqualStrings("temui test core 1: 2 frames, 256x224, XRGB8888\n", cap.out);
+    try testing.expectStringStartsWith(cap.err, "remoo: warning: no control socket: ");
+    try testing.expectEqualStrings("remoo test core 1: 2 frames, 256x224, XRGB8888\n", cap.out);
     opts.server = false;
     try cap.runIn(&in, &opts);
     try testing.expectEqualStrings("", cap.err);
@@ -880,7 +880,7 @@ test "run --playable saves as play does while a client is attached, also under -
         try testing.expectEqualStrings("", cap.err);
         try d.tmp.dir.access(testing.io, "p/states/other/game/resume.state", .{});
         try runWith(&cap, &opts, stepThreeAndLeave);
-        try testing.expectStringStartsWith(cap.err, "temui: Resumed");
+        try testing.expectStringStartsWith(cap.err, "remoo: Resumed");
         const sram = try d.sram();
         defer testing.allocator.free(sram);
         try testing.expectEqual(6, testcore.sramFrames(sram));
@@ -1057,7 +1057,7 @@ test "SIGTERM ends a run whose core hangs, and its entry is swept" {
     defer child.kill(testing.io);
     const deadline: wait.Deadline = .start(testing.io, "the core to hang");
     while (true) {
-        const text = in.tmp.dir.readFileAlloc(testing.io, "temui.log", testing.allocator, .limited(1 << 20)) catch |err| switch (err) {
+        const text = in.tmp.dir.readFileAlloc(testing.io, "remoo.log", testing.allocator, .limited(1 << 20)) catch |err| switch (err) {
             error.FileNotFound => "",
             else => |e| return e,
         };

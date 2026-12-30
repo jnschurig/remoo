@@ -1,9 +1,9 @@
 # 05 · Play loop
 
-> Seed prompt for `/spec-and-dev docs/roadmap/05-play-loop.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/05-play-loop.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-`temui play <rom> --core <path>` runs a game in the terminal at the right speed, with speed controls and a stats overlay.
+`remoo play <rom> --core <path>` runs a game in the terminal at the right speed, with speed controls and a stats overlay.
 
 ## Context
 - D5 — `play` runs engine and viewer in one process. **The control socket is deferred to item 12**; `play` runs without one until then.

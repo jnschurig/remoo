@@ -1,6 +1,6 @@
 # 03 · libretro host and test core
 
-> Seed prompt for `/spec-and-dev docs/roadmap/03-libretro-host-and-test-core.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/03-libretro-host-and-test-core.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Load a libretro core at runtime, run it headless, and get correct pixels out. Also build the in-repo test core that every later test uses.
@@ -14,7 +14,7 @@ Load a libretro core at runtime, run it headless, and get correct pixels out. Al
 - Test core (Zig, built as a shared library by `zig build`): deterministic pattern video in each of the three pixel formats, a sine tone, input echoed to the screen, SRAM via `retro_get_memory_data`, `retro_serialize`/`unserialize`.
 - Host: load a core by path; resolve the `retro_*` symbols; implement a minimal set of environment callbacks (pixel format, system/save directories, variables, log interface, input descriptors); load a ROM; run N frames.
 - Pixel-format conversion from the three formats to one internal RGB format, with unit tests.
-- `temui run --headless --core <path> --rom <path> --frames N --dump-ppm <dir>`.
+- `remoo run --headless --core <path> --rom <path> --frames N --dump-ppm <dir>`.
 
 ## Out of scope
 - Rendering to the terminal (item 04).

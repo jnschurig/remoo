@@ -1,9 +1,9 @@
 const std = @import("std");
-const temui = @import("temui");
+const remoo = @import("remoo");
 const bench_options = @import("bench_options");
 
 const Io = std.Io;
-const Events = temui.play.events;
+const Events = remoo.play.events;
 const us = std.time.ns_per_us;
 
 pub const Result = struct {

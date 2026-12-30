@@ -10,29 +10,29 @@ pub const Env = struct {
     user_profile: ?[]const u8 = null,
     xdg_runtime_dir: ?[]const u8 = null,
     tmpdir: ?[]const u8 = null,
-    temui_runtime_dir: ?[]const u8 = null,
+    remoo_runtime_dir: ?[]const u8 = null,
 };
 
 pub const Error = error{NoHomeDirectory} || std.mem.Allocator.Error;
 
 pub fn logDir(gpa: std.mem.Allocator, os: std.Target.Os.Tag, env: Env) Error![]u8 {
-    return userDir(gpa, os, env, .{ .windows = .local, .xdg = .state, .parts = &.{ "temui", "logs" }, .macos = &.{ "Library", "Logs", "temui" } });
+    return userDir(gpa, os, env, .{ .windows = .local, .xdg = .state, .parts = &.{ "remoo", "logs" }, .macos = &.{ "Library", "Logs", "remoo" } });
 }
 
 pub fn coresDir(gpa: std.mem.Allocator, os: std.Target.Os.Tag, env: Env) Error![]u8 {
-    return userDir(gpa, os, env, .{ .windows = .local, .xdg = .data, .parts = &.{ "temui", "cores" }, .macos = &.{ "Library", "Application Support", "temui", "cores" } });
+    return userDir(gpa, os, env, .{ .windows = .local, .xdg = .data, .parts = &.{ "remoo", "cores" }, .macos = &.{ "Library", "Application Support", "remoo", "cores" } });
 }
 
 pub fn stateDir(gpa: std.mem.Allocator, os: std.Target.Os.Tag, env: Env) Error![]u8 {
-    return userDir(gpa, os, env, .{ .windows = .local, .xdg = .state, .parts = &.{"temui"}, .macos = &.{ "Library", "Application Support", "temui" } });
+    return userDir(gpa, os, env, .{ .windows = .local, .xdg = .state, .parts = &.{"remoo"}, .macos = &.{ "Library", "Application Support", "remoo" } });
 }
 
 pub fn dataDir(gpa: std.mem.Allocator, os: std.Target.Os.Tag, env: Env) Error![]u8 {
-    return userDir(gpa, os, env, .{ .windows = .roaming, .xdg = .data, .parts = &.{"temui"}, .macos = &.{ "Library", "Application Support", "temui" } });
+    return userDir(gpa, os, env, .{ .windows = .roaming, .xdg = .data, .parts = &.{"remoo"}, .macos = &.{ "Library", "Application Support", "remoo" } });
 }
 
 pub fn configDir(gpa: std.mem.Allocator, os: std.Target.Os.Tag, env: Env) Error![]u8 {
-    return userDir(gpa, os, env, .{ .windows = .roaming, .xdg = .config, .parts = &.{"temui"}, .macos = null });
+    return userDir(gpa, os, env, .{ .windows = .roaming, .xdg = .config, .parts = &.{"remoo"}, .macos = null });
 }
 
 const Spec = struct {
@@ -98,7 +98,7 @@ pub fn envFromProcess(map: *const std.process.Environ.Map) Env {
         .user_profile = map.get("USERPROFILE"),
         .xdg_runtime_dir = map.get("XDG_RUNTIME_DIR"),
         .tmpdir = map.get("TMPDIR"),
-        .temui_runtime_dir = map.get("TEMUI_RUNTIME_DIR"),
+        .remoo_runtime_dir = map.get("REMOO_RUNTIME_DIR"),
     };
 }
 
@@ -128,16 +128,16 @@ fn expectDir(dir: fn (std.mem.Allocator, std.Target.Os.Tag, Env) Error![]u8, wan
 }
 
 test "linux uses XDG_STATE_HOME when absolute" {
-    try expectDir(logDir, "/xdg/temui/logs", .linux, .{ .xdg_state_home = "/xdg", .home = "/home/a" });
-    try expectDir(logDir, "/xdg/temui/logs", .linux, .{ .xdg_state_home = "/xdg/", .home = "/home/a" });
-    try expectDir(logDir, "/xdg/temui/logs", .linux, .{ .xdg_state_home = "/xdg" });
+    try expectDir(logDir, "/xdg/remoo/logs", .linux, .{ .xdg_state_home = "/xdg", .home = "/home/a" });
+    try expectDir(logDir, "/xdg/remoo/logs", .linux, .{ .xdg_state_home = "/xdg/", .home = "/home/a" });
+    try expectDir(logDir, "/xdg/remoo/logs", .linux, .{ .xdg_state_home = "/xdg" });
 }
 
 test "linux falls back to HOME when XDG_STATE_HOME is unset, empty or relative" {
-    try expectDir(logDir, "/home/a/.local/state/temui/logs", .linux, .{ .home = "/home/a" });
-    try expectDir(logDir, "/home/a/.local/state/temui/logs", .linux, .{ .xdg_state_home = "", .home = "/home/a" });
-    try expectDir(logDir, "/home/a/.local/state/temui/logs", .linux, .{ .xdg_state_home = "rel/state", .home = "/home/a" });
-    try expectDir(logDir, "/home/a/.local/state/temui/logs", .linux, .{ .home = "/home/a/" });
+    try expectDir(logDir, "/home/a/.local/state/remoo/logs", .linux, .{ .home = "/home/a" });
+    try expectDir(logDir, "/home/a/.local/state/remoo/logs", .linux, .{ .xdg_state_home = "", .home = "/home/a" });
+    try expectDir(logDir, "/home/a/.local/state/remoo/logs", .linux, .{ .xdg_state_home = "rel/state", .home = "/home/a" });
+    try expectDir(logDir, "/home/a/.local/state/remoo/logs", .linux, .{ .home = "/home/a/" });
 }
 
 test "linux without HOME" {
@@ -147,30 +147,30 @@ test "linux without HOME" {
 }
 
 test "macos" {
-    try expectDir(logDir, "/Users/a/Library/Logs/temui", .macos, .{ .home = "/Users/a", .xdg_state_home = "/xdg" });
+    try expectDir(logDir, "/Users/a/Library/Logs/remoo", .macos, .{ .home = "/Users/a", .xdg_state_home = "/xdg" });
     try testing.expectError(error.NoHomeDirectory, logDir(testing.allocator, .macos, .{}));
     try testing.expectError(error.NoHomeDirectory, logDir(testing.allocator, .macos, .{ .home = "" }));
 }
 
 test "windows" {
-    try expectDir(logDir, "C:\\Users\\a\\AppData\\Local\\temui\\logs", .windows, .{ .local_app_data = "C:\\Users\\a\\AppData\\Local" });
-    try expectDir(logDir, "C:\\L\\temui\\logs", .windows, .{ .local_app_data = "C:\\L\\" });
+    try expectDir(logDir, "C:\\Users\\a\\AppData\\Local\\remoo\\logs", .windows, .{ .local_app_data = "C:\\Users\\a\\AppData\\Local" });
+    try expectDir(logDir, "C:\\L\\remoo\\logs", .windows, .{ .local_app_data = "C:\\L\\" });
     try testing.expectError(error.NoHomeDirectory, logDir(testing.allocator, .windows, .{ .home = "C:\\Users\\a" }));
     try testing.expectError(error.NoHomeDirectory, logDir(testing.allocator, .windows, .{ .local_app_data = "" }));
 }
 
 test "cores: linux uses XDG_DATA_HOME when absolute" {
-    try expectDir(coresDir, "/xdg/temui/cores", .linux, .{ .xdg_data_home = "/xdg", .home = "/home/a" });
-    try expectDir(coresDir, "/xdg/temui/cores", .linux, .{ .xdg_data_home = "/xdg/", .home = "/home/a" });
-    try expectDir(coresDir, "/xdg/temui/cores", .linux, .{ .xdg_data_home = "/xdg" });
+    try expectDir(coresDir, "/xdg/remoo/cores", .linux, .{ .xdg_data_home = "/xdg", .home = "/home/a" });
+    try expectDir(coresDir, "/xdg/remoo/cores", .linux, .{ .xdg_data_home = "/xdg/", .home = "/home/a" });
+    try expectDir(coresDir, "/xdg/remoo/cores", .linux, .{ .xdg_data_home = "/xdg" });
 }
 
 test "cores: linux falls back to HOME when XDG_DATA_HOME is unset, empty or relative" {
-    try expectDir(coresDir, "/home/a/.local/share/temui/cores", .linux, .{ .home = "/home/a" });
-    try expectDir(coresDir, "/home/a/.local/share/temui/cores", .linux, .{ .xdg_data_home = "", .home = "/home/a" });
-    try expectDir(coresDir, "/home/a/.local/share/temui/cores", .linux, .{ .xdg_data_home = "rel/data", .home = "/home/a" });
-    try expectDir(coresDir, "/home/a/.local/share/temui/cores", .linux, .{ .home = "/home/a/" });
-    try expectDir(coresDir, "/home/a/.local/share/temui/cores", .linux, .{ .xdg_state_home = "/xdg", .home = "/home/a" });
+    try expectDir(coresDir, "/home/a/.local/share/remoo/cores", .linux, .{ .home = "/home/a" });
+    try expectDir(coresDir, "/home/a/.local/share/remoo/cores", .linux, .{ .xdg_data_home = "", .home = "/home/a" });
+    try expectDir(coresDir, "/home/a/.local/share/remoo/cores", .linux, .{ .xdg_data_home = "rel/data", .home = "/home/a" });
+    try expectDir(coresDir, "/home/a/.local/share/remoo/cores", .linux, .{ .home = "/home/a/" });
+    try expectDir(coresDir, "/home/a/.local/share/remoo/cores", .linux, .{ .xdg_state_home = "/xdg", .home = "/home/a" });
 }
 
 test "cores: linux without HOME" {
@@ -180,99 +180,99 @@ test "cores: linux without HOME" {
 }
 
 test "cores: macos" {
-    try expectDir(coresDir, "/Users/a/Library/Application Support/temui/cores", .macos, .{ .home = "/Users/a", .xdg_data_home = "/xdg" });
-    try expectDir(coresDir, "/Users/a/Library/Application Support/temui/cores", .macos, .{ .home = "/Users/a/" });
+    try expectDir(coresDir, "/Users/a/Library/Application Support/remoo/cores", .macos, .{ .home = "/Users/a", .xdg_data_home = "/xdg" });
+    try expectDir(coresDir, "/Users/a/Library/Application Support/remoo/cores", .macos, .{ .home = "/Users/a/" });
     try testing.expectError(error.NoHomeDirectory, coresDir(testing.allocator, .macos, .{}));
     try testing.expectError(error.NoHomeDirectory, coresDir(testing.allocator, .macos, .{ .home = "" }));
 }
 
 test "cores: windows" {
-    try expectDir(coresDir, "C:\\Users\\a\\AppData\\Local\\temui\\cores", .windows, .{ .local_app_data = "C:\\Users\\a\\AppData\\Local" });
-    try expectDir(coresDir, "C:\\L\\temui\\cores", .windows, .{ .local_app_data = "C:\\L\\" });
+    try expectDir(coresDir, "C:\\Users\\a\\AppData\\Local\\remoo\\cores", .windows, .{ .local_app_data = "C:\\Users\\a\\AppData\\Local" });
+    try expectDir(coresDir, "C:\\L\\remoo\\cores", .windows, .{ .local_app_data = "C:\\L\\" });
     try testing.expectError(error.NoHomeDirectory, coresDir(testing.allocator, .windows, .{ .home = "C:\\Users\\a" }));
     try testing.expectError(error.NoHomeDirectory, coresDir(testing.allocator, .windows, .{ .local_app_data = "" }));
 }
 
 test "state: linux uses XDG_STATE_HOME when absolute" {
-    try expectDir(stateDir, "/xdg/temui", .linux, .{ .xdg_state_home = "/xdg", .home = "/home/a" });
-    try expectDir(stateDir, "/xdg/temui", .linux, .{ .xdg_state_home = "/xdg/", .home = "/home/a" });
-    try expectDir(stateDir, "/xdg/temui", .linux, .{ .xdg_state_home = "/xdg" });
+    try expectDir(stateDir, "/xdg/remoo", .linux, .{ .xdg_state_home = "/xdg", .home = "/home/a" });
+    try expectDir(stateDir, "/xdg/remoo", .linux, .{ .xdg_state_home = "/xdg/", .home = "/home/a" });
+    try expectDir(stateDir, "/xdg/remoo", .linux, .{ .xdg_state_home = "/xdg" });
 }
 
 test "state: linux falls back to HOME when XDG_STATE_HOME is unset, empty or relative" {
-    try expectDir(stateDir, "/home/a/.local/state/temui", .linux, .{ .home = "/home/a" });
-    try expectDir(stateDir, "/home/a/.local/state/temui", .linux, .{ .xdg_state_home = "", .home = "/home/a" });
-    try expectDir(stateDir, "/home/a/.local/state/temui", .linux, .{ .xdg_state_home = "rel", .home = "/home/a/" });
-    try expectDir(stateDir, "/home/a/.local/state/temui", .linux, .{ .xdg_data_home = "/d", .home = "/home/a" });
+    try expectDir(stateDir, "/home/a/.local/state/remoo", .linux, .{ .home = "/home/a" });
+    try expectDir(stateDir, "/home/a/.local/state/remoo", .linux, .{ .xdg_state_home = "", .home = "/home/a" });
+    try expectDir(stateDir, "/home/a/.local/state/remoo", .linux, .{ .xdg_state_home = "rel", .home = "/home/a/" });
+    try expectDir(stateDir, "/home/a/.local/state/remoo", .linux, .{ .xdg_data_home = "/d", .home = "/home/a" });
     try testing.expectError(error.NoHomeDirectory, stateDir(testing.allocator, .linux, .{ .xdg_state_home = "rel" }));
 }
 
 test "state: macos" {
-    try expectDir(stateDir, "/Users/a/Library/Application Support/temui", .macos, .{ .home = "/Users/a", .xdg_state_home = "/xdg" });
+    try expectDir(stateDir, "/Users/a/Library/Application Support/remoo", .macos, .{ .home = "/Users/a", .xdg_state_home = "/xdg" });
     try testing.expectError(error.NoHomeDirectory, stateDir(testing.allocator, .macos, .{ .home = "" }));
 }
 
 test "state: windows" {
-    try expectDir(stateDir, "C:\\L\\temui", .windows, .{ .local_app_data = "C:\\L\\", .user_profile = "C:\\Users\\a" });
+    try expectDir(stateDir, "C:\\L\\remoo", .windows, .{ .local_app_data = "C:\\L\\", .user_profile = "C:\\Users\\a" });
     try testing.expectError(error.NoHomeDirectory, stateDir(testing.allocator, .windows, .{ .user_profile = "C:\\Users\\a" }));
 }
 
 test "data: linux uses XDG_DATA_HOME when absolute" {
-    try expectDir(dataDir, "/xdg/temui", .linux, .{ .xdg_data_home = "/xdg", .home = "/home/a" });
-    try expectDir(dataDir, "/xdg/temui", .linux, .{ .xdg_data_home = "/xdg/", .home = "/home/a" });
-    try expectDir(dataDir, "/xdg/temui", .linux, .{ .xdg_data_home = "/xdg" });
+    try expectDir(dataDir, "/xdg/remoo", .linux, .{ .xdg_data_home = "/xdg", .home = "/home/a" });
+    try expectDir(dataDir, "/xdg/remoo", .linux, .{ .xdg_data_home = "/xdg/", .home = "/home/a" });
+    try expectDir(dataDir, "/xdg/remoo", .linux, .{ .xdg_data_home = "/xdg" });
 }
 
 test "data: linux falls back to HOME when XDG_DATA_HOME is unset, empty or relative" {
-    try expectDir(dataDir, "/home/a/.local/share/temui", .linux, .{ .home = "/home/a" });
-    try expectDir(dataDir, "/home/a/.local/share/temui", .linux, .{ .xdg_data_home = "", .home = "/home/a" });
-    try expectDir(dataDir, "/home/a/.local/share/temui", .linux, .{ .xdg_data_home = "rel", .home = "/home/a/" });
-    try expectDir(dataDir, "/home/a/.local/share/temui", .linux, .{ .xdg_state_home = "/s", .xdg_config_home = "/c", .home = "/home/a" });
+    try expectDir(dataDir, "/home/a/.local/share/remoo", .linux, .{ .home = "/home/a" });
+    try expectDir(dataDir, "/home/a/.local/share/remoo", .linux, .{ .xdg_data_home = "", .home = "/home/a" });
+    try expectDir(dataDir, "/home/a/.local/share/remoo", .linux, .{ .xdg_data_home = "rel", .home = "/home/a/" });
+    try expectDir(dataDir, "/home/a/.local/share/remoo", .linux, .{ .xdg_state_home = "/s", .xdg_config_home = "/c", .home = "/home/a" });
     try testing.expectError(error.NoHomeDirectory, dataDir(testing.allocator, .linux, .{}));
     try testing.expectError(error.NoHomeDirectory, dataDir(testing.allocator, .linux, .{ .xdg_data_home = "rel" }));
 }
 
 test "data: macos" {
-    try expectDir(dataDir, "/Users/a/Library/Application Support/temui", .macos, .{ .home = "/Users/a", .xdg_data_home = "/xdg" });
-    try expectDir(dataDir, "/Users/a/Library/Application Support/temui", .macos, .{ .home = "/Users/a/" });
+    try expectDir(dataDir, "/Users/a/Library/Application Support/remoo", .macos, .{ .home = "/Users/a", .xdg_data_home = "/xdg" });
+    try expectDir(dataDir, "/Users/a/Library/Application Support/remoo", .macos, .{ .home = "/Users/a/" });
     try testing.expectError(error.NoHomeDirectory, dataDir(testing.allocator, .macos, .{ .home = "" }));
 }
 
 test "data: windows uses APPDATA" {
-    try expectDir(dataDir, "C:\\Users\\a\\AppData\\Roaming\\temui", .windows, .{ .app_data = "C:\\Users\\a\\AppData\\Roaming" });
-    try expectDir(dataDir, "C:\\R\\temui", .windows, .{ .app_data = "C:\\R\\", .local_app_data = "C:\\L" });
+    try expectDir(dataDir, "C:\\Users\\a\\AppData\\Roaming\\remoo", .windows, .{ .app_data = "C:\\Users\\a\\AppData\\Roaming" });
+    try expectDir(dataDir, "C:\\R\\remoo", .windows, .{ .app_data = "C:\\R\\", .local_app_data = "C:\\L" });
     try testing.expectError(error.NoHomeDirectory, dataDir(testing.allocator, .windows, .{ .local_app_data = "C:\\L" }));
     try testing.expectError(error.NoHomeDirectory, dataDir(testing.allocator, .windows, .{ .app_data = "" }));
 }
 
 test "config: linux uses XDG_CONFIG_HOME when absolute" {
-    try expectDir(configDir, "/xdg/temui", .linux, .{ .xdg_config_home = "/xdg", .home = "/home/a" });
-    try expectDir(configDir, "/xdg/temui", .linux, .{ .xdg_config_home = "/xdg/", .home = "/home/a" });
-    try expectDir(configDir, "/xdg/temui", .linux, .{ .xdg_config_home = "/xdg" });
+    try expectDir(configDir, "/xdg/remoo", .linux, .{ .xdg_config_home = "/xdg", .home = "/home/a" });
+    try expectDir(configDir, "/xdg/remoo", .linux, .{ .xdg_config_home = "/xdg/", .home = "/home/a" });
+    try expectDir(configDir, "/xdg/remoo", .linux, .{ .xdg_config_home = "/xdg" });
 }
 
 test "config: linux falls back to HOME when XDG_CONFIG_HOME is unset, empty or relative" {
-    try expectDir(configDir, "/home/a/.config/temui", .linux, .{ .home = "/home/a" });
-    try expectDir(configDir, "/home/a/.config/temui", .linux, .{ .xdg_config_home = "", .home = "/home/a" });
-    try expectDir(configDir, "/home/a/.config/temui", .linux, .{ .xdg_config_home = "rel", .home = "/home/a/" });
-    try expectDir(configDir, "/home/a/.config/temui", .linux, .{ .xdg_state_home = "/s", .xdg_data_home = "/d", .home = "/home/a" });
+    try expectDir(configDir, "/home/a/.config/remoo", .linux, .{ .home = "/home/a" });
+    try expectDir(configDir, "/home/a/.config/remoo", .linux, .{ .xdg_config_home = "", .home = "/home/a" });
+    try expectDir(configDir, "/home/a/.config/remoo", .linux, .{ .xdg_config_home = "rel", .home = "/home/a/" });
+    try expectDir(configDir, "/home/a/.config/remoo", .linux, .{ .xdg_state_home = "/s", .xdg_data_home = "/d", .home = "/home/a" });
     try testing.expectError(error.NoHomeDirectory, configDir(testing.allocator, .linux, .{}));
     try testing.expectError(error.NoHomeDirectory, configDir(testing.allocator, .linux, .{ .xdg_config_home = "rel" }));
 }
 
 test "config: macos uses XDG_CONFIG_HOME when absolute, else ~/.config" {
-    try expectDir(configDir, "/xdg/temui", .macos, .{ .xdg_config_home = "/xdg", .home = "/Users/a" });
-    try expectDir(configDir, "/xdg/temui", .macos, .{ .xdg_config_home = "/xdg/" });
-    try expectDir(configDir, "/Users/a/.config/temui", .macos, .{ .home = "/Users/a" });
-    try expectDir(configDir, "/Users/a/.config/temui", .macos, .{ .xdg_config_home = "", .home = "/Users/a" });
-    try expectDir(configDir, "/Users/a/.config/temui", .macos, .{ .xdg_config_home = "rel", .home = "/Users/a/" });
+    try expectDir(configDir, "/xdg/remoo", .macos, .{ .xdg_config_home = "/xdg", .home = "/Users/a" });
+    try expectDir(configDir, "/xdg/remoo", .macos, .{ .xdg_config_home = "/xdg/" });
+    try expectDir(configDir, "/Users/a/.config/remoo", .macos, .{ .home = "/Users/a" });
+    try expectDir(configDir, "/Users/a/.config/remoo", .macos, .{ .xdg_config_home = "", .home = "/Users/a" });
+    try expectDir(configDir, "/Users/a/.config/remoo", .macos, .{ .xdg_config_home = "rel", .home = "/Users/a/" });
     try testing.expectError(error.NoHomeDirectory, configDir(testing.allocator, .macos, .{}));
     try testing.expectError(error.NoHomeDirectory, configDir(testing.allocator, .macos, .{ .xdg_config_home = "rel" }));
 }
 
 test "config: windows uses APPDATA" {
-    try expectDir(configDir, "C:\\Users\\a\\AppData\\Roaming\\temui", .windows, .{ .app_data = "C:\\Users\\a\\AppData\\Roaming" });
-    try expectDir(configDir, "C:\\R\\temui", .windows, .{ .app_data = "C:\\R\\", .local_app_data = "C:\\L" });
+    try expectDir(configDir, "C:\\Users\\a\\AppData\\Roaming\\remoo", .windows, .{ .app_data = "C:\\Users\\a\\AppData\\Roaming" });
+    try expectDir(configDir, "C:\\R\\remoo", .windows, .{ .app_data = "C:\\R\\", .local_app_data = "C:\\L" });
     try testing.expectError(error.NoHomeDirectory, configDir(testing.allocator, .windows, .{ .local_app_data = "C:\\L", .xdg_config_home = "/xdg" }));
     try testing.expectError(error.NoHomeDirectory, configDir(testing.allocator, .windows, .{ .app_data = "" }));
 }
@@ -296,7 +296,7 @@ test "envFromProcess" {
     try map.put("APPDATA", "C:\\R");
     try map.put("XDG_RUNTIME_DIR", "/run/user/1");
     try map.put("TMPDIR", "/t");
-    try map.put("TEMUI_RUNTIME_DIR", "/r");
+    try map.put("REMOO_RUNTIME_DIR", "/r");
     const env = envFromProcess(&map);
     try testing.expectEqualStrings("C:\\Users\\a", env.user_profile.?);
     try testing.expectEqualStrings("/d", env.xdg_data_home.?);
@@ -306,6 +306,6 @@ test "envFromProcess" {
     try testing.expectEqualStrings("C:\\R", env.app_data.?);
     try testing.expectEqualStrings("/run/user/1", env.xdg_runtime_dir.?);
     try testing.expectEqualStrings("/t", env.tmpdir.?);
-    try testing.expectEqualStrings("/r", env.temui_runtime_dir.?);
+    try testing.expectEqualStrings("/r", env.remoo_runtime_dir.?);
     try testing.expectEqual(null, env.xdg_state_home);
 }

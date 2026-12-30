@@ -48,7 +48,7 @@ const Job = struct {
         const dir = Io.Dir.cwd().createDirPathOpen(io, job.cfg.cores_path, .{ .open_options = .{ .iterate = true } }) catch |err| {
             var why: resolve.Reason = .{};
             resolve.cannotOpenCores(&why, job.cfg.cores_path, err);
-            job.err.writer.print("temui: {s}\n", .{why.message()}) catch {};
+            job.err.writer.print("remoo: {s}\n", .{why.message()}) catch {};
             return .failed;
         };
         defer dir.close(io);
@@ -71,7 +71,7 @@ const Job = struct {
             error.Canceled => return .canceled,
             error.Reported => return .failed,
             error.OutOfMemory, error.WriteFailed => {
-                job.err.writer.print("temui: {s}: {t}\n", .{ job.core, err }) catch {};
+                job.err.writer.print("remoo: {s}: {t}\n", .{ job.core, err }) catch {};
                 log.warn("install {s}: {t}", .{ job.core, err });
                 return .failed;
             },
@@ -152,7 +152,7 @@ pub fn poll(i: *Installer) Poll {
 }
 
 fn keepMessage(i: *Installer, lines: []const u8) []const u8 {
-    const prefix = "temui: ";
+    const prefix = "remoo: ";
     var last: []const u8 = "the install failed";
     var it = std.mem.splitScalar(u8, lines, '\n');
     while (it.next()) |line| {
@@ -186,7 +186,7 @@ const test_wait = @import("../testing/wait.zig");
 const Deadline = test_wait.Deadline;
 
 const test_platform: catalog.Platform = if (builtin.os.tag == .windows) .windows_x86_64 else .linux_x86_64;
-const test_core = "temui_test";
+const test_core = "remoo_test";
 
 const build_time: u64 = 1795737600;
 
@@ -338,6 +338,6 @@ test "windows-aarch64 is refused with cores/commands' message, with no network a
 
 test "keepMessage takes the last error line, not a note" {
     var i: Installer = .init(undefined);
-    try testing.expectEqualStrings("b failed", i.keepMessage("temui: a\ntemui: b failed\ntemui: note: macOS\n"));
+    try testing.expectEqualStrings("b failed", i.keepMessage("remoo: a\nremoo: b failed\nremoo: note: macOS\n"));
     try testing.expectEqualStrings("the install failed", i.keepMessage(""));
 }

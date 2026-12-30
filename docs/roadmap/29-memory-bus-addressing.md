@@ -1,6 +1,6 @@
 # 29 · Memory by bus address
 
-> Seed prompt for `/spec-and-dev docs/roadmap/29-memory-bus-addressing.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/29-memory-bus-addressing.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Scripts and agents read and write a game's memory by the console's own CPU bus addresses, as its documentation and RAM maps write them, not only by libretro memory region and offset.

@@ -1,8 +1,8 @@
 2026-12-05T05:24:41.462Z info(term): detect: terminal=rex 0.1.0-preview.19 TERM=xterm-256color TERM_PROGRAM=rex COLORTERM=truecolor da1=true kitty_graphics=true transports_ok={shm=true,file=true,zlib=true} kitty_keyboard=0 truecolor=true cell_px=8x16 (reply) winsize=.{ .cols = 80, .rows = 24, .px_w = 640, .px_h = 384 }
 2026-12-05T05:24:41.462Z info(play): renderer: kitty (auto) transports={ .zlib, .shm, .file } kitty_z=-1073741825 cell_px=8x16
 2026-12-05T05:24:41.462Z info(play): keyboard: kitty (detected), pushing flags 15
-2026-12-05T05:24:41.462Z info(core): temui test core: loaded 72 bytes, crc32 ec8c6999, format xrgb8888
-2026-12-05T05:24:41.462Z info(libretro): loaded temui test core 1 with testdata/testcore.rom: 256x224 at 60.000 fps, 48000 Hz, XRGB8888
+2026-12-05T05:24:41.462Z info(core): remoo test core: loaded 72 bytes, crc32 ec8c6999, format xrgb8888
+2026-12-05T05:24:41.462Z info(libretro): loaded remoo test core 1 with testdata/testcore.rom: 256x224 at 60.000 fps, 48000 Hz, XRGB8888
 2026-12-05T05:24:41.506Z info(audio): opened Core Audio device MacBook Pro Speakers: 48000 Hz, period 480 frames (10.0 ms) x 3 (buffer 30.0 ms)
 2026-12-05T05:24:41.506Z info(audio): core 48000 Hz resampled to 48000 Hz; ring 16384 frames
 2026-12-05T05:24:41.510Z info(play): play: core 60.000 fps, speed 1x, present at most 60.000 fps

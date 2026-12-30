@@ -109,12 +109,12 @@ fn runCommand(init: std.process.Init) !u8 {
         .log_dir = log_dir,
     }) catch |err| {
         const target = opts.log_file orelse log_dir orelse "(no log directory: home directory not set)";
-        try stderr.print("temui: warning: logging disabled: {t}: {s}\n", .{ err, target });
+        try stderr.print("remoo: warning: logging disabled: {t}: {s}\n", .{ err, target });
         try stderr.flush();
     };
     defer log.deinit();
 
-    std.log.debug("temui {s} ({t}-{t}-{t}) miniaudio {s} {s} args: {f}", .{
+    std.log.debug("remoo {s} ({t}-{t}-{t}) miniaudio {s} {s} args: {f}", .{
         build_options.version,
         builtin.cpu.arch,
         builtin.os.tag,
@@ -142,13 +142,13 @@ fn runCommand(init: std.process.Init) !u8 {
             }
             var diag: host.Diagnostic = .{};
             const logging: launch.Log = .{ .level = cfg.log.level, .file = opts.log_file, .dir = log_dir };
-            break :blk App.temui(init.gpa, io, init.environ_map, &opts, cores_dir, logging, stderr, &diag) catch |err| {
+            break :blk App.remoo(init.gpa, io, init.environ_map, &opts, cores_dir, logging, stderr, &diag) catch |err| {
                 if (err == error.Interrupted) return 130;
-                return commandFailed(stderr, "temui", &diag, err);
+                return commandFailed(stderr, "remoo", &diag, err);
             };
         },
         .version => blk: {
-            try stdout.print("temui {s}\n", .{build_options.version});
+            try stdout.print("remoo {s}\n", .{build_options.version});
             break :blk 0;
         },
         .detect => blk: {
@@ -158,7 +158,7 @@ fn runCommand(init: std.process.Init) !u8 {
             else
                 detect_cmd.run(arena, io, init.environ_map, opts.renderer, opts.json, stdout) catch |err| switch (err) {
                     error.InputNotPollable => {
-                        try stderr.print("temui: {s}\n", .{detect.input_not_pollable_msg});
+                        try stderr.print("remoo: {s}\n", .{detect.input_not_pollable_msg});
                         try stderr.flush();
                         return 1;
                     },
@@ -207,7 +207,7 @@ fn runCommand(init: std.process.Init) !u8 {
             r.saves.dir = try layout.saveDir(arena, r.saves.dir, init.environ_map);
             r.persist_dir = layout.persistDir(arena, r.persist, if (r.kind == .run) init.environ_map.get(layout.persist_env) else null, r.saves.dir, dirs.homeDir(builtin.os.tag, env), builtin.os.tag) catch |err| {
                 const why = layout.persistFailedText(err) orelse return err;
-                try stderr.print("temui: {s}: {s}\n", .{ if (r.persist != null) "option '--persist'" else layout.persist_env, why });
+                try stderr.print("remoo: {s}: {s}\n", .{ if (r.persist != null) "option '--persist'" else layout.persist_env, why });
                 try stderr.flush();
                 return 2;
             };
@@ -233,7 +233,7 @@ fn runCommand(init: std.process.Init) !u8 {
 fn commandFailed(stderr: *std.Io.Writer, what: []const u8, diag: *const host.Diagnostic, err: anyerror) std.Io.Writer.Error!u8 {
     const msg = if (diag.len > 0) diag.message() else @errorName(err);
     std.log.err("{s} failed: {s}", .{ what, msg });
-    try stderr.print("temui: {s}\n", .{msg});
+    try stderr.print("remoo: {s}\n", .{msg});
     try stderr.flush();
     return 1;
 }
@@ -276,7 +276,7 @@ fn resolveCore(init: std.process.Init, cores_dir: ?[]const u8, core_arg: []const
 }
 
 fn noCore(stderr: *std.Io.Writer, why: *const core_resolve.Reason) std.Io.Writer.Error!?[]const u8 {
-    try stderr.print("temui: {s}\n", .{why.message()});
+    try stderr.print("remoo: {s}\n", .{why.message()});
     try stderr.flush();
     return null;
 }
@@ -293,7 +293,7 @@ fn resolveState(init: std.process.Init, env: dirs.Env, arg: layout.StateArg, rom
         .path => |p| blk: {
             const x = try fs_path.expandHome(arena, p, dirs.homeDir(os, env), os);
             if (!std.Io.Dir.path.isAbsolute(x)) {
-                try stderr.print("temui: option '--state': '{s}' is a relative path (no home directory for ~); use an absolute path or a state name\n", .{p});
+                try stderr.print("remoo: option '--state': '{s}' is a relative path (no home directory for ~); use an absolute path or a state name\n", .{p});
                 try stderr.flush();
                 return .{ .exit = 2 };
             }
@@ -301,12 +301,12 @@ fn resolveState(init: std.process.Init, env: dirs.Env, arg: layout.StateArg, rom
         },
         .which => |w| blk: {
             const dir = try layout.saveDir(arena, saves_dir, init.environ_map) orelse {
-                try stderr.print("temui: --state {f}: no save directory: saves.dir isn't set and there is no home directory\n", .{w});
+                try stderr.print("remoo: --state {f}: no save directory: saves.dir isn't set and there is no home directory\n", .{w});
                 try stderr.flush();
                 return .{ .exit = 1 };
             };
             const r = layout.Rom.init(rom, .forRom(rom, core_arg)) catch |err| {
-                try stderr.print("temui: --state {f}: the ROM's file name can't be used for saves ({t})\n", .{ w, err });
+                try stderr.print("remoo: --state {f}: the ROM's file name can't be used for saves ({t})\n", .{ w, err });
                 try stderr.flush();
                 return .{ .exit = 1 };
             };
@@ -318,11 +318,11 @@ fn resolveState(init: std.process.Init, env: dirs.Env, arg: layout.StateArg, rom
             error.FileNotFound => switch (arg) {
                 .which => |w| {
                     var nb: States.Notice = undefined;
-                    try stderr.print("temui: {s} (no {s})\n", .{ States.loadFailedText(&nb, .{ .which = w }, error.Empty), file });
+                    try stderr.print("remoo: {s} (no {s})\n", .{ States.loadFailedText(&nb, .{ .which = w }, error.Empty), file });
                 },
-                .path => try stderr.print("temui: cannot load the state {s}: there is no such file\n", .{file}),
+                .path => try stderr.print("remoo: cannot load the state {s}: there is no such file\n", .{file}),
             },
-            else => try stderr.print("temui: cannot load the state {s}: {s}\n", .{ file, fs_reason.of(err) }),
+            else => try stderr.print("remoo: cannot load the state {s}: {s}\n", .{ file, fs_reason.of(err) }),
         }
         std.log.err("--state: {s}: {t}", .{ file, err });
         try stderr.flush();
@@ -335,7 +335,7 @@ fn resolveState(init: std.process.Init, env: dirs.Env, arg: layout.StateArg, rom
 fn coreCommand(init: std.process.Init, c: *const cli.Core, cores_dir: ?[]const u8, buildbot_url: ?[]const u8, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !u8 {
     const arena = init.arena.allocator();
     const path = cores_dir orelse {
-        try stderr.writeAll("temui: no cores directory: home directory not set\n");
+        try stderr.writeAll("remoo: no cores directory: home directory not set\n");
         return 1;
     };
     var names: std.ArrayList([]const u8) = .empty;
@@ -345,14 +345,14 @@ fn coreCommand(init: std.process.Init, c: *const cli.Core, cores_dir: ?[]const u
     const create = c.sub == .install or c.sub == .update;
     var ctx = CoreContext.fromProcess(init.gpa, init.io, init.environ_map, path, buildbot_url, create, stdout, stderr) catch |err| switch (err) {
         error.InvalidBaseUrl => {
-            try stderr.print("temui: {f}\n", .{CoreContext.badBaseUrl(init.environ_map.get(CoreContext.base_url_env).?)});
+            try stderr.print("remoo: {f}\n", .{CoreContext.badBaseUrl(init.environ_map.get(CoreContext.base_url_env).?)});
             return 1;
         },
         error.Canceled => return err,
         else => {
             var why: core_resolve.Reason = .{};
             core_resolve.cannotOpenCores(&why, path, err);
-            try stderr.print("temui: {s}\n", .{why.message()});
+            try stderr.print("remoo: {s}\n", .{why.message()});
             return 1;
         },
     };

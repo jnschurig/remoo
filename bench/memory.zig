@@ -1,12 +1,12 @@
 const std = @import("std");
-const temui = @import("temui");
+const remoo = @import("remoo");
 const bench_options = @import("bench_options");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const memmap = temui.memory.memmap;
-const layouts = temui.memory.layouts;
-const fixtures = temui.memory.fixtures;
+const memmap = remoo.memory.memmap;
+const layouts = remoo.memory.layouts;
+const fixtures = remoo.memory.fixtures;
 
 const mib = 1024 * 1024;
 
@@ -102,7 +102,7 @@ pub fn run(gpa: Allocator, io: Io, rounds: u32, round_ns: i96, out: *Io.Writer, 
     const arena = arena_state.allocator();
     const buffer = try arena.alloc(u8, mib);
     const samples = try arena.alloc(f64, rounds);
-    try out.print("temui-bench memory ({s}): bus reads, {d} rounds\n\n", .{ bench_options.optimize, rounds });
+    try out.print("remoo-bench memory ({s}): bus reads, {d} rounds\n\n", .{ bench_options.optimize, rounds });
     try out.print("{s:<18} {s:>7} {s:>9} {s:>12} {s:>12} {s:>12} {s:>10}\n", .{ "map", "regions", "bytes", "median ns", "min ns", "max ns", "GiB/s" });
     for (try cases(arena)) |c| {
         for ([_]usize{ c.len, 1 }) |len| {

@@ -204,7 +204,7 @@ test "placeRom: --core first, then the extension" {
     try testing.expectEqual(System.gb, placeRom("/r/Game.gb", "gambatte").?);
     try testing.expectEqual(System.gb, placeRom("/r/Game.bin", "gambatte").?);
     try testing.expectEqual(System.snes, placeRom("/r/Game.sfc", "./x_libretro.so").?);
-    try testing.expectEqual(null, placeRom("/r/testcore.rom", "/x/temui_test_libretro.so"));
+    try testing.expectEqual(null, placeRom("/r/testcore.rom", "/x/remoo_test_libretro.so"));
     try testing.expectEqual(null, placeRom("/r/testcore.rom", ""));
 }
 

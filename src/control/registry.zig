@@ -3,7 +3,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const atomic = @import("../fs/atomic.zig");
-const temui_log = @import("../log.zig");
+const remoo_log = @import("../log.zig");
 
 const is_windows = builtin.os.tag == .windows;
 const log = std.log.scoped(.control);
@@ -35,7 +35,7 @@ pub const Metadata = struct {
     ending: bool = false,
     frame_limit: ?u64 = null,
     protocol: u32,
-    temui: []const u8,
+    remoo: []const u8,
     rom: []const u8,
     core: []const u8,
     system: ?[]const u8 = null,
@@ -44,7 +44,7 @@ pub const Metadata = struct {
 
     pub fn dupe(m: *const Metadata, arena: Allocator) Allocator.Error!Metadata {
         var d = m.*;
-        inline for (.{ "id", "temui", "rom", "core", "socket" }) |name| @field(d, name) = try arena.dupe(u8, @field(m, name));
+        inline for (.{ "id", "remoo", "rom", "core", "socket" }) |name| @field(d, name) = try arena.dupe(u8, @field(m, name));
         inline for (.{ "name", "saves", "system" }) |name| {
             if (@field(m, name)) |text| @field(d, name) = try arena.dupe(u8, text);
         }
@@ -366,10 +366,10 @@ fn testMeta(c: *const Claim, name: ?[]const u8) Metadata {
     return .{
         .id = &c.id,
         .name = name,
-        .pid = temui_log.pid(),
+        .pid = remoo_log.pid(),
         .kind = .run,
         .protocol = 1,
-        .temui = "0.0.0",
+        .remoo = "0.0.0",
         .rom = "/roms/a.sfc",
         .core = "snes9x",
         .started = 1000,
@@ -469,7 +469,7 @@ test "metadata from before playable, saves and ending still parses" {
     defer c.release();
     const old = try gpa.print(
         \\{{"version":1,"id":"{s}","name":null,"pid":7,"kind":"play","detached":false,"frame_limit":null,"protocol":1,
-        \\"temui":"0.0.0","rom":"/roms/a.sfc","core":"snes9x","system":"snes","started":1000,"socket":"/r/x.sock"}}
+        \\"remoo":"0.0.0","rom":"/roms/a.sfc","core":"snes9x","system":"snes","started":1000,"socket":"/r/x.sock"}}
     , .{c.id});
     defer gpa.free(old);
     try tmp.dir.writeFile(testing.io, .{ .sub_path = &c.fileName(.json), .data = old });
@@ -631,7 +631,7 @@ test "claims at once from many threads" {
 }
 
 fn testEntry(id: *const Id, name: ?[]const u8, pid: u32) Entry {
-    return .{ .id = id.*, .meta = .{ .id = id, .name = name, .pid = pid, .kind = .run, .protocol = 1, .temui = "", .rom = "", .core = "", .started = 0, .socket = "" } };
+    return .{ .id = id.*, .meta = .{ .id = id, .name = name, .pid = pid, .kind = .run, .protocol = 1, .remoo = "", .rom = "", .core = "", .started = 0, .socket = "" } };
 }
 
 test "resolve: id, name, pid, then prefix" {

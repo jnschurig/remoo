@@ -939,7 +939,7 @@ test "a resume state that fails its checks is left as it is, and the game starts
     try h.start(plays);
     h.gs.loadResume();
     try testing.expectEqual(0, counter());
-    try testing.expectEqualStrings("Can't load the resume state: not a temui save state; starting fresh", h.notice.take().?);
+    try testing.expectEqualStrings("Can't load the resume state: not a remoo save state; starting fresh", h.notice.take().?);
     const left = try h.resumeState("");
     defer testing.allocator.free(left);
     try testing.expectEqualStrings("not a state", left);

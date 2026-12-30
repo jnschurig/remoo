@@ -229,7 +229,7 @@ test "forRom: --core first, then the extension, else retropad" {
     try testing.expectEqual(System.gb, System.forRom("g.zip", "gbc"));
     try testing.expectEqual(System.gb, System.forRom("g.zip", "sameboy"));
     try testing.expectEqual(System.snes, System.forRom("g.sfc", "./x_libretro.so"));
-    try testing.expectEqual(System.retropad, System.forRom("testcore.rom", "./temui_test_libretro.so"));
+    try testing.expectEqual(System.retropad, System.forRom("testcore.rom", "./remoo_test_libretro.so"));
     try testing.expectEqual(System.retropad, System.forRom("g.zip", "somecore"));
 }
 

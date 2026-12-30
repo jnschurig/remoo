@@ -5,11 +5,11 @@
 2026-12-04T03:00:08.705Z info(app): read ~/games/roms: 3 entries in 0 ms
 2026-12-04T03:00:11.359Z info(app): read ~/games/roms/snes: 16 entries in 100 ms
 2026-12-04T03:00:13.431Z info(browse): launch ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc
-2026-12-04T03:00:13.433Z info(cores): --core snes: snes9x (~/Library/Application Support/temui/cores/snes9x_libretro.dylib)
+2026-12-04T03:00:13.433Z info(cores): --core snes: snes9x (~/Library/Application Support/remoo/cores/snes9x_libretro.dylib)
 2026-12-04T03:00:13.451Z info(core): "ALL_STARS + WORLD" (NTSC) version 1.0
 2026-12-04T03:00:13.451Z info(libretro): loaded Snes9x 1.63 204ea1c with ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc: 256x224 at 60.099 fps, 32040 Hz, RGB565
 2026-12-04T03:00:13.451Z info(play): play: core 60.099 fps, speed 1x, present at most 60.099 fps
-2026-12-04T03:00:13.451Z info(app): launched ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc with ~/Library/Application Support/temui/cores/snes9x_libretro.dylib
+2026-12-04T03:00:13.451Z info(app): launched ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc with ~/Library/Application Support/remoo/cores/snes9x_libretro.dylib
 2026-12-04T03:00:13.451Z info(input): new game: game mode
 2026-12-04T03:00:13.451Z info(browse): saved the launch directory ~/games/roms/snes
 2026-12-04T03:00:16.655Z info(input): mode: tui
@@ -26,14 +26,14 @@
 2026-12-04T03:00:23.901Z info(browse): launch ~/games/roms/gb/Metroid II - Return of Samus (W).gb
 2026-12-04T03:00:23.901Z info(app): stopping ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc
 2026-12-04T03:00:23.901Z info(core): stdio: Map_LoROMMap
-2026-12-04T03:00:23.905Z info(cores): --core gb: gambatte (~/Library/Application Support/temui/cores/gambatte_libretro.dylib)
+2026-12-04T03:00:23.905Z info(cores): --core gb: gambatte (~/Library/Application Support/remoo/cores/gambatte_libretro.dylib)
 2026-12-04T03:00:23.911Z info(core): [Gambatte] MBC1 ROM+RAM+BATTERY loaded.
 2026-12-04T03:00:23.911Z info(core): [Gambatte] rambanks: 1
 2026-12-04T03:00:23.911Z info(core): [Gambatte] rombanks: 16
 2026-12-04T03:00:23.911Z info(core): [Gambatte] Got internal game name: METROID2.
 2026-12-04T03:00:23.912Z info(libretro): loaded Gambatte v0.5.0-netlink b14881d with ~/games/roms/gb/Metroid II - Return of Samus (W).gb: 160x144 at 59.728 fps, 32768 Hz, RGB565
 2026-12-04T03:00:23.912Z info(play): play: core 59.728 fps, speed 1x, present at most 59.728 fps
-2026-12-04T03:00:23.912Z info(app): launched ~/games/roms/gb/Metroid II - Return of Samus (W).gb with ~/Library/Application Support/temui/cores/gambatte_libretro.dylib
+2026-12-04T03:00:23.912Z info(app): launched ~/games/roms/gb/Metroid II - Return of Samus (W).gb with ~/Library/Application Support/remoo/cores/gambatte_libretro.dylib
 2026-12-04T03:00:23.912Z info(input): new game: game mode
 2026-12-04T03:00:23.912Z info(browse): saved the launch directory ~/games/roms/gb
 2026-12-04T03:00:27.127Z info(input): mode: tui
@@ -49,11 +49,11 @@
 2026-12-04T03:00:34.033Z info(browse): switch confirmed
 2026-12-04T03:00:34.033Z info(browse): launch ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc
 2026-12-04T03:00:34.033Z info(app): stopping ~/games/roms/gb/Metroid II - Return of Samus (W).gb
-2026-12-04T03:00:34.035Z info(cores): --core snes: snes9x (~/Library/Application Support/temui/cores/snes9x_libretro.dylib)
+2026-12-04T03:00:34.035Z info(cores): --core snes: snes9x (~/Library/Application Support/remoo/cores/snes9x_libretro.dylib)
 2026-12-04T03:00:34.054Z info(core): "ALL_STARS + WORLD" (NTSC) version 1.0
 2026-12-04T03:00:34.054Z info(libretro): loaded Snes9x 1.63 204ea1c with ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc: 256x224 at 60.099 fps, 32040 Hz, RGB565
 2026-12-04T03:00:34.054Z info(play): play: core 60.099 fps, speed 1x, present at most 60.099 fps
-2026-12-04T03:00:34.054Z info(app): launched ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc with ~/Library/Application Support/temui/cores/snes9x_libretro.dylib
+2026-12-04T03:00:34.054Z info(app): launched ~/games/roms/snes/Super Mario All-Stars + Super Mario World (U) [!].smc with ~/Library/Application Support/remoo/cores/snes9x_libretro.dylib
 2026-12-04T03:00:34.054Z info(input): new game: game mode
 2026-12-04T03:00:34.054Z info(browse): saved the launch directory ~/games/roms/snes
 2026-12-04T03:00:37.253Z info(input): mode: tui

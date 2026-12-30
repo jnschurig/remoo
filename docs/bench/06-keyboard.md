@@ -8,10 +8,10 @@ Roadmap item [06](../roadmap/06-keyboard-input-and-modes.md). Decisions: [D9](..
 - **The modes work as specified.** Esc and Ctrl-] enter TUI mode, `i` and Enter go back, Space opens the menu and Esc closes it, `p`, `.` and `o` act, and quitting needs Space `q` Enter or two Ctrl-Cs. Focus-out releases held buttons.
 - **`--keyboard legacy`** shows the `LEGACY` flag, and a tap holds its button briefly: lit in a shot taken right after it, clear 0.3 s later.
 - **Game input disabled** (Rex through GNU screen, which doesn't answer the kitty query): `play` starts in TUI mode with the red `GAME MODE DISABLED` flag. `i`, Enter and Ctrl-] show the notice, which expires after 3 s. Ctrl-C replaces it, and the menu has no `i` entry.
-- **The watchdog** quits a hung test core on two Ctrl-Cs: exit 130, `temui: not responding; quit` on stderr, and the terminal is back on the primary screen with the cursor visible.
+- **The watchdog** quits a hung test core on two Ctrl-Cs: exit 130, `remoo: not responding; quit` on stderr, and the terminal is back on the primary screen with the cursor visible.
 - **Ghostty matches Rex** on the same checks, by hand with real key holds. A Cmd-Tab while holding releases every button, and a Cmd-V paste is discarded (`paste: 17 bytes discarded`). Turning the protocol off from outside (`printf '\033[<u' > tty`) gives the input-lost box on the next key: buttons released, game paused, game mode refused after. snes9x 1.63 with Super Mario World played for 2.5 minutes with no stuck or dropped buttons.
 - **Terminal.app** starts with game input disabled (no reply to the kitty query, half-block renderer), refuses game mode with the notice, and its menu and quit work.
-- **The watchdog in Ghostty** quits a hung core the same way (exit 130, the stderr line, the terminal restored). The first checklist run passed a value the test core doesn't accept (`temui_test_hang_after=120`; it takes 0, 1, 30, 60 or 300), so the core never hung and the two Ctrl-Cs took the normal quit path (exit 0). It was rerun with 60, which the checklist now uses.
+- **The watchdog in Ghostty** quits a hung core the same way (exit 130, the stderr line, the terminal restored). The first checklist run passed a value the test core doesn't accept (`remoo_test_hang_after=120`; it takes 0, 1, 30, 60 or 300), so the core never hung and the two Ctrl-Cs took the normal quit path (exit 0). It was rerun with 60, which the checklist now uses.
 
 ## Method
 
@@ -23,11 +23,11 @@ Roadmap item [06](../roadmap/06-keyboard-input-and-modes.md). Decisions: [D9](..
 | Core | The in-repo test core. It lights one box per RetroPad button in the bottom row, so a screenshot shows exactly which buttons the core sees as down |
 | Date | 2026-11-26 to 2026-11-27 |
 
-**Rex** runs were driven by [`06-data/rex-drive.sh`](06-data/rex-drive.sh). It starts `temui play --verbose` in a pane split beside the caller's, sends keys with `rex send-key` (`--action press` and `--action release` for holds, so the kitty path sees real press and release events), moves focus with `rex focus`, and takes a screenshot of the Rex window after each action with `screencapture -l`. The montages in `06-data/rex-*.jpg` show each scenario's shots in order. The logs (`06-data/rex-*.log`, home paths redacted) record each raw read (`input: "…"`) and each decoded key.
+**Rex** runs were driven by [`06-data/rex-drive.sh`](06-data/rex-drive.sh). It starts `remoo play --verbose` in a pane split beside the caller's, sends keys with `rex send-key` (`--action press` and `--action release` for holds, so the kitty path sees real press and release events), moves focus with `rex focus`, and takes a screenshot of the Rex window after each action with `screencapture -l`. The montages in `06-data/rex-*.jpg` show each scenario's shots in order. The logs (`06-data/rex-*.log`, home paths redacted) record each raw read (`input: "…"`) and each decoded key.
 
 **Ghostty and Terminal.app** were checked by hand with [`06-data/checklist.sh`](06-data/checklist.sh), which runs each scenario and says what to press and what to expect.
 
-**Reproduce:** `zig build -Doptimize=ReleaseFast`. In Rex, run `docs/bench/06-data/rex-drive.sh OUTDIR WINDOW SCENARIO [play args]`, where `WINDOW` is the Rex window's CGWindowID and `SCENARIO` is `basic`, `legacy` (add `--keyboard legacy`), `disabled` (set `WRAP="screen -q"`), `hang` (add `--option temui_test_hang_after=60`) or `focus`. Elsewhere, run `docs/bench/06-data/checklist.sh ghostty [ROM]` or `checklist.sh terminal`.
+**Reproduce:** `zig build -Doptimize=ReleaseFast`. In Rex, run `docs/bench/06-data/rex-drive.sh OUTDIR WINDOW SCENARIO [play args]`, where `WINDOW` is the Rex window's CGWindowID and `SCENARIO` is `basic`, `legacy` (add `--keyboard legacy`), `disabled` (set `WRAP="screen -q"`), `hang` (add `--option remoo_test_hang_after=60`) or `focus`. Elsewhere, run `docs/bench/06-data/checklist.sh ghostty [ROM]` or `checklist.sh terminal`.
 
 ## Results
 
@@ -66,11 +66,11 @@ The `LEGACY` flag shows in game mode with no box. A tap of `e` (Rex sends a plai
 | Ctrl-C replaces it with the Ctrl-C prompt | ✓ | 5 |
 | Space: the menu, without `i` | ✓ | 6 |
 
-The image is garbled under screen 4.00, which doesn't pass half-block truecolor cells through cleanly; that is screen's limitation, not temui's. An earlier run found that Esc followed at once by Ctrl-] decodes as Ctrl-Alt-]. That is the usual legacy rule (ESC then a byte within the timeout is Alt), and it isn't the mode-key chord.
+The image is garbled under screen 4.00, which doesn't pass half-block truecolor cells through cleanly; that is screen's limitation, not remoo's. An earlier run found that Esc followed at once by Ctrl-] decodes as Ctrl-Alt-]. That is the usual legacy rule (ESC then a byte within the timeout is Alt), and it isn't the mode-key chord.
 
 ### Rex, watchdog ([`rex-hang.jpg`](06-data/rex-hang.jpg))
 
-`--option temui_test_hang_after=60` hangs the core at frame 60. Two Ctrl-Cs 0.2 s apart, then the process exits 130 and `temui: not responding; quit` is on the pane.
+`--option remoo_test_hang_after=60` hangs the core at frame 60. Two Ctrl-Cs 0.2 s apart, then the process exits 130 and `remoo: not responding; quit` is on the pane.
 
 ### Ghostty (by hand, [`checklist.sh`](06-data/checklist.sh))
 
@@ -84,7 +84,7 @@ The image is garbled under screen 4.00, which doesn't pass half-block truecolor 
 | `--keyboard legacy`: `LEGACY` flag, a tap flashes its box, a hold stays lit | ✓ |
 | Input lost (`--keyboard kitty`, then `CSI < u` written to the tty from another window): the next key gives `the kitty keyboard protocol isn't active`, the input-lost box, a pause, and `GAME MODE DISABLED`; `i` is refused after | ✓ |
 | snes9x 1.63, Super Mario World, 153.8 s: holds and releases feel right; 9243 frames, 60.10 fps | ✓ |
-| Watchdog (`temui_test_hang_after=60`, two Ctrl-Cs): exit 130, `temui: not responding; quit`, terminal usable after; the log ends at load, as `_exit` leaves it | ✓ |
+| Watchdog (`remoo_test_hang_after=60`, two Ctrl-Cs): exit 130, `remoo: not responding; quit`, terminal usable after; the log ends at load, as `_exit` leaves it | ✓ |
 
 Ghostty sends repeats as `;1:2u` (hundreds in a held run), and often several events in one read (a repeat and the next key's press, or a modifier's release and a focus report). Both are in the recorded fixture.
 

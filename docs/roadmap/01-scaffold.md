@@ -1,9 +1,9 @@
 # 01 · Scaffold and build matrix
 
-> Seed prompt for `/spec-and-dev docs/roadmap/01-scaffold.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/01-scaffold.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **MVP**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
-Create the repository skeleton: an empty `temui` binary that builds for all six targets with a pinned toolchain, logs to a file, and has CI. Every later item builds on this.
+Create the repository skeleton: an empty `remoo` binary that builds for all six targets with a pinned toolchain, logs to a file, and has CI. Every later item builds on this.
 
 ## Context
 - D1 — Zig, pinned by a committed `mise.toml` (Zig 0.17.1 at the time of writing); `minimum_zig_version` in `build.zig.zon` is only a guard.
@@ -16,7 +16,7 @@ Create the repository skeleton: an empty `temui` binary that builds for all six 
 - `mise.toml` pinning Zig; `build.zig` and `build.zig.zon`.
 - A build option or step that cross-compiles all six targets: `x86_64-linux-gnu.2.28`, `aarch64-linux-gnu.2.28`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows.win10_rs4`, `aarch64-windows.win10_rs4`.
 - Vendored `libretro.h` (MIT) under a `vendor/` or `include/` dir, with its license and upstream revision recorded.
-- `temui --version` and `temui --help` (argument parsing skeleton).
+- `remoo --version` and `remoo --help` (argument parsing skeleton).
 - File logging to the platform's log/state directory, with `--verbose` and a `--log-file` override.
 - GitHub Actions using `jdx/mise-action`: **cross-compile all 6 targets, but run `zig build test` only on targets that have a native GitHub runner.** Upload build artifacts.
 - `.gitignore` for `zig-out/`, `.zig-cache/`.
@@ -30,7 +30,7 @@ Create the repository skeleton: an empty `temui` binary that builds for all six 
 - `mise install && zig build` works on a fresh macOS checkout.
 - `zig build -Dall-targets` (or equivalent) produces six binaries; `file` shows the expected format and architecture for each.
 - CI is green: six cross-compiles plus `zig build test` on every native runner.
-- Running `temui --verbose` writes to the log file and nothing to stdout except intended output.
+- Running `remoo --verbose` writes to the log file and nothing to stdout except intended output.
 
 ## Depends on
 - Nothing. This is the first item.

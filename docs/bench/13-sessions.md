@@ -76,7 +76,7 @@ The tone was stopped after 375 s. macOS moved its sound to another device twice,
 
 ## The control server
 
-`temui-bench control` [before](13-data/control-before.txt) and [after](13-data/control-after.txt), for the check that a session nobody watches costs nothing extra. Time per frame against a run with no server, median of 5 rounds:
+`remoo-bench control` [before](13-data/control-before.txt) and [after](13-data/control-after.txt), for the check that a session nobody watches costs nothing extra. Time per frame against a run with no server, median of 5 rounds:
 
 | | Before | After | Target |
 |---|--:|--:|--:|
@@ -89,18 +89,18 @@ The tone was stopped after 375 s. macOS moved its sound to another device twice,
 
 Unthrottled, a session ran 10163 frames/s with no server, against 9352 before.
 
-At 60 fps a session with no watcher took 2.2 % of a CPU, where the baseline says 0.68 %. That is the machine, not temui: the baseline's code (`8c89ddb`), run again on the same day, took 2.1 to 2.4 % in three runs, and 0.16 to 0.23 % for the watcher.
+At 60 fps a session with no watcher took 2.2 % of a CPU, where the baseline says 0.68 %. That is the machine, not remoo: the baseline's code (`8c89ddb`), run again on the same day, took 2.1 to 2.4 % in three runs, and 0.16 to 0.23 % for the watcher.
 
 ## Method
 
 | | |
 |---|---|
 | Machine | Apple M2 Max, macOS 27.3 |
-| Build | `zig build bench` (ReleaseFast, temui and the test core too), temui as of `df1533c` |
+| Build | `zig build bench` (ReleaseFast, remoo and the test core too), remoo as of `df1533c` |
 | Core | The in-repo test core, 60 fps, silent samples |
 | Date | Baseline 2026-12-24, the rest 2026-12-26 |
 
-`temui-bench delay` runs `temui play` on a pty of its own, with the ascii renderer and the kitty keyboard protocol. The test core fills the picture with one color while A is held (`temui_test_flash`). The time runs from just before the key is written to the pty until the first bytes in that color have been read from it. It leaves out the terminal and the screen, which are the same before and after.
+`remoo-bench delay` runs `remoo play` on a pty of its own, with the ascii renderer and the kitty keyboard protocol. The test core fills the picture with one color while A is held (`remoo_test_flash`). The time runs from just before the key is written to the pty until the first bytes in that color have been read from it. It leaves out the terminal and the screen, which are the same before and after.
 
 The presses are spread evenly over the phases of a frame, because a press just after a frame waits longest. Runs with and without sound take turns.
 
@@ -108,11 +108,11 @@ The presses are spread evenly over the phases of a frame, because a press just a
 
 ```sh
 zig build bench
-zig-out/bin/temui-bench delay --out delay.jsonl       # about a minute and a half
-zig-out/bin/temui-bench control --out control.jsonl   # about two minutes
+zig-out/bin/remoo-bench delay --out delay.jsonl       # about a minute and a half
+zig-out/bin/remoo-bench control --out control.jsonl   # about two minutes
 docs/bench/13-data/sweep.sh sweep.jsonl               # about a minute
 ```
 
 The long sweeps are `PRESSES=1800 JOBS=12 PERIODS="5 10" BUFFERS="12 16 20 24 32 40" docs/bench/13-data/sweep.sh`, with `BUSY=8` for the busy one.
 
-`--temui <path>` measures another build, such as one from before item 13, on the same day and machine.
+`--remoo <path>` measures another build, such as one from before item 13, on the same day and machine.

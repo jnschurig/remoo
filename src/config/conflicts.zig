@@ -162,7 +162,7 @@ test "conflicts: what each leader shadows" {
     try expectConflicts("f1", "");
     try expectConflicts("ctrl-g", "");
     try expectConflicts("k", "Leader k shadows: b (game); volume up (or ↑) (audio menu); up (ROM explorer)");
-    try expectConflicts("q", "Leader q shadows: quit / sessions (menu, ROM explorer menu); quit temui (quit menu)");
+    try expectConflicts("q", "Leader q shadows: quit / sessions (menu, ROM explorer menu); quit remoo (quit menu)");
     try expectConflicts("c", "Leader c shadows: controls (menu, ROM explorer menu)");
     try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu); sharp (video menu); export SRAM… (state menu); import SRAM… (state menu)");
     try expectConflicts("l", "Leader l shadows: a (game); load state (menu); into directory (ROM explorer)");

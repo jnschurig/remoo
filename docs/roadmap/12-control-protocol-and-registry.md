@@ -1,6 +1,6 @@
 # 12 · Control protocol and registry
 
-> Seed prompt for `/spec-and-dev docs/roadmap/12-control-protocol-and-registry.md`. temui is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
+> Seed prompt for `/spec-and-dev docs/roadmap/12-control-protocol-and-registry.md`. remoo is a single-binary, dependency-free, terminal-based libretro frontend written in Zig. Read [decisions.md](../decisions.md) first; this seed refers to decisions by number (D1–D15) and only summarizes the parts it needs. If a summary here disagrees with `decisions.md`, `decisions.md` wins. Tier: **next**. Roadmap: [roadmap.md](../roadmap.md).
 
 ## Goal
 Instances can be started headless, discovered, and driven by scripts and agents over a local socket, deterministically.
@@ -13,9 +13,9 @@ Instances can be started headless, discovered, and driven by scripts and agents 
 ## In scope
 - Spike first: AF_UNIX listen/connect on Windows from Zig std on a CI runner; fall back to named pipes only if it fails.
 - Protocol v1: message framing, request ids, errors, a version handshake, and the D6 command set (spawn, list, attach/detach, kill, pause/resume/step N, set speed, set input, save/load state, read/write RAM, grab frame, set viewer fps).
-- Socket server in every instance, including `temui play` (retrofitting the deferred socket).
+- Socket server in every instance, including `remoo play` (retrofitting the deferred socket).
 - Registry: runtime dir per OS, metadata file per instance, liveness check, stale-entry cleanup.
-- `temui run --detach`, `temui ls`, `temui ctl <instance> <command>`.
+- `remoo run --detach`, `remoo ls`, `remoo ctl <instance> <command>`.
 - Frame-numbered input queue; frame grab via shared memory (`shm_open` / `CreateFileMapping`), with an inline fallback.
 - Protocol encoding tests and a determinism test (same inputs → same frames).
 

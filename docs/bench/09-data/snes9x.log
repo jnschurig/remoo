@@ -1,4 +1,4 @@
-2026-12-05T05:38:09.724Z info(cores): --core snes: snes9x (~/Library/Application Support/temui/cores/snes9x_libretro.dylib)
+2026-12-05T05:38:09.724Z info(cores): --core snes: snes9x (~/Library/Application Support/remoo/cores/snes9x_libretro.dylib)
 2026-12-05T05:38:09.726Z info(term): detect: terminal=ghostty 1.4.0 TERM=xterm-ghostty TERM_PROGRAM=ghostty COLORTERM=truecolor da1=true kitty_graphics=true transports_ok={shm=true,file=true,zlib=true} kitty_keyboard=0 truecolor=true cell_px=14x32 (reply) winsize=.{ .cols = 245, .rows = 65, .px_w = 3432, .px_h = 2096 }
 2026-12-05T05:38:09.726Z info(play): renderer: kitty (auto) transports={ .shm, .file, .zlib } kitty_z=-1073741825 cell_px=14x32
 2026-12-05T05:38:09.726Z info(play): keyboard: kitty (detected), pushing flags 15

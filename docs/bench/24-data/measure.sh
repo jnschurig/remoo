@@ -20,7 +20,7 @@ sleep 2
 run() {
   route=$1 filter=$2 box=$3
   shift 3
-  zig-out/bin/temui-bench live --aspect 1.306 --duration "$secs" --transport "$route" --filter "$filter" \
+  zig-out/bin/remoo-bench live --aspect 1.306 --duration "$secs" --transport "$route" --filter "$filter" \
     --log-file "$out/$name.log" --out "$out/$name-$route-$filter-$box.jsonl" "$@"
 }
 for route in "$@"; do

@@ -1,6 +1,6 @@
 # libretro.h (vendored)
 
-The libretro API header, used by temui to load and drive cores at runtime (D3).
+The libretro API header, used by remoo to load and drive cores at runtime (D3).
 It is header-only and MIT-licensed (see [LICENSE](LICENSE), copied verbatim from
 the header's own comment block). No libretro core code is vendored.
 

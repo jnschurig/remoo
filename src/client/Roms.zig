@@ -303,7 +303,7 @@ fn showFailure(r: *Roms, rom: []const u8, why: []const u8, stopped: bool) Alloca
     var it = std.mem.tokenizeScalar(u8, why, '\n');
     while (it.next()) |line| : (n += 1) {
         if (n > max_reason_lines) break;
-        lines[n] = if (std.mem.startsWith(u8, line, "temui: ")) line["temui: ".len..] else line;
+        lines[n] = if (std.mem.startsWith(u8, line, "remoo: ")) line["remoo: ".len..] else line;
     }
     if (stopped) {
         lines[n] = "No game is loaded.";

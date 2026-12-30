@@ -9,7 +9,7 @@ const wait = @import("../testing/wait.zig");
 
 const Step = pty.Step;
 const Run = pty.Run;
-const runTemui = pty.runTemui;
+const runRemoo = pty.runRemoo;
 const expectBetween = pty.expectBetween;
 const expectContains = pty.expectContains;
 
@@ -45,7 +45,7 @@ fn runPlayEnv(gpa: std.mem.Allocator, env: []const [:0]const u8, audio: bool, ex
     } else false;
     if (!names_config) try args.append(gpa, "--no-config");
     try args.appendSlice(gpa, extra);
-    return runTemui(gpa, .{ .args = args.items, .log_path = log_path, .env = env }, script);
+    return runRemoo(gpa, .{ .args = args.items, .log_path = log_path, .env = env }, script);
 }
 
 test "play runs the test core on a pty for --duration and exits cleanly; core stdout goes to the log" {
@@ -221,7 +221,7 @@ test "play: two Ctrl-Cs stop a session whose core is stuck in retro_run" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
     var r = try runPlay(gpa, &.{ "--duration", "15", "--option", testcore.hang_key ++ "=30" }, &.{
-        .{ .bytes = "\x03\x03", .log = "temui test core: hanging after 30 frames" },
+        .{ .bytes = "\x03\x03", .log = "remoo test core: hanging after 30 frames" },
     });
     defer r.deinit(gpa);
     try r.expectExit(1);
@@ -307,7 +307,7 @@ test "play: a key bound in the controls screen presses its button, persists in c
             .{ .bytes = "m", .out = "Press a key for controller 1 A" },
             .{ .bytes = "h\x1b", .log = "info(controls): retropad: controller 1 a bound to m" },
             .{ .bytes = "m", .log = "info(controls): controls closed: back to game_mode, game running" },
-            .{ .bytes = " ", .log = "temui test core: port 0 buttons 0x0100" },
+            .{ .bytes = " ", .log = "remoo test core: port 0 buttons 0x0100" },
             .{ .bytes = "q", .log = "info(input): menu opened" },
             .{ .bytes = "q", .log = "info(input): quit menu opened" },
         });
@@ -317,21 +317,21 @@ test "play: a key bound in the controls screen presses its button, persists in c
     }
     const saved = try tmp.dir.readFileAlloc(testing.io, "controls.lua", gpa, .limited(1 << 16));
     defer gpa.free(saved);
-    if (!std.mem.startsWith(u8, saved, "-- controls.lua: game controls remapped in temui's controls screen.")) {
+    if (!std.mem.startsWith(u8, saved, "-- controls.lua: game controls remapped in remoo's controls screen.")) {
         std.debug.print("controls.lua:\n{s}\n", .{saved});
         return error.TestUnexpectedResult;
     }
     {
         var r = try runPlay(gpa, &args, &.{
             .{ .bytes = "m" },
-            .{ .bytes = " ", .log = "temui test core: port 0 buttons 0x0100" },
+            .{ .bytes = " ", .log = "remoo test core: port 0 buttons 0x0100" },
             .{ .bytes = "c", .log = "info(input): menu opened" },
             .{ .bytes = "a", .log = "info(controls): controls opened at retropad" },
             .{ .bytes = "Ljjjj\r", .log = "info(controls): retropad: controller 2 added" },
             .{ .bytes = "n", .out = "Press a key for controller 2 A" },
             .{ .bytes = "h\x1b", .log = "info(controls): retropad: controller 2 a bound to n" },
             .{ .bytes = "n", .log = "info(controls): controls closed: back to game_mode, game running" },
-            .{ .bytes = " ", .log = "temui test core: port 1 buttons 0x0100" },
+            .{ .bytes = " ", .log = "remoo test core: port 1 buttons 0x0100" },
             .{ .bytes = "q", .log = "info(input): menu opened" },
             .{ .bytes = "q", .log = "info(input): quit menu opened" },
         });
@@ -446,7 +446,7 @@ test "play: a draw that fails because the terminal is gone, before any SIGHUP, s
     var sd: SavesDir = try .init(gpa);
     defer sd.deinit(gpa);
     var r = try runPlay(gpa, &.{ "--saves.dir", sd.path, "--option", testcore.stall_key ++ "=30" }, &.{
-        .{ .bytes = "", .log = "temui test core: stalling after 30 frames", .hangup = .without_sighup },
+        .{ .bytes = "", .log = "remoo test core: stalling after 30 frames", .hangup = .without_sighup },
     });
     defer r.deinit(gpa);
     try sd.expectSaved(&r);
@@ -458,7 +458,7 @@ test "play: SIGTERM with a core stuck in retro_run still ends, by the fallback" 
     var sd: SavesDir = try .init(gpa);
     defer sd.deinit(gpa);
     var r = try runPlay(gpa, &.{ "--saves.dir", sd.path, "--option", testcore.hang_key ++ "=30" }, &.{
-        .{ .bytes = "", .log = "temui test core: hanging after 30 frames", .signal = .TERM },
+        .{ .bytes = "", .log = "remoo test core: hanging after 30 frames", .signal = .TERM },
     });
     defer r.deinit(gpa);
     try expectKilledBy(&r, .TERM);
@@ -600,7 +600,7 @@ test "play: an instance that ls lists and commands drive, also behind the contro
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
+    const env = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(env);
     var r = try runPlayEnv(gpa, &.{env}, false, &.{ "--saves.dir", sd.path, "--keyboard", "legacy" }, &.{
         .{ .bytes = "", .log = "info(play): stats: ", .act = act(&in, listedAndPaused) },
@@ -688,7 +688,7 @@ test "play: the sync menu drives play and two detached runs, each from its own s
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
+    const env = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(env);
     var err: std.Io.Writer.Allocating = .init(gpa);
     defer err.deinit();
@@ -727,7 +727,7 @@ test "play: kill quits as the player would" {
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
+    const env = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(env);
     var r = try runPlayEnv(gpa, &.{env}, false, &.{ "--saves.dir", sd.path }, &.{
         .{ .bytes = "", .log = "info(play): stats: ", .act = act(&in, killed) },
@@ -743,10 +743,10 @@ test "play: kill quits as the player would" {
 test "play: without a usable runtime directory it says why and exits 1" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
-    var r = try runPlayEnv(gpa, &.{"TEMUI_RUNTIME_DIR=not/absolute"}, false, &.{ "--duration", "1.5" }, &.{});
+    var r = try runPlayEnv(gpa, &.{"REMOO_RUNTIME_DIR=not/absolute"}, false, &.{ "--duration", "1.5" }, &.{});
     defer r.deinit(gpa);
     try r.expectExit(1);
-    try expectContains(r.out.items, "temui: TEMUI_RUNTIME_DIR must be an absolute path");
+    try expectContains(r.out.items, "remoo: REMOO_RUNTIME_DIR must be an absolute path");
     try testing.expect(std.mem.find(u8, r.out.items, "\x1b[?1049h") == null);
 }
 
@@ -759,7 +759,7 @@ test "play: a core that crashes leaves the terminal restored and the session's l
     const leave = try r.leaveAt();
     try expectBetween(r.out.items, leave, r.out.items.len, " is gone: it crashed, or was killed; its log: ");
     try expectBetween(r.out.items, leave, r.out.items.len, "play.log.session");
-    try expectContains(r.log_text, "temui test core: crashing after 30 frames");
+    try expectContains(r.log_text, "remoo test core: crashing after 30 frames");
 }
 
 test "play: a session that can't start says why once the terminal is restored" {
@@ -768,7 +768,7 @@ test "play: a session that can't start says why once the terminal is restored" {
     var r = try runPlay(gpa, &.{ "--state", "7" }, &.{});
     defer r.deinit(gpa);
     try r.expectExit(1);
-    const said = std.mem.find(u8, r.out.items, "temui: ") orelse return error.NoReason;
+    const said = std.mem.find(u8, r.out.items, "remoo: ") orelse return error.NoReason;
     if (r.leaveAt()) |leave| try testing.expect(leave < said) else |_| {}
 }
 
@@ -778,7 +778,7 @@ test "play: a client that is killed leaves its session running, without the term
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
-    const env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{in.path}, 0);
+    const env = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(env);
     var r = try runPlayEnv(gpa, &.{env}, false, &.{}, &.{
         .{ .bytes = "", .log = "info(play): stats: ", .signal = .KILL },
@@ -789,14 +789,14 @@ test "play: a client that is killed leaves its session running, without the term
     try in.expectCommand(&.{"info"}, 0, "frame ");
 }
 
-test "play: $TEMUI_PERSIST is for run; play leaves the directory alone" {
+test "play: $REMOO_PERSIST is for run; play leaves the directory alone" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = testing.allocator;
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", gpa);
     defer gpa.free(dir);
-    const env = try gpa.printSentinel("TEMUI_PERSIST={s}", .{dir}, 0);
+    const env = try gpa.printSentinel("REMOO_PERSIST={s}", .{dir}, 0);
     defer gpa.free(env);
     var r = try runPlayEnv(gpa, &.{env}, false, &.{ "--duration", "0.5" }, &.{});
     defer r.deinit(gpa);
@@ -817,7 +817,7 @@ fn runRun(gpa: std.mem.Allocator, sd: *const SavesDir, extra: []const [:0]const 
     defer args.deinit(gpa);
     try args.appendSlice(gpa, &.{ "run", "--headless", "--rom", rom, "--core", core, "--frames", "1", "--log-file", log_path, "--no-config", "--saves.dir", sd.path });
     try args.appendSlice(gpa, extra);
-    return runTemui(gpa, .{ .args = args.items, .log_path = log_path }, &.{});
+    return runRemoo(gpa, .{ .args = args.items, .log_path = log_path }, &.{});
 }
 
 test "--state: a bad value exits 2, a missing state 1, before the terminal; a refused one 1, after restoring it" {
@@ -832,9 +832,9 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
     for ([_]struct { []const [:0]const u8, u8, []const u8 }{
         .{ &.{ "--state", "saves/a.state" }, 2, "'saves/a.state' is a relative path; use an absolute path or a state name" },
         .{ &.{ "--state", "~/a.state" }, 2, "'~/a.state' is a relative path (no home directory for ~)" },
-        .{ &.{ "--state", "3" }, 1, "temui: slot 3 is empty (no " },
-        .{ &.{ "--state", "boss" }, 1, "temui: no state named 'boss' (no " },
-        .{ &.{ "--state", bad }, 1, "bad.state: not a temui save state" },
+        .{ &.{ "--state", "3" }, 1, "remoo: slot 3 is empty (no " },
+        .{ &.{ "--state", "boss" }, 1, "remoo: no state named 'boss' (no " },
+        .{ &.{ "--state", bad }, 1, "bad.state: not a remoo save state" },
     }) |case| {
         var r = try runRun(gpa, &sd, case[0]);
         defer r.deinit(gpa);
@@ -851,7 +851,7 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
         var r = try runPlay(gpa, &.{ "--saves.dir", sd.path, "--state", "quick" }, &.{});
         defer r.deinit(gpa);
         try r.expectExit(1);
-        try expectContains(r.out.items, "temui: no quick save (no ");
+        try expectContains(r.out.items, "remoo: no quick save (no ");
         try testing.expect(std.mem.findScalar(u8, r.out.items, 0x1b) == null);
     }
     {
@@ -859,7 +859,7 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
         defer r.deinit(gpa);
         try r.expectExit(1);
         const leave = try r.leaveAt();
-        try expectContains(r.out.items[leave..], "bad.state: not a temui save state");
+        try expectContains(r.out.items[leave..], "bad.state: not a remoo save state");
         try testing.expect(!sd.exists(resume_file));
     }
 }
@@ -874,7 +874,7 @@ const Beside = struct {
         errdefer b.in.deinit();
         b.sd = try .init(gpa);
         errdefer b.sd.deinit(gpa);
-        b.env = try gpa.printSentinel("TEMUI_RUNTIME_DIR={s}", .{b.in.path}, 0);
+        b.env = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{b.in.path}, 0);
     }
 
     fn deinit(b: *Beside, gpa: std.mem.Allocator) void {
@@ -929,7 +929,7 @@ const Beside = struct {
         const b: *const Beside = @ptrCast(@alignCast(ctx));
         const d: wait.Deadline = .start(testing.io, "automatic saving to be on again");
         while (true) : (try d.tick()) {
-            const log_text = try b.in.tmp.dir.readFileAlloc(testing.io, "temui.log", testing.allocator, .limited(4 << 20));
+            const log_text = try b.in.tmp.dir.readFileAlloc(testing.io, "remoo.log", testing.allocator, .limited(4 << 20));
             defer testing.allocator.free(log_text);
             if (std.mem.find(u8, log_text, "automatic saving is on again, after a save by hand") != null) return;
         }

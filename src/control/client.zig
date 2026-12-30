@@ -34,7 +34,7 @@ pub const Conn = struct {
         errdefer c.close();
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
-        const reply = try c.request(arena.allocator(), .{ .hello = .{ .protocol = proto.version, .client = "temui" } });
+        const reply = try c.request(arena.allocator(), .{ .hello = .{ .protocol = proto.version, .client = "remoo" } });
         switch (reply.outcome) {
             .ok => return c,
             .failed => |f| {
@@ -246,7 +246,7 @@ const Server = @import("Server.zig");
 const logs = @import("../testing/logs.zig");
 const wait = @import("../testing/wait.zig");
 const rom = @import("test_options").testcore_rom;
-const temui_log = @import("../log.zig");
+const remoo_log = @import("../log.zig");
 
 fn listAll(in: *const Instances, timeout: Io.Duration) !Listing {
     var dir = try Io.Dir.cwd().openDir(testing.io, in.path, .{ .iterate = true });
@@ -279,10 +279,10 @@ pub const Fake = struct {
         errdefer if (f.listener) |l| sock.close(l);
         try f.claim.publish(testing.allocator, .{
             .id = &f.claim.id,
-            .pid = temui_log.pid(),
+            .pid = remoo_log.pid(),
             .kind = .run,
             .protocol = o.protocol,
-            .temui = "0.0.0",
+            .remoo = "0.0.0",
             .rom = "/a.rom",
             .core = "c",
             .started = 1,
@@ -342,7 +342,7 @@ test "spawn passes on why the run failed" {
     var err: Io.Writer.Allocating = .init(testing.allocator);
     defer err.deinit();
     try testing.expectEqual(detach.Started{ .failed = 1 }, try in.detached(&.{ "--rom", "gone.rom" }, &err.writer));
-    try testing.expectStringStartsWith(err.written(), "temui: ");
+    try testing.expectStringStartsWith(err.written(), "remoo: ");
     try testing.expect(std.mem.find(u8, err.written(), "gone.rom") != null);
 }
 
@@ -392,7 +392,7 @@ test "list: running, paused, busy and foreign instances" {
         .pid = 0,
         .kind = .run,
         .protocol = proto.version + 1,
-        .temui = "",
+        .remoo = "",
         .rom = "",
         .core = "",
         .started = 0,

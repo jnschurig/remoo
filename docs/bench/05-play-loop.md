@@ -7,7 +7,7 @@ Roadmap item [05](../roadmap/05-play-loop.md). Decisions: [D5](../decisions.md#d
 - **Pacing is exact.** Over 300 s at 1× with the test core, both terminals ran **18000 frames in 300.0 s** (60.00 fps emulated and presented). The per-second rate stayed between 60.0 and 60.9 in all 300 one-second samples, and the schedule never re-based. (A 1-s window can catch a 61st frame, so 60.9 is sampling, not drift.)
 - **Emulation and presentation are decoupled.** At 4× the emulated rate is 240.0 fps and at `max` about 10,700–11,000 fps. Meanwhile the presented rate stays at 60.0, or 30.0 with `--present-fps 30`, within ±0.12.
 - **Pause, step, resize and signals behave as specified** in both terminals. The overlay's background is solid over the kitty image in both, so the default z-index (`-1073741825`) is kept, with no per-terminal fallback.
-- **Three problems were found and fixed during this step.** Under `max`, slow presents starved emulation. Encode time wasn't visible. And `temui` hung when stdin was `/dev/tty` on macOS. See [Findings](#findings).
+- **Three problems were found and fixed during this step.** Under `max`, slow presents starved emulation. Encode time wasn't visible. And `remoo` hung when stdin was `/dev/tty` on macOS. See [Findings](#findings).
 
 ## Method
 
@@ -70,6 +70,6 @@ snes9x `printf`s its memory map while loading. With Super Metroid (LoROM, Ghostt
 
 1. **`max` collapsed when presents were slow.** In Rex, with a Debug build, compressing Secret of Mana frames (about 34 KB each) took about one present period. Every present was then overdue, and the engine's time per loop fell to its 1 ms minimum, so `max` ran at about 60 fps. **Fix:** `play.engineBudget` now gives the engine at least as long as the last present took, capped at 20 ms. Same Debug build and zlib on a 121×65 pty: about 500 fps (was about 60). ReleaseFast: about 2,700–3,100 fps.
 2. **Encode time was invisible.** `wr` measured only the write to the terminal, which hid the zlib cost. The overlay and log now show `enc … ms/s` (`Stats.encoded`) as well.
-3. **`temui play </dev/tty` hung on macOS.** macOS reports `POLLNVAL` immediately for `poll()` on `/dev/tty`, and the following `read` blocked in detection. **Fix:** detection checks the input with `session.pollable` first, and `play` exits 1 with an explicit message. The wait layer also treats `POLLNVAL` as an error. A normal launch, where stdin is the terminal itself, was never affected.
+3. **`remoo play </dev/tty` hung on macOS.** macOS reports `POLLNVAL` immediately for `poll()` on `/dev/tty`, and the following `read` blocked in detection. **Fix:** detection checks the input with `session.pollable` first, and `play` exits 1 with an explicit message. The wait layer also treats `POLLNVAL` as an error. A normal launch, where stdin is the terminal itself, was never affected.
 
 **Not a defect, noted:** at 1× in Rex, `enc` reads 100–120 ms/s (about 1.8 ms per frame), but only about 0.5 ms per frame at `max` with the same scene. The likely cause is CPU frequency scaling: at 1× the process is mostly idle and runs on slow clocks. It agrees with item 04's 0.6 ms/frame (measured under load).

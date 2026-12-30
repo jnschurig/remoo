@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const temui = @import("temui");
+const remoo = @import("remoo");
 const bench_options = @import("bench_options");
 const testcore = @import("testcore_spec");
 
@@ -23,7 +23,7 @@ pub const Audio = enum { both, on, off };
 
 pub const Options = struct {
     through: Through = .play,
-    temui: ?[:0]const u8 = null,
+    remoo: ?[:0]const u8 = null,
     rounds: u32 = 5,
     presses: u32 = 100,
     audio: Audio = .both,
@@ -88,14 +88,14 @@ const Scanner = struct {
 
 pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer) !void {
     if (builtin.os.tag == .windows) return error.Unsupported;
-    const exe = try Io.Dir.cwd().realPathFileAlloc(io, o.temui orelse bench_options.temui_exe, gpa);
+    const exe = try Io.Dir.cwd().realPathFileAlloc(io, o.remoo orelse bench_options.remoo_exe, gpa);
     defer gpa.free(exe);
-    const root = try gpa.print("{s}/temui-bench-{d}", .{ temui.term.kitty_objects.defaultTmpDir(), temui.log.pid() });
+    const root = try gpa.print("{s}/remoo-bench-{d}", .{ remoo.term.kitty_objects.defaultTmpDir(), remoo.log.pid() });
     defer gpa.free(root);
     try Io.Dir.cwd().createDirPath(io, root);
     defer Io.Dir.cwd().deleteTree(io, root) catch |err| std.log.warn("cannot remove {s}: {t}", .{ root, err });
 
-    try out.print("temui-bench delay ({s}): key press to drawn frame through '{t}', test core at {d} fps, ascii on a pty, {d} rounds of {d} presses\n\n", .{
+    try out.print("remoo-bench delay ({s}): key press to drawn frame through '{t}', test core at {d} fps, ascii on a pty, {d} rounds of {d} presses\n\n", .{
         bench_options.optimize, o.through, testcore.fps, o.rounds, o.presses,
     });
     try out.print("{s:<10} {s:>8} {s:>8} {s:>8} {s:>8}   {s}\n", .{ "ms", "min", "median", "p95", "max", "medians of the rounds" });
@@ -255,7 +255,7 @@ const SoundLog = struct {
 };
 
 fn measure(gpa: Allocator, io: Io, t: Target, out: []i96, sound: *SoundLog) !bool {
-    const log_path = try gpa.printSentinel("{s}/temui.log", .{t.root}, 0);
+    const log_path = try gpa.printSentinel("{s}/remoo.log", .{t.root}, 0);
     defer gpa.free(log_path);
     Io.Dir.cwd().deleteFile(io, log_path) catch |err| if (err != error.FileNotFound) return err;
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
@@ -286,10 +286,10 @@ const Session = struct {
     fn start(arena: Allocator, io: Io, t: Target) !Session {
         const environ = try arena.create(std.process.Environ.Map);
         environ.* = .init(arena);
-        try environ.put("TEMUI_RUNTIME_DIR", try arena.print("{s}/r", .{t.root}));
+        try environ.put("REMOO_RUNTIME_DIR", try arena.print("{s}/r", .{t.root}));
         var s: Session = .{ .arena = arena, .io = io, .t = t, .environ = environ, .id = "" };
         const log_path = try arena.print("{s}/session.log", .{t.root});
-        const out = try s.temui(&.{
+        const out = try s.remoo(&.{
             "run",    "--headless",               "--detach",                  "--playable",                 "--no-config",
             "--rom",  bench_options.testcore_rom, "--core",                    bench_options.test_core_path, "--log-file",
             log_path, "--option",                 testcore.flash_key ++ "=on", "--option",                   testcore.tone_key ++ "=off",
@@ -299,17 +299,17 @@ const Session = struct {
     }
 
     fn end(s: *const Session) void {
-        _ = s.temui(&.{ "kill", s.id, "--force" }) catch |err| std.log.warn("cannot end session {s}: {t}", .{ s.id, err });
+        _ = s.remoo(&.{ "kill", s.id, "--force" }) catch |err| std.log.warn("cannot end session {s}: {t}", .{ s.id, err });
     }
 
-    fn temui(s: *const Session, args: []const []const u8) ![]const u8 {
+    fn remoo(s: *const Session, args: []const []const u8) ![]const u8 {
         const r = try std.process.run(s.arena, s.io, .{
             .argv = try std.mem.concat(s.arena, []const u8, &.{ &.{s.t.exe}, args }),
             .environ_map = s.environ,
         });
         if (r.term == .exited and r.term.exited == 0) return r.stdout;
-        std.log.err("temui {s} failed: {s}", .{ args[0], r.stderr });
-        return error.TemuiFailed;
+        std.log.err("remoo {s} failed: {s}", .{ args[0], r.stderr });
+        return error.RemooFailed;
     }
 };
 
@@ -386,7 +386,7 @@ const Pty = struct {
         const envp = [_:null]?[*:0]const u8{
             "TERM=xterm-256color",
             "COLORTERM=truecolor",
-            (try arena.printSentinel("TEMUI_RUNTIME_DIR={s}/r", .{t.root}, 0)).ptr,
+            (try arena.printSentinel("REMOO_RUNTIME_DIR={s}/r", .{t.root}, 0)).ptr,
         };
 
         const master = libc.posix_openpt(@bitCast(@as(u32, @bitCast(c.O{ .ACCMODE = .RDWR, .NOCTTY = true }))));
@@ -418,7 +418,7 @@ const Pty = struct {
         var status: c_int = 0;
         while (c.waitpid(p.pid, &status, c.W.NOHANG) == 0) {
             if (p.now() > give_up) {
-                std.log.warn("temui didn't end on SIGTERM; killing it", .{});
+                std.log.warn("remoo didn't end on SIGTERM; killing it", .{});
                 _ = c.kill(p.pid, .KILL);
                 _ = c.waitpid(p.pid, &status, 0);
                 break;

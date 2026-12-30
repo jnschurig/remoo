@@ -9,12 +9,12 @@ pub const Name = struct {
     pid: u32,
     seq: u32 = 0,
 
-    pub const max_len = "temui-".len + "YYYYMMDDTHHMMSSZ".len + "-".len + 10 + ".".len + 10 + ".log".len;
+    pub const max_len = "remoo-".len + "YYYYMMDDTHHMMSSZ".len + "-".len + 10 + ".".len + 10 + ".log".len;
 
     pub fn format(n: Name, buf: *[max_len]u8) []const u8 {
         const t = time.utcParts(n.start);
         var w: Io.Writer = .fixed(buf);
-        w.print("temui-{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}{d:0>2}Z-{d}", .{
+        w.print("remoo-{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}{d:0>2}Z-{d}", .{
             t.year, t.month, t.day, t.hour, t.minute, t.second, n.pid,
         }) catch unreachable;
         if (n.seq != 0) w.print(".{d}", .{n.seq}) catch unreachable;
@@ -23,7 +23,7 @@ pub const Name = struct {
     }
 
     pub fn parse(filename: []const u8) ?Name {
-        const prefix = "temui-";
+        const prefix = "remoo-";
         const suffix = ".log";
         if (filename.len > max_len) return null;
         if (!std.mem.startsWith(u8, filename, prefix) or !std.mem.endsWith(u8, filename, suffix)) return null;
@@ -186,10 +186,10 @@ test "newestOf: a process's latest file, none of another's" {
 }
 
 test "format" {
-    try expectFormat("temui-20261123T224546Z-12345.log", .{ .start = t0, .pid = 12345 });
-    try expectFormat("temui-20261123T224546Z-12345.1.log", .{ .start = t0, .pid = 12345, .seq = 1 });
-    try expectFormat("temui-19700101T000000Z-1.log", .{ .start = 0, .pid = 1 });
-    try expectFormat("temui-20240229T235959Z-4294967295.4294967295.log", .{
+    try expectFormat("remoo-20261123T224546Z-12345.log", .{ .start = t0, .pid = 12345 });
+    try expectFormat("remoo-20261123T224546Z-12345.1.log", .{ .start = t0, .pid = 12345, .seq = 1 });
+    try expectFormat("remoo-19700101T000000Z-1.log", .{ .start = 0, .pid = 1 });
+    try expectFormat("remoo-20240229T235959Z-4294967295.4294967295.log", .{
         .start = 1709251199,
         .pid = std.math.maxInt(u32),
         .seq = std.math.maxInt(u32),
@@ -213,27 +213,27 @@ test "parse round-trips" {
 test "parse rejects other names" {
     const bad = [_][]const u8{
         "",
-        "temui.log",
+        "remoo.log",
         "notes.txt",
-        "temui-20261123T224546Z-12345.log.gz",
-        "temui-20261123T224546Z-12345.txt",
-        "xtemui-20261123T224546Z-12345.log",
-        "temui-20261123T224546Z-.log",
-        "temui-20261123T224546Z-12345..log",
-        "temui-20261123T224546Z-12345.0.log",
-        "temui-20261123T224546Z-012345.log",
-        "temui-20261123T224546Z-12345.01.log",
-        "temui-20261123T224546Z-4294967296.log",
-        "temui-20261123T224546-12345.log",
-        "temui-20261123224546Z-12345.log",
-        "temui-20261323T224546Z-12345.log",
-        "temui-20260230T224546Z-12345.log",
-        "temui-20250229T000000Z-1.log",
-        "temui-20261123T244546Z-12345.log",
-        "temui-19691231T235959Z-1.log",
-        "temui-2026112xT224546Z-12345.log",
-        "temui-20261123T224546Z-12a45.log",
-        "temui-20261123T224546Z-12345.1.2.log",
+        "remoo-20261123T224546Z-12345.log.gz",
+        "remoo-20261123T224546Z-12345.txt",
+        "xremoo-20261123T224546Z-12345.log",
+        "remoo-20261123T224546Z-.log",
+        "remoo-20261123T224546Z-12345..log",
+        "remoo-20261123T224546Z-12345.0.log",
+        "remoo-20261123T224546Z-012345.log",
+        "remoo-20261123T224546Z-12345.01.log",
+        "remoo-20261123T224546Z-4294967296.log",
+        "remoo-20261123T224546-12345.log",
+        "remoo-20261123224546Z-12345.log",
+        "remoo-20261323T224546Z-12345.log",
+        "remoo-20260230T224546Z-12345.log",
+        "remoo-20250229T000000Z-1.log",
+        "remoo-20261123T244546Z-12345.log",
+        "remoo-19691231T235959Z-1.log",
+        "remoo-2026112xT224546Z-12345.log",
+        "remoo-20261123T224546Z-12a45.log",
+        "remoo-20261123T224546Z-12345.1.2.log",
     };
     for (bad) |s| {
         if (Name.parse(s) != null) {
@@ -244,11 +244,11 @@ test "parse rejects other names" {
 }
 
 test "ordering by start, then pid, then seq" {
-    const a = Name.parse("temui-20261123T224546Z-12345.log").?;
-    const a2 = Name.parse("temui-20261123T224546Z-12345.2.log").?;
-    const a10 = Name.parse("temui-20261123T224546Z-12345.10.log").?;
-    const b = Name.parse("temui-20261123T224546Z-99.log").?;
-    const later = Name.parse("temui-20261123T224547Z-1.log").?;
+    const a = Name.parse("remoo-20261123T224546Z-12345.log").?;
+    const a2 = Name.parse("remoo-20261123T224546Z-12345.2.log").?;
+    const a10 = Name.parse("remoo-20261123T224546Z-12345.10.log").?;
+    const b = Name.parse("remoo-20261123T224546Z-99.log").?;
+    const later = Name.parse("remoo-20261123T224547Z-1.log").?;
     try testing.expect(Name.lessThan(a, a2));
     try testing.expect(Name.lessThan(a2, a10));
     try testing.expect(!Name.lessThan(a10, a2));
@@ -288,43 +288,43 @@ test "prune keeps the newest max_files" {
 test "prune enforces the byte limit" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
-    try makeFile(tmp.dir, "temui-20261123T224546Z-1.log", 40);
-    try makeFile(tmp.dir, "temui-20261123T224546Z-2.log", 10);
-    try makeFile(tmp.dir, "temui-20261123T224547Z-1.log", 50);
-    try makeFile(tmp.dir, "temui-20261123T224548Z-1.log", 30);
+    try makeFile(tmp.dir, "remoo-20261123T224546Z-1.log", 40);
+    try makeFile(tmp.dir, "remoo-20261123T224546Z-2.log", 10);
+    try makeFile(tmp.dir, "remoo-20261123T224547Z-1.log", 50);
+    try makeFile(tmp.dir, "remoo-20261123T224548Z-1.log", 30);
 
     const r = try prune(testing.allocator, testing.io, tmp.dir, .{ .max_files = 20, .max_bytes = 85 });
     try testing.expectEqual(PruneResult{ .deleted = 2 }, r);
-    try testing.expect(exists(tmp.dir, "temui-20261123T224548Z-1.log"));
-    try testing.expect(exists(tmp.dir, "temui-20261123T224547Z-1.log"));
-    try testing.expect(!exists(tmp.dir, "temui-20261123T224546Z-2.log"));
-    try testing.expect(!exists(tmp.dir, "temui-20261123T224546Z-1.log"));
+    try testing.expect(exists(tmp.dir, "remoo-20261123T224548Z-1.log"));
+    try testing.expect(exists(tmp.dir, "remoo-20261123T224547Z-1.log"));
+    try testing.expect(!exists(tmp.dir, "remoo-20261123T224546Z-2.log"));
+    try testing.expect(!exists(tmp.dir, "remoo-20261123T224546Z-1.log"));
 }
 
 test "prune leaves non-matching files alone" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
-    const others = [_][]const u8{ "notes.txt", "temui.log", "temui-20261123T224546Z-1.0.log", "temui-20200101T000000Z-1.log.gz" };
+    const others = [_][]const u8{ "notes.txt", "remoo.log", "remoo-20261123T224546Z-1.0.log", "remoo-20200101T000000Z-1.log.gz" };
     for (others) |o| try makeFile(tmp.dir, o, 1000);
-    try tmp.dir.createDirPath(testing.io, "temui-20200101T000000Z-9.log");
-    try makeFile(tmp.dir, "temui-20261123T224546Z-1.log", 1);
-    try makeFile(tmp.dir, "temui-20261123T224546Z-2.log", 1);
+    try tmp.dir.createDirPath(testing.io, "remoo-20200101T000000Z-9.log");
+    try makeFile(tmp.dir, "remoo-20261123T224546Z-1.log", 1);
+    try makeFile(tmp.dir, "remoo-20261123T224546Z-2.log", 1);
 
     const r = try prune(testing.allocator, testing.io, tmp.dir, .{ .max_files = 1, .max_bytes = 10 });
     try testing.expectEqual(PruneResult{ .deleted = 1 }, r);
     for (others) |o| try testing.expect(exists(tmp.dir, o));
-    try testing.expect(exists(tmp.dir, "temui-20200101T000000Z-9.log"));
-    try testing.expect(exists(tmp.dir, "temui-20261123T224546Z-2.log"));
+    try testing.expect(exists(tmp.dir, "remoo-20200101T000000Z-9.log"));
+    try testing.expect(exists(tmp.dir, "remoo-20261123T224546Z-2.log"));
 }
 
 test "prune skips files locked by another handle" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
-    try makeFile(tmp.dir, "temui-20261123T224546Z-1.log", 1);
-    try makeFile(tmp.dir, "temui-20261123T224546Z-2.log", 1);
-    try makeFile(tmp.dir, "temui-20261123T224547Z-1.log", 1);
+    try makeFile(tmp.dir, "remoo-20261123T224546Z-1.log", 1);
+    try makeFile(tmp.dir, "remoo-20261123T224546Z-2.log", 1);
+    try makeFile(tmp.dir, "remoo-20261123T224547Z-1.log", 1);
 
-    const held = try tmp.dir.openFile(testing.io, "temui-20261123T224546Z-1.log", .{
+    const held = try tmp.dir.openFile(testing.io, "remoo-20261123T224546Z-1.log", .{
         .mode = .read_write,
         .lock = .exclusive,
         .lock_nonblocking = true,
@@ -333,9 +333,9 @@ test "prune skips files locked by another handle" {
 
     const r = try prune(testing.allocator, testing.io, tmp.dir, .{ .max_files = 1, .max_bytes = 10 });
     try testing.expectEqual(PruneResult{ .deleted = 1, .skipped = 1 }, r);
-    try testing.expect(exists(tmp.dir, "temui-20261123T224546Z-1.log"));
-    try testing.expect(!exists(tmp.dir, "temui-20261123T224546Z-2.log"));
-    try testing.expect(exists(tmp.dir, "temui-20261123T224547Z-1.log"));
+    try testing.expect(exists(tmp.dir, "remoo-20261123T224546Z-1.log"));
+    try testing.expect(!exists(tmp.dir, "remoo-20261123T224546Z-2.log"));
+    try testing.expect(exists(tmp.dir, "remoo-20261123T224547Z-1.log"));
 }
 
 test "prune on an empty directory" {

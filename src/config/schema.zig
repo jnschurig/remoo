@@ -97,7 +97,7 @@ pub const keys = [_]Key{
         .expected = "a path",
         .apply = applyRomsDir,
     },
-    boolKey("roms.open_last", "Bare temui opens the last ROM played"),
+    boolKey("roms.open_last", "Bare remoo opens the last ROM played"),
     .{
         .path = "input.leader",
         .doc = "Opens the menu; always wins over other bindings",
@@ -179,7 +179,7 @@ pub const keys = [_]Key{
     enumKey("log.level", std.log.Level, "The log file's level", true),
     .{
         .path = "cores.buildbot_url",
-        .doc = "Where cores are downloaded from; nil: the libretro nightly buildbot. TEMUI_BUILDBOT_URL wins",
+        .doc = "Where cores are downloaded from; nil: the libretro nightly buildbot. REMOO_BUILDBOT_URL wins",
         .expected = "a URL (" ++ Fetcher.url_rule ++ ")",
         .all_commands = true,
         .apply = applyBuildbotUrl,

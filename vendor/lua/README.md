@@ -1,7 +1,7 @@
 # Lua (vendored)
 
 The config language (D11): `config.lua` is a Lua chunk that returns a table.
-`src/config/lua_shim.c` exposes the one call temui makes (run a chunk, walk
+`src/config/lua_shim.c` exposes the one call remoo makes (run a chunk, walk
 the value it returns), so Zig never calls the Lua API and a Lua error never
 `longjmp`s past a Zig frame. See `src/config/lua.zig`.
 
@@ -35,7 +35,7 @@ Lua files from the config directory only.
 
 ## Measured
 
-Linking Lua adds 450,352 bytes to temui (macOS aarch64, ReleaseSafe:
+Linking Lua adds 450,352 bytes to remoo (macOS aarch64, ReleaseSafe:
 2,220,056 → 2,670,408 bytes, measured 2026-12-05).
 
 ## Updating

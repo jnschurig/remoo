@@ -53,8 +53,8 @@ jobs:
         if: matrix.target != 'windows-aarch64'
         run: |
           set -euo pipefail
-          zig-out/bin/temui core install snes
-          zig-out/bin/temui core list | tee "$RUNNER_TEMP/list.txt"
+          zig-out/bin/remoo core install snes
+          zig-out/bin/remoo core list | tee "$RUNNER_TEMP/list.txt"
           grep -Eq '^snes9x .* ok$' "$RUNNER_TEMP/list.txt" \
             || { echo "::error::snes9x is not listed as ok"; exit 1; }
 
@@ -63,7 +63,7 @@ jobs:
         run: |
           set -uo pipefail
           code=0
-          zig-out/bin/temui core install snes 2> "$RUNNER_TEMP/err.txt" || code=$?
+          zig-out/bin/remoo core install snes 2> "$RUNNER_TEMP/err.txt" || code=$?
           cat "$RUNNER_TEMP/err.txt"
           [ "$code" -eq 1 ] || { echo "::error::expected exit 1, got $code"; exit 1; }
           grep -q 'publishes no cores for windows-aarch64; download an ARM64 core yourself and pass --core <path>' "$RUNNER_TEMP/err.txt" \
@@ -75,8 +75,8 @@ jobs:
         with:
           name: network-log-${{ matrix.target }}
           path: |
-            ~/.local/state/temui/logs/
-            ~/Library/Logs/temui/
-            ~/AppData/Local/temui/logs/
+            ~/.local/state/remoo/logs/
+            ~/Library/Logs/remoo/
+            ~/AppData/Local/remoo/logs/
           retention-days: 14
           if-no-files-found: ignore

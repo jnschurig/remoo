@@ -4,8 +4,8 @@ cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 1
 TAG=${1:?usage: verify.sh TAG (e.g. ghostty or rex)}
 L=$PWD/.local/play-logs/$TAG
 mkdir -p "$L"
-BIN=$PWD/zig-out/bin/temui
-CORE=$PWD/zig-out/lib/temui_test_libretro.dylib
+BIN=$PWD/zig-out/bin/remoo
+CORE=$PWD/zig-out/lib/remoo_test_libretro.dylib
 ROM=$PWD/testdata/testcore.rom
 R=$L/results.txt
 FROM=${2:-speed}
@@ -33,7 +33,7 @@ run() {
 ttystate() { stty -a </dev/tty | tr ' ' '\n' | grep -E '^-?(icanon|echo|isig)$' | tr '\n' ' '; }
 
 if [ "$FROM" = speed ]; then
-  banner "temui $TAG: speed runs (8 s each)"
+  banner "remoo $TAG: speed runs (8 s each)"
   run speed-4x --overlay --speed 4 --duration 8
   run speed-max --overlay --speed max --duration 8
   run speed-4x-p30 --overlay --speed 4 --present-fps 30 --duration 8

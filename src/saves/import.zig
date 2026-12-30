@@ -37,7 +37,7 @@ fn copy(io: Io, arena: Allocator, c: *const cli.SavesCmd, save_dir: ?[]const u8,
     const srm_name = r.sramName(&nb);
     const src = c.srm orelse try Io.Dir.path.join(arena, &.{ Io.Dir.path.dirname(rom) orelse ".", srm_name });
     const bytes = cwd.readFileAlloc(io, src, arena, .limited(Sram.max_file)) catch |e| switch (e) {
-        error.FileNotFound => return log_mod.report(.saves, err, "no SRAM file at {s}{s}", .{ src, if (c.srm == null) " (name one: temui saves import <rom> <srm>)" else "" }),
+        error.FileNotFound => return log_mod.report(.saves, err, "no SRAM file at {s}{s}", .{ src, if (c.srm == null) " (name one: remoo saves import <rom> <srm>)" else "" }),
         error.StreamTooLong => return log_mod.report(.saves, err, "{s} is over {d} MiB: not an SRAM file", .{ src, Sram.max_file >> 20 }),
         else => return log_mod.report(.saves, err, "cannot read {s}: {s}", .{ src, why(e) }),
     };
@@ -57,7 +57,7 @@ fn copy(io: Io, arena: Allocator, c: *const cli.SavesCmd, save_dir: ?[]const u8,
         return log_mod.report(.saves, err, "cannot use the save directory {s}: {s}", .{ Io.Dir.path.dirname(target).?, why(e) });
     defer sdir.close(io);
 
-    try err.print("temui: warning: from now on temui reads and writes this game's save at\n  {s}\nnot {s}\n", .{ target, src });
+    try err.print("remoo: warning: from now on remoo reads and writes this game's save at\n  {s}\nnot {s}\n", .{ target, src });
 
     const exists = if (sdir.statFile(io, srm_name, .{})) |_| true else |e| switch (e) {
         error.FileNotFound => false,
@@ -166,7 +166,7 @@ test "import copies the .srm beside the ROM, with a warning naming the new place
     try testing.expectEqualStrings("sram-1", try f.read("data/saves/snes/Game.srm"));
     try testing.expectError(error.FileNotFound, f.tmp.dir.statFile(testing.io, "data/saves/snes/Game.srm.bak", .{}));
     const target = try f.path("data/saves/snes/Game.srm");
-    try f.expectErr(try f.arena.allocator().print("temui: warning: from now on temui reads and writes this game's save at\n  {s}\nnot {s}\n", .{ target, try f.path("roms/Game.srm") }));
+    try f.expectErr(try f.arena.allocator().print("remoo: warning: from now on remoo reads and writes this game's save at\n  {s}\nnot {s}\n", .{ target, try f.path("roms/Game.srm") }));
     try testing.expect(std.mem.startsWith(u8, f.out.written(), "imported "));
     try testing.expectEqualStrings("sram-1", try f.read("roms/Game.srm"));
 }
@@ -196,7 +196,7 @@ test "an existing save is replaced with --force or a yes, and kept as .srm.bak" 
     asked = null;
     try testing.expectEqual(1, try f.cmd(&.{ "saves", "import", rom }, try f.dataDir(), no));
     try testing.expectEqualStrings("A save already exists there. Replace it? It is kept as Game.srm.bak first. [y/N] ", asked.?);
-    try f.expectErr("temui: nothing copied\n");
+    try f.expectErr("remoo: nothing copied\n");
     try testing.expectEqualStrings("old", try f.read("data/saves/nes/Game.srm"));
     try testing.expectError(error.FileNotFound, f.tmp.dir.statFile(testing.io, "data/saves/nes/Game.srm.bak", .{}));
 
@@ -224,7 +224,7 @@ test "import errors exit 1 with a message" {
 
     try testing.expectEqual(1, try f.cmd(&.{ "saves", "import", try f.argZ("roms/Game.gb") }, data, null));
     try f.expectErr("no SRAM file at ");
-    try f.expectErr("(name one: temui saves import <rom> <srm>)");
+    try f.expectErr("(name one: remoo saves import <rom> <srm>)");
     try testing.expectEqual(1, try f.cmd(&.{ "saves", "import", try f.argZ("roms/Game.gb"), try f.argZ("nope.srm") }, data, null));
     try f.expectErr("no SRAM file at ");
     try testing.expect(std.mem.find(u8, f.err.written(), "name one") == null);
