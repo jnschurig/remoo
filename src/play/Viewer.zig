@@ -149,6 +149,7 @@ status_len: usize = 0,
 status_stale: bool = true,
 next_status_ns: i96 = 0,
 drawn: ?Layers = null,
+image: ?Rect = null,
 menu_text: [Modes.max_menu_items][menu_line_len]u8 = undefined,
 menu_lines: [Modes.max_menu_items + 1][]const u8,
 menu_header: [menu_header_len]u8 = undefined,
@@ -308,6 +309,7 @@ pub fn resize(v: *Viewer, ws: ?caps.WinSize, stats: *Stats) !void {
     }
     v.renderer.resize(v.cell_px, v.cell_px_known);
     v.drawn = null;
+    v.image = null;
     v.status_stale = true;
     v.next_status_ns = 0;
     v.force = true;
@@ -319,10 +321,10 @@ fn place(v: *Viewer, src: Source, image: Rect) Layers {
     var l: Layers = .{};
     if (view.menu != null) {
         const m = v.menuLines(view, src);
-        if (boxes.layout(m.lines, .bottom, image)) |r| l.menu = .init(r, m.lines, m.faint);
+        if (boxes.layoutOver(m.lines, .bottom, image, v.rect)) |r| l.menu = .init(r, m.lines, m.faint);
     }
     if (view.box) |b| {
-        if (boxes.layout(b.lines, .center, image)) |r| l.box = .init(r, b.lines, .empty) else l.overflow = b.lines;
+        if (boxes.layoutOver(b.lines, .center, image, v.rect)) |r| l.box = .init(r, b.lines, .empty) else l.overflow = b.lines;
     }
     if (view.palette) |p| if (v.status_row) |row| {
         if (p.place(.{ .cols = v.window_cols, .rows = row - 1 })) |r| l.palette = .{ .rect = r, .version = p.version };
@@ -334,10 +336,11 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
     const new_frame = src.seq != v.presented_seq;
     const dim_wanted = src.view.mode == .tui and !src.view.watching;
     const dim_changed = if (v.dimmed) |d| d != dim_wanted else false;
-    var present = new_frame or v.force or dim_changed;
     const image = v.renderer.fitted(src.frame, v.rect, src.aspect);
+    const image_moved = if (v.image) |i| !std.meta.eql(i, image) else true;
+    var present = new_frame or v.force or dim_changed or image_moved;
     const want = v.place(src, image);
-    const layers_changed = if (v.drawn) |d| !d.eql(want) else true;
+    const layers_changed = image_moved or (if (v.drawn) |d| !d.eql(want) else true);
     const status_due = v.status_row != null and (layers_changed or v.status_stale or now >= v.next_status_ns);
     if (!present and !layers_changed and !status_due) return;
 
@@ -349,12 +352,9 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
         var old_buf: [Layers.max]Rect = undefined;
         const old_rects = d.rects(&old_buf);
         if (!rectsEql(old_rects, want_rects)) {
-            if (v.renderer.backend() == .kitty) {
-                for (old_rects) |r| try sgr.clearRect(w, r);
-            } else {
-                if (d.palette) |p| try sgr.clearRect(w, p.rect);
-                present = true;
-            }
+            const kitty = v.renderer.backend() == .kitty;
+            for (old_rects) |r| if (kitty or !within(r, image)) try sgr.clearRect(w, r);
+            if (!kitty) present = true;
         }
     };
 
@@ -369,6 +369,7 @@ pub fn update(v: *Viewer, src: Source, stats: *Stats, now: i96) !void {
             .drawn => {
                 v.retry_at = null;
                 v.dimmed = dim_wanted;
+                v.image = image;
                 if (!image.isEmpty()) {
                     const t1 = v.clock.now();
                     stats.encoded(t1, @intCast(@max(t1 - t0, 0)));
@@ -401,28 +402,30 @@ pub fn backdrop(v: *Viewer, frame: Renderer.Frame, aspect: ?f32, panel: Rect, ws
     try v.resize(ws, stats);
     if (frame.isEmpty()) return;
     v.buf.clearRetainingCapacity();
-    const image = v.renderer.fitted(frame, v.rect, aspect);
     const f = try v.dimmedFrame(frame);
-    darkenUnder(v.dim_buf.items, frame.width, frame.height, image, panel);
+    if (v.renderer.placed(frame, v.rect, aspect)) |p| darkenUnder(v.dim_buf.items, p, panel);
     const presented = try v.renderer.present(&v.buf.writer, f, v.rect, .{ .aspect = aspect, .occlude = &.{panel} });
     std.debug.assert(presented == .drawn);
     v.dimmed = true;
     try v.flush(stats);
 }
 
-fn darkenUnder(rgb: []u8, width: usize, height: usize, image: Rect, panel: Rect) void {
-    if (image.isEmpty() or width == 0 or height == 0) return;
-    const c0: usize = @max(panel.col, image.col);
-    const c1: usize = @min(panel.col + panel.cols, image.col + image.cols);
-    const r0: usize = @max(panel.row, image.row);
-    const r1: usize = @min(panel.row + panel.rows, image.row + image.rows);
+fn within(r: Rect, outer: Rect) bool {
+    return r.col >= outer.col and r.col + r.cols <= outer.col + outer.cols and
+        r.row >= outer.row and r.row + r.rows <= outer.row + outer.rows;
+}
+
+fn darkenUnder(rgb: []u8, p: Renderer.Placed, panel: Rect) void {
+    const image = p.box;
+    const c0 = @max(panel.col, image.col);
+    const c1 = @min(panel.col + panel.cols, image.col + image.cols);
+    const r0 = @max(panel.row, image.row);
+    const r1 = @min(panel.row + panel.rows, image.row + image.rows);
     if (c0 >= c1 or r0 >= r1) return;
-    const ic: usize = image.cols;
-    const ir: usize = image.rows;
-    const x0 = (c0 - image.col) * width / ic;
-    const x1 = @min(width, ((c1 - image.col) * width + ic - 1) / ic);
-    const y0 = (r0 - image.row) * height / ir;
-    const y1 = @min(height, ((r1 - image.row) * height + ir - 1) / ir);
+    const x0, const x1 = p.x.under(image.cols, c0 - image.col, c1 - image.col);
+    const y0, const y1 = p.y.under(image.rows, r0 - image.row, r1 - image.row);
+    if (x0 >= x1 or y0 >= y1) return;
+    const width: usize = p.x.src;
     for (y0..y1) |y| {
         for (rgb[(y * width + x0) * 3 .. (y * width + x1) * 3]) |*b| b.* = @intCast((@as(u16, b.*) * panel_dim_level) >> 8);
     }
@@ -598,7 +601,8 @@ test "the first update presents; an unchanged frame is not re-sent" {
 
 test "darkenUnder darkens only the pixels under the panel" {
     var rgb: [4 * 2 * 3]u8 = @splat(200);
-    darkenUnder(&rgb, 4, 2, .{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, .{ .col = 2, .row = 1, .cols = 2, .rows = 1 });
+    const plain: Renderer.Placed = .{ .box = .{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, .x = .{ .src = 4, .size = 4 }, .y = .{ .src = 2, .size = 2 } };
+    darkenUnder(&rgb, plain, .{ .col = 2, .row = 1, .cols = 2, .rows = 1 });
     const d: u8 = (200 * panel_dim_level) >> 8;
     for (0..4) |x| {
         const want: u8 = if (x == 1 or x == 2) d else 200;
@@ -606,8 +610,14 @@ test "darkenUnder darkens only the pixels under the panel" {
         try testing.expectEqual(@as(u8, 200), rgb[(4 + x) * 3]);
     }
     var rgb2: [4 * 2 * 3]u8 = @splat(200);
-    darkenUnder(&rgb2, 4, 2, .{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, .{ .col = 9, .row = 9, .cols = 2, .rows = 2 });
+    darkenUnder(&rgb2, plain, .{ .col = 9, .row = 9, .cols = 2, .rows = 2 });
     try testing.expectEqualSlices(u8, &@as([24]u8, @splat(200)), &rgb2);
+
+    const padded: Renderer.Placed = .{ .box = plain.box, .x = .{ .src = 4, .size = 8, .before = 6, .after = 2 }, .y = .{ .src = 2, .size = 2 } };
+    darkenUnder(&rgb2, padded, .{ .col = 1, .row = 1, .cols = 1, .rows = 2 });
+    try testing.expectEqualSlices(u8, &@as([24]u8, @splat(200)), &rgb2);
+    darkenUnder(&rgb2, padded, .{ .col = 1, .row = 1, .cols = 2, .rows = 1 });
+    for (0..4) |x| try testing.expectEqual(if (x == 0) d else 200, rgb2[x * 3]);
 }
 
 test "the backdrop presents the dimmed frame and leaves the panel's cells alone" {
@@ -953,7 +963,7 @@ test "resize re-centers and redraws an open box" {
     h.cols = 70;
     try v.update(viewSource(1, view), &h.stats, 1);
     const image = v.renderer.fitted(testSource(1).frame, v.rect, null);
-    const want = boxes.layout(&common.ctrl_c_text, .center, image).?;
+    const want = boxes.layoutOver(&common.ctrl_c_text, .center, image, v.rect).?;
     try testing.expectEqual(want, v.drawn.?.box.?.rect);
     try testing.expectEqual('┌', h.screen.at(want.row, want.col).cp);
     var buf: [512]u8 = undefined;
@@ -968,14 +978,14 @@ test "resize re-centers and redraws an open box" {
 test "a window too small for a box puts its text on the status line" {
     var h: Harness = .{};
     defer h.deinit();
-    var v = try h.viewerSized(false, 60, 4);
+    var v = try h.viewerSized(false, 60, 3);
     defer v.deinit(&h.stats);
     var view = tui_view;
     view.box = quit_box;
     try v.update(viewSource(1, view), &h.stats, 0);
     try testing.expectEqual(null, v.drawn.?.box);
     var buf: [512]u8 = undefined;
-    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 4), " TUI  Quit? Enter or q to confirm"));
+    try testing.expect(std.mem.startsWith(u8, h.row(&buf, 3), " TUI  Quit? Enter or q to confirm"));
 }
 
 test "resize clears and repaints into the new window; too small draws nothing" {
@@ -1099,6 +1109,66 @@ test "the prompt lies across the window, on every backend, and its cells are rep
 
         try v.update(viewSource(1, tui_view), &h.stats, 34 * ms);
         try TestScreen.expectSame(&ref.screen, &h.screen, 60, menu_rows);
+    }
+}
+
+test "menus and boxes stay whole over a small picture, and leave nothing behind when it moves, the window changes or they close" {
+    const small: Renderer.Look = .{ .scale = .{ .times = 1 } };
+    var both = menu_view;
+    both.box = quit_box;
+    var p: Palette = .init(testing.allocator, .{ .os = .linux });
+    defer p.deinit();
+    p.open();
+    var prompt = tui_view;
+    prompt.palette = &p;
+    const Step = struct { view: Modes.View, aspect: f32 = 0.3, look: Renderer.Look = small, rows: u16 = menu_rows + 4 };
+    const steps = [_]Step{
+        .{ .view = tui_view },
+        .{ .view = menu_view },
+        .{ .view = both },
+        .{ .view = both, .aspect = 3 },
+        .{ .view = both, .aspect = 3, .look = .{} },
+        .{ .view = both },
+        .{ .view = both, .rows = menu_rows },
+        .{ .view = menu_view, .rows = menu_rows },
+        .{ .view = prompt, .rows = menu_rows },
+        .{ .view = prompt, .aspect = 2, .rows = menu_rows },
+        .{ .view = tui_view, .aspect = 2, .rows = menu_rows },
+        .{ .view = both },
+        .{ .view = tui_view },
+    };
+    for ([_]caps.Backend{ .ascii, .halfblock, .kitty }) |backend| {
+        var h: Harness = .{};
+        defer h.deinit();
+        var v = try h.viewerOn(backend, 50, steps[0].rows);
+        defer v.deinit(&h.stats);
+        var rows = steps[0].rows;
+        for (steps, 0..) |s, i| {
+            errdefer std.debug.print("{t}, step {d}\n", .{ backend, i });
+            var src = viewSource(1, s.view);
+            src.aspect = s.aspect;
+            if (s.rows != rows) try v.resize(.{ .cols = 50, .rows = s.rows, .px_w = 0, .px_h = 0 }, &h.stats);
+            rows = s.rows;
+            v.renderer.setLook(s.look);
+            try v.update(src, &h.stats, @intCast(i));
+
+            var ref: Harness = .{};
+            defer ref.deinit();
+            var rv = try ref.viewerOn(backend, 50, s.rows);
+            defer rv.deinit(&ref.stats);
+            rv.renderer.setLook(s.look);
+            try rv.update(src, &ref.stats, 0);
+            try TestScreen.expectSame(&ref.screen, &h.screen, 50, s.rows);
+
+            const drawn = v.drawn.?;
+            if (s.view.menu) |items| {
+                const m = drawn.menu.?.rect;
+                try testing.expectEqual(items.len + 2, m.rows);
+                try testing.expectEqual('┌', h.screen.at(m.row, m.col).cp);
+                try testing.expectEqual('┘', h.screen.at(m.row + m.rows - 1, m.col + m.cols - 1).cp);
+            }
+            if (s.view.box != null) try h.screen.expectSolid(drawn.box.?.rect);
+        }
     }
 }
 

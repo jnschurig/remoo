@@ -69,13 +69,27 @@ pub fn setMostLines(r: *Renderer, lines: ?u32) void {
     if (r.impl == .kitty) r.impl.kitty.most_lines = lines;
 }
 
+pub const Placed = struct { box: Rect, x: scale.Axis, y: scale.Axis };
+
+pub fn placed(r: *const Renderer, frame: Frame, rect: Rect, aspect: ?f32) ?Placed {
+    if (frame.isEmpty() or rect.isEmpty()) return null;
+    switch (r.impl) {
+        .kitty => |*k| {
+            const p = k.plan(frame, rect, aspect) orelse return null;
+            return .{ .box = p.box, .x = p.x, .y = p.y };
+        },
+        inline .halfblock, .ascii => |*b| {
+            const w: u32 = @intCast(frame.width);
+            const h: u32 = @intCast(frame.height);
+            const box = layout.fit(rect, b.cell_px, aspect orelse frame.aspect());
+            if (box.isEmpty()) return null;
+            return .{ .box = box, .x = .{ .src = w, .size = w }, .y = .{ .src = h, .size = h } };
+        },
+    }
+}
+
 pub fn fitted(r: *const Renderer, frame: Frame, rect: Rect, aspect: ?f32) Rect {
-    const none: Rect = .{ .col = rect.col, .row = rect.row };
-    if (frame.isEmpty() or rect.isEmpty()) return none;
-    return switch (r.impl) {
-        .kitty => |*k| if (k.plan(frame, rect, aspect)) |p| p.box else none,
-        inline .halfblock, .ascii => |*b| layout.fit(rect, b.cell_px, aspect orelse frame.aspect()),
-    };
+    return if (r.placed(frame, rect, aspect)) |p| p.box else .{ .col = rect.col, .row = rect.row };
 }
 
 pub fn resize(r: *Renderer, cell_px: CellPx, known: bool) void {

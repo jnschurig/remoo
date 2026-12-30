@@ -83,6 +83,13 @@ pub const Axis = struct {
         return if (a.size % a.src == 0) a.size / a.src else null;
     }
 
+    pub fn under(a: Axis, cells: u32, from: u32, to: u32) [2]u32 {
+        const total_px: u64 = a.total();
+        const first = @min(from * total_px / cells -| a.before, a.size);
+        const last = @min((to * total_px + cells - 1) / cells -| a.before, a.size);
+        return .{ @intCast(first * a.src / a.size), @intCast((last * a.src + a.size - 1) / a.size) };
+    }
+
     fn scaled(src: u32, size: u32, span: Span) Axis {
         const box: f64 = @floatFromInt(span.box);
         const shown: f64 = @floatFromInt(span.shown);
@@ -371,6 +378,37 @@ test "auto and times: the window decides at each boundary" {
         try testing.expectEqual(c.short, p.limits.contains(.window));
         if (c.times == null) try testing.expectEqual(layout.fit(in.rect, cell, snes_aspect), p.box);
     }
+}
+
+test "under: the source pixels a range of cells touches, to within one" {
+    const axes = [_]Axis{
+        .{ .src = 256, .size = 256 },
+        .{ .src = 256, .size = 768 },
+        .{ .src = 256, .size = 585, .before = 7, .after = 8 },
+        .{ .src = 224, .size = 448, .before = 13, .after = 3 },
+        .{ .src = 1, .size = 5, .before = 9, .after = 1 },
+    };
+    for (axes) |a| for ([_]u32{ 1, 7, 40 }) |cells| for (0..cells) |from| for (from + 1..cells + 1) |to| {
+        errdefer std.debug.print("{any}, cells {d} to {d} of {d}\n", .{ a, from, to, cells });
+        const first, const last = a.under(cells, @intCast(from), @intCast(to));
+        try testing.expect(last <= a.src);
+        var touched: u32 = 0;
+        var end_at: u32 = 0;
+        for (0..a.src) |i| {
+            const start = (a.before * a.src + i * a.size) * cells;
+            const end = start + a.size * cells;
+            if (end <= from * a.total() * a.src or start >= to * a.total() * a.src) continue;
+            touched += 1;
+            end_at = @intCast(i + 1);
+        }
+        if (touched == 0) {
+            try testing.expect(last <= first + 1);
+            continue;
+        }
+        const start_at = end_at - touched;
+        try testing.expect(first <= start_at and first + 1 >= start_at);
+        try testing.expect(last >= end_at and last <= end_at + 1);
+    };
 }
 
 test "times: twice the usual lines gives the same box" {

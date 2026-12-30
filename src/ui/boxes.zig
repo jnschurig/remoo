@@ -28,6 +28,13 @@ pub fn layout(lines: []const []const u8, anchor: Anchor, within: Rect) ?Rect {
     };
 }
 
+pub fn layoutOver(lines: []const []const u8, anchor: Anchor, picture: Rect, window: Rect) ?Rect {
+    const in_window = layout(lines, anchor, window) orelse return null;
+    const in_picture = layout(lines, anchor, picture) orelse return in_window;
+    const whole = in_picture.cols >= in_window.cols and in_picture.rows >= in_window.rows;
+    return if (whole) in_picture else in_window;
+}
+
 pub fn style(basic_color: bool) []const u8 {
     return if (basic_color) "\x1b[0;7m" else "\x1b[0;38;5;252;48;5;236m";
 }
@@ -83,6 +90,24 @@ test "layout: clipped to the image box" {
     const many = [_][]const u8{ "a", "b", "c", "d" };
     try testing.expectEqual(Rect{ .col = 3, .row = 4, .cols = 22, .rows = 3 }, layout(&ctrl_c, .center, small).?);
     try testing.expectEqual(Rect{ .col = 11, .row = 4, .cols = 5, .rows = 3 }, layout(&many, .center, small).?);
+}
+
+test "layoutOver: in the window when the picture can't hold the box whole" {
+    const window: Rect = .{ .cols = 80, .rows = 23 };
+    const many = [_][]const u8{ "a", "b", "c", "d" };
+    const at = struct {
+        fn at(lines: []const []const u8, anchor: Anchor, img: Rect) Rect {
+            return layoutOver(lines, anchor, img, window).?;
+        }
+    }.at;
+    const narrow: Rect = .{ .col = 30, .row = 6, .cols = 29, .rows = 12 };
+    const flat: Rect = .{ .col = 10, .row = 9, .cols = 60, .rows = 5 };
+    try testing.expectEqual(layout(&ctrl_c, .bottom, image), at(&ctrl_c, .bottom, image));
+    try testing.expectEqual(layout(&ctrl_c, .bottom, window), at(&ctrl_c, .bottom, narrow));
+    try testing.expectEqual(layout(&many, .center, window), at(&many, .center, flat));
+    try testing.expectEqual(layout(&ctrl_c, .center, flat), at(&ctrl_c, .center, flat));
+    try testing.expectEqual(layout(&ctrl_c, .center, window), at(&ctrl_c, .center, .{ .col = 40, .row = 12 }));
+    try testing.expectEqual(null, layoutOver(&ctrl_c, .center, .{}, .{ .cols = 19, .rows = 10 }));
 }
 
 test "layout: skipped when the space is too small" {
