@@ -37,6 +37,7 @@ pub fn environ(in: *const Instances) !std.process.Environ.Map {
     var map: std.process.Environ.Map = .init(testing.allocator);
     errdefer map.deinit();
     try map.put("REMOO_RUNTIME_DIR", in.path);
+    try map.put(@import("../gamepad/Reader.zig").Source.env_name, "none");
     if (is_windows) {
         const root = try testing.environ.getAlloc(testing.allocator, "SystemRoot");
         defer testing.allocator.free(root);

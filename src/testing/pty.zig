@@ -6,6 +6,7 @@ const testing = std.testing;
 const Instances = @import("Instances.zig");
 
 const runtime_var = "REMOO_RUNTIME_DIR=";
+const gamepads_var = @import("../gamepad/Reader.zig").Source.env_name ++ "=";
 
 const glibc_2_28_pty = struct {
     extern "c" fn posix_openpt(flags: c_int) c_int;
@@ -109,18 +110,26 @@ fn prepareChild(gpa: std.mem.Allocator, spawn: Spawn) !PreparedChild {
     std.debug.assert(spawn.args.len + 1 < p.argv.len);
     p.argv[0] = exe;
     for (spawn.args, 1..) |a, i| p.argv[i] = a.ptr;
-    std.debug.assert(spawn.env.len + 2 < p.envp.len);
+    std.debug.assert(spawn.env.len + 3 < p.envp.len);
     p.envp[0] = "TERM=xterm-256color";
     for (spawn.env, 1..) |e, i| p.envp[i] = e.ptr;
-    for (spawn.env) |e| {
-        if (std.mem.startsWith(u8, e, runtime_var)) return p;
+    var used = spawn.env.len + 1;
+    if (!has(spawn.env, gamepads_var)) {
+        p.envp[used] = gamepads_var ++ "none";
+        used += 1;
     }
+    if (has(spawn.env, runtime_var)) return p;
     var instances: Instances = try .init();
     errdefer instances.deinit();
     const env_entry = try gpa.printSentinel(runtime_var ++ "{s}", .{instances.path}, 0);
-    p.envp[spawn.env.len + 1] = env_entry.ptr;
+    p.envp[used] = env_entry.ptr;
     p.own_runtime = .{ .instances = instances, .env_entry = env_entry };
     return p;
+}
+
+fn has(env: []const [:0]const u8, name: []const u8) bool {
+    for (env) |e| if (std.mem.startsWith(u8, e, name)) return true;
+    return false;
 }
 
 const ChildPty = struct { master: c_int, slave: [:0]const u8, controlling: bool };

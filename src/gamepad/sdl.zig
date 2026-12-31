@@ -14,6 +14,8 @@ extern fn remoo_sdl_attach_virtual(name: [*:0]const u8, vendor: u16, product: u1
 
 extern fn SDL_Quit() callconv(.c) void;
 extern fn SDL_GetError() callconv(.c) [*:0]const u8;
+extern fn SDL_GetPlatform() callconv(.c) [*:0]const u8;
+extern fn SDL_DelayNS(ns: u64) callconv(.c) void;
 extern fn SDL_free(memory: ?*anyopaque) callconv(.c) void;
 extern fn SDL_GetGamepads(count: *c_int) callconv(.c) ?[*]u32;
 extern fn SDL_OpenGamepad(id: u32) callconv(.c) ?*Handle;
@@ -100,6 +102,14 @@ pub fn stop() void {
 
 pub fn lastError() []const u8 {
     return std.mem.span(SDL_GetError());
+}
+
+pub fn platform() []const u8 {
+    return std.mem.span(SDL_GetPlatform());
+}
+
+pub fn delay(duration: std.Io.Duration) void {
+    SDL_DelayNS(@intCast(duration.nanoseconds));
 }
 
 pub fn poll() void {
@@ -197,19 +207,23 @@ fn toLog(priority: c_int, message: [*:0]const u8) callconv(.c) void {
 
 const testing = std.testing;
 
-fn onAnotherThread(comptime body: fn () anyerror!void) !void {
-    const Run = struct {
-        result: anyerror!void = {},
+pub const for_tests = struct {
+    pub fn onAnotherThread(comptime body: fn () anyerror!void) !void {
+        const Run = struct {
+            result: anyerror!void = {},
 
-        fn call(run: *@This()) void {
-            run.result = body();
-        }
-    };
-    var run: Run = .{};
-    const thread = try std.Thread.spawn(.{}, Run.call, .{&run});
-    thread.join();
-    return run.result;
-}
+            fn call(run: *@This()) void {
+                run.result = body();
+            }
+        };
+        var run: Run = .{};
+        const thread = try std.Thread.spawn(.{}, Run.call, .{&run});
+        thread.join();
+        return run.result;
+    }
+};
+
+const onAnotherThread = for_tests.onAnotherThread;
 
 fn virtualGamepadLifecycle() !void {
     try start(.virtual_only);

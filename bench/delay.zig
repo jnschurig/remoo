@@ -386,6 +386,7 @@ const Pty = struct {
         const envp = [_:null]?[*:0]const u8{
             "TERM=xterm-256color",
             "COLORTERM=truecolor",
+            "REMOO_TEST_GAMEPADS=none",
             (try arena.printSentinel("REMOO_RUNTIME_DIR={s}/r", .{t.root}, 0)).ptr,
         };
 

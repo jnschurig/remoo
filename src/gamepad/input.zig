@@ -138,6 +138,11 @@ fn fromButton(b: sdl.Button) ?Input {
     };
 }
 
+pub fn toButton(i: Input) ?sdl.Button {
+    for (std.enums.values(sdl.Button)) |b| if (fromButton(b) == i) return b;
+    return null;
+}
+
 pub fn fromButtons(state: sdl.State) Set {
     var set: Set = .empty;
     for (std.enums.values(sdl.Button)) |b| {

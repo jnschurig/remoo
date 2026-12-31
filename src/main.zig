@@ -22,6 +22,7 @@ const config_lua = @import("config/lua.zig");
 const Opening = @import("client/Opening.zig");
 const Runner = @import("client/Runner.zig");
 const Reader = @import("browse/Reader.zig");
+const GamepadReader = @import("gamepad/Reader.zig");
 const config_load = @import("config/load.zig");
 const config_command = @import("config/command.zig");
 const layout = @import("saves/layout.zig");
@@ -44,7 +45,7 @@ fn panicRestoring(msg: []const u8, first_trace_addr: ?usize) noreturn {
 
 pub fn main(init: std.process.Init) !u8 {
     const code = try runCommand(init);
-    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned() or Runner.anyOrphaned()) exitWithoutCleanup(code);
+    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned() or Runner.anyOrphaned() or GamepadReader.anyOrphaned()) exitWithoutCleanup(code);
     return code;
 }
 
@@ -384,6 +385,10 @@ test {
     _ = @import("gamepad/input.zig");
     _ = @import("gamepad/Analog.zig");
     _ = @import("gamepad/Ports.zig");
+    _ = @import("gamepad/Reader.zig");
+    _ = @import("gamepad/VirtualPad.zig");
+    _ = @import("gamepad/mappings.zig");
+    _ = @import("gamepad/linux_devices.zig");
     _ = @import("audio/ma.zig");
     _ = @import("config/lua.zig");
     _ = @import("config/stuck_test.zig");
