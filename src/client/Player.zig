@@ -485,7 +485,7 @@ pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     };
     try p.finish(r, now);
     if (try p.completer.tick(&p.palette, if (r) |x| x.session.id else null, now)) p.fx.push(.layers_changed);
-    p.modes.tick(now, &p.fx);
+    p.modes.tick(now, p.paused(r), &p.fx);
     return p.apply(r, now);
 }
 
