@@ -3,6 +3,7 @@ const Writer = std.Io.Writer;
 const map = @import("map.zig");
 const keyname = @import("../config/keyname.zig");
 const lua = @import("../config/lua.zig");
+const Input = @import("../gamepad/input.zig").Input;
 
 pub const name = "controls.lua";
 
@@ -19,17 +20,16 @@ pub const header =
     \\
 ;
 
-pub const Saved = std.EnumArray(map.System, ?map.Mapping);
-
-pub fn write(w: *Writer, saved: *const Saved) Writer.Error!void {
+pub fn write(w: *Writer, saved: *const map.Saved) Writer.Error!void {
     try w.writeAll(header);
     try w.writeByte('\n');
-    var any = false;
-    for (std.enums.values(map.System)) |s| if (saved.get(s) != null) {
-        any = true;
-    };
-    if (!any) return w.writeAll("return {}\n");
+    if (saved.empty()) return w.writeAll("return {}\n");
     try w.writeAll("return {\n");
+    if (saved.global) |*g| {
+        try w.writeAll("  global = ");
+        try writeGlobal(w, g);
+        try w.writeAll(",\n");
+    }
     for (std.enums.values(map.System)) |s| if (saved.get(s)) |*m| try writeSystem(w, "", s, m);
     try w.writeAll("}\n");
 }
@@ -57,10 +57,46 @@ pub fn template(w: *Writer, leader: keyname.Key, mode_key: keyname.Key) Writer.E
         \\-- (input.leader, {f} by default), the mode key (input.mode_key, {f} by
         \\-- default) and the speed keys + = - 0.
         \\--
-        \\-- Every system's defaults, commented out: uncomment one to start from it.
-        \\return {{
+        \\-- A controller can also have a `pad` table of button = gamepad input, each
+        \\-- input on one button. It replaces the controller's gamepad defaults
+        \\-- wholesale, and `pad = {{}}` unbinds them all. The defaults, for the buttons
+        \\-- the system has:
+        \\--
         \\
     , .{ leader, mode_key });
+    const pad = map.System.retropad.defaultPad();
+    const rows = [_][]const map.Button{ &.{ .up, .down, .left, .right }, &.{ .a, .b, .x, .y }, &.{ .l, .r, .start, .select } };
+    for (rows, 0..) |row, i| {
+        try w.writeAll(if (i == 0) "--   pad = {" else ",\n--          ");
+        try writeEntries(w, row, &pad);
+    }
+    try w.writeAll(" }\n");
+    try w.writeAll(
+        \\--
+        \\-- A left stick direction that isn't bound acts as the d-pad's. Gamepad
+        \\-- inputs, named by position, so they mean the same on every brand:
+        \\--
+        \\
+    );
+    try writeWrapped(w, Input);
+    try w.writeAll(
+        \\--
+        \\-- `global` gives gamepad inputs to remoo's own functions, for every system.
+        \\-- They win over game buttons. None is bound until you bind it, such as
+        \\--
+        \\--   global = { pad = { mode = "r3", pause = "l3" } },
+        \\--
+        \\-- where `mode` switches between game mode and TUI mode. Functions:
+        \\--
+        \\
+    );
+    try writeWrapped(w, map.Function);
+    try w.writeAll(
+        \\--
+        \\-- Every system's defaults, commented out: uncomment one to start from it.
+        \\return {
+        \\
+    );
     for (std.enums.values(map.System), 0..) |s, i| {
         if (i > 0) try w.writeAll("\n");
         const d = s.defaults();
@@ -69,20 +105,65 @@ pub fn template(w: *Writer, leader: keyname.Key, mode_key: keyname.Key) Writer.E
     try w.writeAll("}\n");
 }
 
+fn writeWrapped(w: *Writer, E: type) Writer.Error!void {
+    const width = 76;
+    var col: usize = 0;
+    for (std.enums.values(E)) |v| {
+        const n = if (E == Input) v.configName() else @tagName(v);
+        if (col + 1 + n.len > width) {
+            try w.writeByte('\n');
+            col = 0;
+        }
+        try w.print("{s}{s}", .{ if (col == 0) "--   " else " ", n });
+        col += n.len + @as(usize, if (col == 0) 5 else 1);
+    }
+    try w.writeByte('\n');
+}
+
 fn writeSystem(w: *Writer, comment: []const u8, s: map.System, m: *const map.Mapping) Writer.Error!void {
     try w.print("  {s}{t} = {{\n", .{ comment, s });
-    for (m.slice()) |*c| {
-        try w.print("  {s}  {{ keys = {{", .{comment});
-        var first = true;
-        for (s.buttons()) |b| {
-            const k = c.keys.get(b) orelse continue;
-            try w.print("{s} {t} = ", .{ if (first) "" else ",", b });
-            try writeKey(w, k);
-            first = false;
-        }
-        try w.writeAll(if (first) "} },\n" else " } },\n");
+    for (0..m.len) |port| {
+        try w.print("  {s}  ", .{comment});
+        try writeController(w, m, @intCast(port));
+        try w.writeAll(",\n");
     }
     try w.print("  {s}}},\n", .{comment});
+}
+
+pub fn writeController(w: *Writer, m: *const map.Mapping, port: u8) Writer.Error!void {
+    const c = &m.controllers[port];
+    try w.writeAll("{ keys = ");
+    try writeTable(w, m.system.buttons(), &c.keys);
+    if (!m.hasDefaultPad(port)) {
+        try w.writeAll(", pad = ");
+        try writeTable(w, m.system.buttons(), &c.pad);
+    }
+    try w.writeAll(" }");
+}
+
+pub fn writeGlobal(w: *Writer, g: *const map.Global) Writer.Error!void {
+    try w.writeAll("{ pad = ");
+    try writeTable(w, std.enums.values(map.Function), &g.pad);
+    try w.writeAll(" }");
+}
+
+fn writeTable(w: *Writer, names: anytype, values: anytype) Writer.Error!void {
+    for (names) |n| {
+        if (values.get(n) != null) break;
+    } else return w.writeAll("{}");
+    try w.writeByte('{');
+    try writeEntries(w, names, values);
+    try w.writeAll(" }");
+}
+
+fn writeEntries(w: *Writer, names: anytype, values: anytype) Writer.Error!void {
+    var sep: []const u8 = "";
+    for (names) |n| {
+        const v = values.get(n) orelse continue;
+        try w.print("{s} {t} = ", .{ sep, n });
+        if (@TypeOf(v) == Input) try lua.writeString(w, v.configName()) else try writeKey(w, v);
+        sep = ",";
+    }
 }
 
 fn writeKey(w: *Writer, k: @import("../term/keys.zig").Key) Writer.Error!void {
@@ -96,7 +177,7 @@ const testing = std.testing;
 const Config = @import("../config/Config.zig");
 const schema = @import("../config/schema.zig");
 
-pub fn readBack(arena: std.mem.Allocator, source: []const u8) !Config.OwnControls {
+pub fn readBack(arena: std.mem.Allocator, source: []const u8) !map.Saved {
     const res = try lua.run(testing.io, arena, .{ .source = source, .name = name });
     const v = switch (res.outcome) {
         .value => |v| v,
@@ -112,7 +193,7 @@ pub fn readBack(arena: std.mem.Allocator, source: []const u8) !Config.OwnControl
     return cfg.controls_lua.?;
 }
 
-fn render(gpa: std.mem.Allocator, saved: *const Saved) ![]u8 {
+fn render(gpa: std.mem.Allocator, saved: *const map.Saved) ![]u8 {
     var aw: Writer.Allocating = .init(gpa);
     errdefer aw.deinit();
     try write(&aw.writer, saved);
@@ -122,12 +203,12 @@ fn render(gpa: std.mem.Allocator, saved: *const Saved) ![]u8 {
 test "empty: the header and return {}" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const saved: Saved = .initFill(null);
+    const saved: map.Saved = .{};
     const got = try render(arena.allocator(), &saved);
     try testing.expect(std.mem.startsWith(u8, got, header));
     try testing.expect(std.mem.endsWith(u8, got, "\nreturn {}\n"));
     const back = try readBack(arena.allocator(), got);
-    for (back.values) |m| try testing.expectEqual(null, m);
+    try testing.expect(back.empty());
 }
 
 test "template: valid as written (empty), and the built-in defaults uncommented" {
@@ -141,7 +222,12 @@ test "template: valid as written (empty), and the built-in defaults uncommented"
     try testing.expect(std.mem.find(u8, t, "(input.leader, space by default), the mode key (input.mode_key, ctrl-] by") != null);
     try testing.expect(std.mem.find(u8, t, "--   nes: 1 to 4 (up down left right a b start select)\n") != null);
     const as_is = try readBack(a, t);
-    for (as_is.values) |m| try testing.expectEqual(null, m);
+    try testing.expect(as_is.empty());
+    try testing.expect(std.mem.find(u8, t, "--   global = { pad = { mode = \"r3\", pause = \"l3\" } },\n") != null);
+    for (std.enums.values(Input)) |i| try testing.expect(std.mem.find(u8, t, i.configName()) != null);
+    for (std.enums.values(map.Function)) |f| try testing.expect(std.mem.find(u8, t, @tagName(f)) != null);
+    var all_lines = std.mem.splitScalar(u8, t[0..std.mem.find(u8, t, "\nreturn {\n").?], '\n');
+    while (all_lines.next()) |line| try testing.expect(line.len <= 80);
 
     var un: std.ArrayList(u8) = .empty;
     const body = t[std.mem.find(u8, t, "\nreturn {\n").?..];
@@ -161,7 +247,7 @@ test "template: valid as written (empty), and the built-in defaults uncommented"
 test "round-trip: every system, unbound controllers, escaped and named keys" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    var saved: Saved = .initFill(null);
+    var saved: map.Saved = .{};
     for (std.enums.values(map.System)) |s| saved.set(s, s.defaults());
     var snes = map.System.snes.defaults();
     _ = snes.bind(.{ .port = 1, .button = .a }, .{ .char = '"' });
@@ -188,4 +274,59 @@ test "round-trip: every system, unbound controllers, escaped and named keys" {
         };
         try testing.expect(want.eql(&back.get(s).?));
     }
+}
+
+test "round-trip: gamepad inputs and global, written only where they differ" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var saved: map.Saved = .{ .global = .{} };
+    _ = saved.global.?.bind(.mode, .r3);
+    _ = saved.global.?.bind(.volume_up, .rstick_up);
+    var nes = map.System.nes.defaults();
+    _ = nes.bindPad(.{ .port = 1, .button = .a }, .lstick_left);
+    try nes.addController();
+    for (nes.system.buttons()) |b| nes.clearPad(.{ .port = 2, .button = b });
+    saved.set(.nes, nes);
+
+    const got = try render(a, &saved);
+    const want =
+        \\return {
+        \\  global = { pad = { mode = "r3", volume_up = "rstick-up" } },
+        \\  nes = {
+        \\    { keys = { up = "e", down = "d", left = "s", right = "f", a = "l", b = "k", start = "h", select = "g" } },
+        \\    { keys = {}, pad = { up = "dpup", down = "dpdown", left = "dpleft", right = "dpright", a = "lstick-left", b = "south", start = "start", select = "select" } },
+        \\    { keys = {}, pad = {} },
+        \\  },
+        \\}
+        \\
+    ;
+    try testing.expectEqualStrings(want, got[header.len + 1 ..]);
+    const back = try readBack(a, got);
+    try testing.expect(back.global.?.eql(&saved.global.?));
+    try testing.expect(back.get(.nes).?.eql(&nes));
+    try testing.expectEqualStrings(got, try render(a, &back));
+
+    const unbound: map.Saved = .{ .global = .{} };
+    const none = try render(a, &unbound);
+    try testing.expect(std.mem.endsWith(u8, none, "\nreturn {\n  global = { pad = {} },\n}\n"));
+    try testing.expect((try readBack(a, none)).global.?.eql(&.{}));
+}
+
+test "a controls.lua from before gamepads is written back unchanged" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const old = header ++
+        \\
+        \\return {
+        \\  snes = {
+        \\    { keys = { up = "e", a = "m" } },
+        \\    { keys = {} },
+        \\  },
+        \\}
+        \\
+    ;
+    const back = try readBack(arena.allocator(), old);
+    try testing.expectEqualStrings(old, try render(arena.allocator(), &back));
+    try testing.expectEqual(map.Button.b, back.get(.snes).?.padButton(1, .south).?);
 }

@@ -7,7 +7,7 @@ pub fn nearest(name: []const u8, candidates: []const []const u8) ?[]const u8 {
     var best_d: usize = max_distance + 1;
     for (candidates) |c| {
         const d = distance(name, c);
-        if (d < best_d) {
+        if (d < best_d and d < @max(name.len, c.len)) {
             best = c;
             best_d = d;
         }
@@ -46,4 +46,6 @@ test "nearest" {
     try testing.expectEqualStrings("audio", nearest("audo", &names).?);
     try testing.expectEqualStrings("video", nearest("VIDEO", &names).?);
     try testing.expectEqual(null, nearest("network", &names));
+    try testing.expectEqual(null, nearest("a", &.{ "l1", "r1" }));
+    try testing.expectEqualStrings("l1", nearest("l", &.{ "r1", "l1" }).?);
 }

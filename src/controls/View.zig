@@ -56,7 +56,7 @@ fn drawBody(w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
         notes[n_notes] = t;
         n_notes += 1;
     }
-    if (s.store.overridden(s.system)) {
+    if (s.store.overridden(.of(s.system))) {
         notes[n_notes] = Screen.overridden_text;
         n_notes += 1;
     }

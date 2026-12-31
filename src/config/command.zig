@@ -335,7 +335,7 @@ test "the template is valid as written and with every key uncommented, and chang
         } else try un.appendSlice(testing.allocator, line);
         try un.append(testing.allocator, '\n');
     }
-    try testing.expectEqual(schema.keys.len - std.enums.values(map.System).len, uncommented);
+    try testing.expectEqual(schema.keys.len - std.enums.values(map.Section).len, uncommented);
     var checked = try validates(un.items);
     defer checked.deinit();
 

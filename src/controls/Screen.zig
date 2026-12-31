@@ -482,7 +482,7 @@ fn remove(s: *Screen, out: *Effects) void {
         out.push(.redraw);
         return;
     }
-    if (m.controllers[m.len - 1].bound()) {
+    if (m.customized(m.len - 1)) {
         s.overlay = .{ .confirm = .remove };
         out.push(.redraw);
         return;
@@ -499,7 +499,7 @@ fn removeNow(s: *Screen, out: *Effects) void {
 }
 
 fn resetNow(s: *Screen, out: *Effects) void {
-    const config_sets = s.store.reset(s.system);
+    const config_sets = s.store.reset(.of(s.system));
     if (s.tab >= s.mapping().len) s.tab = s.mapping().len - 1;
     log.info("{t}: reset", .{s.system});
     if (config_sets)

@@ -23,8 +23,8 @@ log: Log = .{},
 cores: Cores = .{},
 saves: Saves = .{},
 controls: Controls = .{},
-controls_from: std.EnumArray(map.System, ControlsFrom) = .initFill(.default),
-controls_lua: ?OwnControls = null,
+controls_from: std.EnumArray(map.Section, ControlsFrom) = .initFill(.default),
+controls_lua: ?map.Saved = null,
 requires_controls: bool = false,
 source: [schema.keys.len]Source = @splat(.default),
 arena: ?*ArenaAllocator = null,
@@ -154,6 +154,7 @@ pub const Saves = struct {
 };
 
 pub const Controls = struct {
+    global: map.Global = .{},
     snes: map.Mapping = map.System.snes.defaults(),
     nes: map.Mapping = map.System.nes.defaults(),
     gb: map.Mapping = map.System.gb.defaults(),
@@ -184,18 +185,16 @@ pub const ControlsFrom = enum {
     @"controls.lua",
 };
 
-pub const OwnControls = std.EnumArray(map.System, ?map.Mapping);
-
-pub fn inControlsLua(c: *const Config, s: map.System) bool {
+pub fn inControlsLua(c: *const Config, s: map.Section) bool {
     const own = c.controls_lua orelse return false;
-    return own.get(s) != null;
+    return own.has(s);
 }
 
-pub fn overridesControlsLua(c: *const Config, s: map.System) bool {
-    if (!c.requires_controls) return false;
-    const own = c.controls_lua orelse return false;
-    const m = own.get(s) orelse return false;
-    return !c.controlsFor(s).eql(&m);
+pub fn overridesControlsLua(c: *const Config, s: map.Section) bool {
+    if (!c.requires_controls or !c.inControlsLua(s)) return false;
+    const own = c.controls_lua.?;
+    const sys = s.system() orelse return !c.controls.global.eql(&own.global.?);
+    return !c.controlsFor(sys).eql(&own.get(sys).?);
 }
 
 pub fn init(gpa: Allocator) Allocator.Error!Config {
@@ -242,6 +241,7 @@ test "the defaults are today's behavior" {
         const want = s.defaults();
         try std.testing.expect(c.controlsFor(s).eql(&want));
     }
+    try std.testing.expect(c.controls.global.eql(&.{}));
     for (c.source) |s| try std.testing.expectEqual(Source.default, s);
 }
 

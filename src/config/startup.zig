@@ -132,8 +132,8 @@ pub fn resolve(io: Io, gpa: Allocator, arena: Allocator, opts: *const cli.Option
         else
             .{ .kind = .invalid, .path = invalid_path.?, .messages = clashes });
     }
-    const shadowed = try schema.shadowedInControlsLua(&cfg, arena);
-    if (shadowed.len > 0) s.warnings = try std.mem.concat(arena, []const u8, &.{ s.warnings, shadowed });
+    const crossed = try schema.crossWarnings(&cfg, arena);
+    if (crossed.len > 0) s.warnings = try std.mem.concat(arena, []const u8, &.{ s.warnings, crossed });
     s.cfg = cfg;
     return .{ .ok = s };
 }
@@ -222,14 +222,14 @@ pub fn logStartup(s: *const Startup) void {
         var buf: [2048]u8 = undefined;
         var w: Writer = .fixed(&buf);
         const cut = if (schema.show(&s.cfg, i, &w)) false else |_| true;
-        const src = if (systemOf(i)) |sys| @tagName(s.cfg.controls_from.get(sys)) else @tagName(s.cfg.source[i]);
+        const src = if (sectionOf(i)) |sec| @tagName(s.cfg.controls_from.get(sec)) else @tagName(s.cfg.source[i]);
         log.info("{s} = {s}{s} ({s})", .{ k.path, w.buffered(), if (cut) " ... (cut)" else "", src });
     }
     logControls(s);
 }
 
-fn systemOf(i: usize) ?map.System {
-    for (std.enums.values(map.System)) |sys| if (schema.controlsIndex(sys) == i) return sys;
+fn sectionOf(i: usize) ?map.Section {
+    for (std.enums.values(map.Section)) |sec| if (schema.controlsIndex(sec) == i) return sec;
     return null;
 }
 
@@ -243,8 +243,8 @@ fn logControls(s: *const Startup) void {
         log.warn("config.lua doesn't require \"controls\": remaps made in the controls screen last only until remoo quits", .{});
         return;
     }
-    for (std.enums.values(map.System)) |sys| if (s.cfg.overridesControlsLua(sys))
-        log.warn("controls.{t}: config.lua overrides controls.lua: its remaps there don't apply", .{sys});
+    for (std.enums.values(map.Section)) |sec| if (s.cfg.overridesControlsLua(sec))
+        log.warn("controls.{t}: config.lua overrides controls.lua: its remaps there don't apply", .{sec});
 }
 
 const testing = std.testing;
@@ -712,6 +712,38 @@ test "controls.lua: not required, and overridden by the config" {
     try testing.expectEqual(Config.ControlsFrom.@"controls.lua", over.cfg.controls_from.get(.nes));
     try testing.expect(!over.cfg.overridesControlsLua(.nes));
     try testing.expect(!over.cfg.overridesControlsLua(.snes));
+}
+
+test "controls.lua: global applies, is overridden, and covers game buttons" {
+    var f: Fixture = try .init();
+    defer f.deinit();
+    try f.d.write("remoo/controls.lua", "return { global = { pad = { mode = 'select', pause = 'r3' } } }");
+    var r = (try f.run(&.{ "play", "g" })).ok;
+    defer r.deinit();
+    try testing.expectEqual(map.Function.mode, r.cfg.controls.global.find(.select).?);
+    try testing.expectEqual(Config.ControlsFrom.@"controls.lua", r.cfg.controls_from.get(.global));
+    try testing.expect(r.cfg.inControlsLua(.global) and !r.cfg.overridesControlsLua(.global));
+    try testing.expectEqual(1, r.warnings.len);
+    try testing.expectEqualStrings("controls.lua: global.pad.mode: \"select\" is also bound to select; games no longer get it", r.warnings[0]);
+    var opts = cli.parse(&.{ "play", "g" }).ok;
+    applyTo(&r, &opts);
+    try testing.expect(opts.controls.global.mapping.eql(&r.cfg.controls.global));
+
+    var run = (try f.run(&.{ "run", "--headless", "--rom", "g", "--frames", "1" })).ok;
+    defer run.deinit();
+    try testing.expectEqual(0, run.warnings.len);
+
+    try f.d.write("remoo/config.lua",
+        \\local c = require "controls"
+        \\c.global = { pad = { mode = "l3" } }
+        \\return { controls = c }
+    );
+    var over = (try f.run(&.{ "play", "g" })).ok;
+    defer over.deinit();
+    try testing.expectEqual(null, over.cfg.controls.global.find(.r3));
+    try testing.expectEqual(Config.ControlsFrom.config, over.cfg.controls_from.get(.global));
+    try testing.expect(over.cfg.overridesControlsLua(.global));
+    try testing.expectEqual(0, over.warnings.len);
 }
 
 test "controls.lua: reserved keys, after the flags, are warnings; the config's are errors" {

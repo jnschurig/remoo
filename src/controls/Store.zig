@@ -11,29 +11,54 @@ const log = std.log.scoped(.controls);
 
 const Store = @This();
 
-systems: std.EnumArray(map.System, Entry),
+global: Entry(map.Global),
+systems: std.EnumArray(map.System, Entry(map.Mapping)),
 path: ?[]const u8,
 required: bool,
 
-pub const Entry = struct {
-    mapping: map.Mapping,
-    source: Config.ControlsFrom,
-    saved: ?map.Mapping,
-    config_sets: bool,
-};
+pub fn Entry(T: type) type {
+    return struct {
+        mapping: T,
+        source: Config.ControlsFrom,
+        saved: ?T,
+        config_sets: bool,
+
+        fn init(now: T, source: Config.ControlsFrom, saved: ?T) @This() {
+            return .{ .mapping = now, .source = source, .saved = saved, .config_sets = source == .config };
+        }
+
+        fn set(e: *@This(), now: T) void {
+            e.mapping = now;
+            e.saved = now;
+            e.source = .@"controls.lua";
+        }
+
+        fn reset(e: *@This(), default: T) bool {
+            e.mapping = default;
+            e.saved = null;
+            e.source = .default;
+            return e.config_sets;
+        }
+
+        fn overridden(e: *const @This()) bool {
+            return e.config_sets and e.saved != null;
+        }
+    };
+}
 
 pub fn init(cfg: *const Config, path: ?[]const u8) Store {
-    var s: Store = .{ .systems = undefined, .path = path, .required = cfg.requires_controls };
-    for (std.enums.values(map.System)) |sys| s.systems.set(sys, .{
-        .mapping = cfg.controlsFor(sys).*,
-        .source = cfg.controls_from.get(sys),
-        .saved = if (cfg.controls_lua) |o| o.get(sys) else null,
-        .config_sets = cfg.controls_from.get(sys) == .config,
-    });
+    const own: map.Saved = cfg.controls_lua orelse .{};
+    var s: Store = .{
+        .global = .init(cfg.controls.global, cfg.controls_from.get(.global), own.global),
+        .systems = undefined,
+        .path = path,
+        .required = cfg.requires_controls,
+    };
+    for (std.enums.values(map.System)) |sys| s.systems.set(sys, .init(cfg.controlsFor(sys).*, cfg.controls_from.get(.of(sys)), own.get(sys)));
     return s;
 }
 
-pub fn get(s: *const Store, sys: map.System) *const Entry {
+pub fn get(s: *const Store, sys: map.System) *const Entry(map.Mapping) {
     return s.systems.getPtrConst(sys);
 }
 
@@ -47,25 +72,22 @@ pub fn mappings(s: *const Store) map.Mappings {
     return all;
 }
 
-pub fn overridden(s: *const Store, sys: map.System) bool {
-    const e = s.get(sys);
-    return s.required and e.config_sets and e.saved != null;
+pub fn overridden(s: *const Store, sec: map.Section) bool {
+    return s.required and (if (sec.system()) |sys| s.get(sys).overridden() else s.global.overridden());
 }
 
 pub fn set(s: *Store, sys: map.System, m: map.Mapping) void {
     std.debug.assert(m.system == sys);
-    const e = s.systems.getPtr(sys);
-    e.mapping = m;
-    e.saved = m;
-    e.source = .@"controls.lua";
+    s.systems.getPtr(sys).set(m);
 }
 
-pub fn reset(s: *Store, sys: map.System) bool {
-    const e = s.systems.getPtr(sys);
-    e.mapping = sys.defaults();
-    e.saved = null;
-    e.source = .default;
-    return e.config_sets;
+pub fn setGlobal(s: *Store, g: map.Global) void {
+    s.global.set(g);
+}
+
+pub fn reset(s: *Store, sec: map.Section) bool {
+    const sys = sec.system() orelse return s.global.reset(.{});
+    return s.systems.getPtr(sys).reset(sys.defaults());
 }
 
 pub fn save(s: *const Store, io: Io, gpa: Allocator) !void {
@@ -78,7 +100,7 @@ pub fn save(s: *const Store, io: Io, gpa: Allocator) !void {
 }
 
 fn write(s: *const Store, io: Io, gpa: Allocator, p: []const u8) !void {
-    var saved: file.Saved = undefined;
+    var saved: map.Saved = .{ .global = s.global.saved };
     for (std.enums.values(map.System)) |sys| saved.set(sys, s.get(sys).saved);
     var aw: Io.Writer.Allocating = .init(gpa);
     defer aw.deinit();
@@ -191,6 +213,69 @@ test "hand-edited values survive a save of another system; reset removes only it
     try testing.expect(last.mapping(.gb).eql(&def));
     try testing.expect(last.mapping(.nes).eql(&nes));
     try testing.expect(last.mapping(.snes).eql(&m));
+}
+
+test "remapping a key leaves the gamepad inputs out of controls.lua; changing one writes it" {
+    var f: Fixture = try .init();
+    defer f.deinit();
+    try f.write("config.lua", req);
+    var s = try f.loadStore();
+    var m = s.mapping(.snes).*;
+    _ = m.bind(.{ .port = 0, .button = .a }, .{ .char = 'm' });
+    s.set(.snes, m);
+    try s.save(testing.io, testing.allocator);
+    try testing.expect(std.mem.find(u8, try f.read("controls.lua"), "pad") == null);
+
+    _ = m.bindPad(.{ .port = 1, .button = .a }, .r2);
+    s.set(.snes, m);
+    try s.save(testing.io, testing.allocator);
+    try testing.expectEqual(1, std.mem.count(u8, try f.read("controls.lua"), "pad = {"));
+    const back = try f.loadStore();
+    try testing.expect(back.mapping(.snes).eql(&m));
+}
+
+test "global is kept, saved and reset like a system" {
+    var f: Fixture = try .init();
+    defer f.deinit();
+    try f.write("config.lua", req);
+    try f.write("controls.lua", "return { gb = { { keys = { a = 'm' } } }, global = { pad = { mode = 'R3' } } }");
+    var s = try f.loadStore();
+    try testing.expectEqual(map.Function.mode, s.global.mapping.find(.r3).?);
+    try testing.expectEqual(Config.ControlsFrom.@"controls.lua", s.global.source);
+    try testing.expect(!s.overridden(.global));
+    const gb = s.mapping(.gb).*;
+
+    var g = s.global.mapping;
+    _ = g.bind(.pause, .l3);
+    s.setGlobal(g);
+    try s.save(testing.io, testing.allocator);
+    var back = try f.loadStore();
+    try testing.expect(back.global.mapping.eql(&g));
+    try testing.expect(back.mapping(.gb).eql(&gb));
+
+    try testing.expect(!back.reset(.global));
+    try testing.expect(back.global.mapping.eql(&.{}));
+    try back.save(testing.io, testing.allocator);
+    try testing.expect(std.mem.find(u8, try f.read("controls.lua"), "global") == null);
+    const last = try f.loadStore();
+    try testing.expectEqual(null, last.global.saved);
+    try testing.expect(last.mapping(.gb).eql(&gb));
+}
+
+test "global set in config.lua overrides controls.lua" {
+    var f: Fixture = try .init();
+    defer f.deinit();
+    try f.write("config.lua",
+        \\local c = require "controls"
+        \\c.global = { pad = { mode = "l3" } }
+        \\return { controls = c }
+    );
+    try f.write("controls.lua", "return { global = { pad = { mode = 'r3' } } }");
+    var s = try f.loadStore();
+    try testing.expect(s.overridden(.global));
+    try testing.expect(!s.overridden(.gb));
+    try testing.expectEqual(map.Function.mode, s.global.mapping.find(.l3).?);
+    try testing.expect(s.reset(.global));
 }
 
 test "config.lua setting a system: overridden, and reset says so" {
