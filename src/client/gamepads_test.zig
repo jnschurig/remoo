@@ -11,6 +11,7 @@ const rom = @import("test_options").testcore_rom;
 const Keys = Attached.Keys;
 const is_windows = @import("builtin").os.tag == .windows;
 const active = "debug(gamepad): active: new presses count from now on";
+const inactive = "debug(gamepad): inactive: inputs are released";
 const quiet = Attached.quiet_kitty ++ [_][:0]const u8{"--verbose"};
 const focus_in = "\x1b[I";
 const focus_out = "\x1b[O";
@@ -83,11 +84,13 @@ test "gamepads: play, disconnect with a button held, reconnect, and lose and reg
         .{ .bytes = "", .out = "Test Pad 1 disconnected (controller 1)", .act = connect.act() },
         .{ .bytes = "", .out = "Test Pad 1: controller 1", .act = east.act() },
         .{ .bytes = focus_out, .act = none.act() },
-        .{ .bytes = focus_in },
+        .{ .bytes = focus_in, .log = inactive },
         .{ .bytes = "", .log = active, .act = west.act() },
         .{ .bytes = Keys.space },
         .{ .bytes = Keys.typed('c'), .out = Attached.menu_shown },
-        .{ .bytes = focus_out ++ Keys.space, .out = "CONTROLS" },
+        .{ .bytes = "", .log = active },
+        .{ .bytes = focus_out },
+        .{ .bytes = Keys.space, .log = inactive },
         .{ .bytes = focus_in, .log = "controls closed" },
         .{ .bytes = "", .log = active },
     } ++ then_quit));
@@ -138,4 +141,42 @@ test "gamepads: turned off, SDL never starts" {
     try a.r.expectExit(0);
     try pty.expectCount(a.r.log_text, "(gamepad)", 1);
     try pty.expectContains(a.r.log_text, "info(gamepad): off (input.gamepad.enabled)");
+}
+
+test "gamepads: a game button is remapped in the controls screen, plays, and is still there after a restart" {
+    if (is_windows) return error.SkipZigTest;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const pads: Pads = try .init(&in);
+    defer pads.deinit();
+    try in.tmp.dir.writeFile(testing.io, .{ .sub_path = "config.lua", .data = "return { controls = require 'controls' }\n" });
+    const config = try testing.allocator.printSentinel("{s}/config.lua", .{Io.Dir.path.dirname(in.path).?}, 0);
+    defer testing.allocator.free(config);
+    const args = quiet ++ [_][:0]const u8{ "--config", config };
+    const connect: Do = .{ .pads = &pads, .lines = "connect 1\n" };
+    const bind: Do = .{ .pads = &pads, .lines = "press 1 r3\nrelease 1 r3\n" };
+    const play: Do = .{ .pads = &pads, .lines = "press 1 r3\n", .held = HeldButtons.a };
+    const release: Do = .{ .pads = &pads, .lines = "release 1 r3\ndisconnect 1\n", .held = 0 };
+    {
+        var a = try pads.attach(args, &([_]pty.Step{
+            .{ .bytes = "", .log = active, .act = connect.act() },
+            .{ .bytes = Keys.space, .out = "Test Pad 1: controller 1" },
+            .{ .bytes = Keys.typed('c'), .out = Attached.menu_shown },
+            .{ .bytes = comptime Keys.typed('j') ++ Keys.typed('j') ++ Keys.typed('j') ++ Keys.typed('j') ++ "\x1b[13u", .log = active },
+            .{ .bytes = "", .out = "for controller 1 A", .act = bind.act() },
+            .{ .bytes = Keys.space, .log = "info(controls): retropad: controller 1 a bound to gamepad r3" },
+            .{ .bytes = "", .log = "controls closed", .act = play.act() },
+            .{ .bytes = "", .act = release.act() },
+        } ++ then_quit));
+        defer a.deinit();
+        try a.r.expectExit(0);
+        try in.waitForNone();
+    }
+    var a = try pads.attach(args, &([_]pty.Step{
+        .{ .bytes = "", .log = active, .act = connect.act() },
+        .{ .bytes = "", .out = "Test Pad 1: controller 1", .act = play.act() },
+    } ++ then_quit));
+    defer a.deinit();
+    try a.r.expectExit(0);
 }

@@ -223,6 +223,7 @@ const Job = struct {
             job.nudge.reset();
             const active = job.active.load(.acquire);
             const becomes_active = active and !was_active;
+            if (was_active and !active) log.debug("inactive: inputs are released", .{});
             was_active = active;
             if (becomes_active) log.debug("active: new presses count from now on", .{});
             const ran_line = if (fifo.*) |*f| !becomes_active and f.runLine() else false;

@@ -1033,10 +1033,12 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
     while (a.gamepads.next()) |news| {
         const o = switch (news) {
             .connected => |*pad| {
+                if (pad.port) |n| a.panels.setGamepad(n, pad.identity);
                 try a.tellGamepad(.{ .pad = pad, .what = .connected, .system = a.system() }, t);
                 continue;
             },
             .disconnected => |*pad| gone: {
+                if (pad.port) |n| a.panels.setGamepad(n, null);
                 try a.tellGamepad(.{ .pad = pad, .what = .disconnected, .system = null }, t);
                 break :gone try a.player.padGone(a.remote(), pad.port, t);
             },

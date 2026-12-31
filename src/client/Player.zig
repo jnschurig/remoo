@@ -298,12 +298,23 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
 }
 
 pub fn takesPads(p: *const Player, r: ?*const Remote) bool {
+    return p.playsPads(r) or p.bindsPads();
+}
+
+fn bindsPads(p: *const Player) bool {
+    return p.panels.bindsPads() and !p.palette.is_open and p.modes.padsCanAct();
+}
+
+fn playsPads(p: *const Player, r: ?*const Remote) bool {
     const x = r orelse return false;
     return x.status != null and p.catching_up == null and !p.palette.is_open and !p.panels.isOpen() and p.modes.takesPads();
 }
 
 pub fn padInput(p: *Player, r: ?*Remote, port: ?u8, i: Input, change: Reader.Event.Change, now: i96) Allocator.Error!Outcome {
-    if (change == .pressed and !p.takesPads(r)) return .{};
+    if (change == .pressed and !p.playsPads(r)) {
+        if (p.bindsPads()) p.panels.padPressed(i);
+        return .{};
+    }
     p.modes.padInput(port, i, change, now, p.paused(r), &p.fx);
     return p.apply(r, now);
 }
@@ -1243,8 +1254,8 @@ test "the controls screen pauses the game; a rebind is saved, and reaches the co
     try testing.expect(f.panels.controls.isOpen());
     try f.until("paused_by", .panel);
     const screen = &f.panels.controls.screen;
-    try testing.expectEqual(map.System.retropad, screen.system);
-    screen.row = @intCast(std.mem.findScalar(map.Button, screen.system.buttons(), .a).?);
+    try testing.expectEqual(map.Section.retropad, screen.section);
+    screen.row = @intCast(std.mem.findScalar(map.Button, screen.section.system().?.buttons(), .a).?);
     _ = try f.key(.named(.enter));
     _ = try f.typed("m");
     const saved = try f.in.tmp.dir.readFileAlloc(testing.io, "controls.lua", testing.allocator, .limited(1 << 16));
@@ -1256,6 +1267,32 @@ test "the controls screen pauses the game; a rebind is saved, and reaches the co
     _ = try f.typed("m");
     try testing.expect(f.p.modes.buttons(0)[@import("libretro").RETRO_DEVICE_ID_JOYPAD_A]);
     try testing.expect((try f.untilReply(.hold)) == .ok);
+}
+
+test "the controls screen binds new gamepad presses only: not a stick already held, nor without the focus or under the palette" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    _ = try f.typed(" c");
+    _ = try f.p.padInput(&f.r, 0, .rstick_up, .pressed, 0);
+    _ = try f.key(.named(.enter));
+    const screen = &f.panels.controls.screen;
+    const up: map.Slot = .{ .port = 0, .button = .up };
+    _ = try f.p.padInput(&f.r, 0, .rstick_left, .already_held, 0);
+    f.p.modes.setFocus(false);
+    try testing.expect(!f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, 0, .r3, .pressed, 0);
+    f.p.modes.setFocus(true);
+    f.p.palette.open();
+    _ = try f.p.padInput(&f.r, 0, .r3, .pressed, 0);
+    f.p.palette.close();
+    try testing.expect(screen.overlay.? == .prompt);
+    try testing.expectEqual(.dpup, screen.mapping().getPad(up));
+    try testing.expect(f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, null, .r3, .pressed, 0);
+    try testing.expectEqual(null, screen.overlay);
+    try testing.expectEqual(.r3, screen.mapping().getPad(up));
 }
 
 test "another client's switches and panels are told, this one's own and those before it aren't" {

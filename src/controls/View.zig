@@ -4,10 +4,13 @@ const sgr = @import("../render/sgr.zig");
 const boxes = @import("../ui/boxes.zig");
 const common = @import("../ui/common.zig");
 const panel = @import("../ui/panel.zig");
+const text = @import("../term/text.zig");
 const Geom = panel.Geom;
 const Line = panel.Line;
 const map = @import("map.zig");
 const Screen = @import("Screen.zig");
+const Ports = @import("../gamepad/Ports.zig");
+const gamepad = @import("../gamepad/input.zig");
 
 const View = @This();
 
@@ -15,12 +18,31 @@ const title = "Controls";
 const system_header = "System";
 const unbound_text = "unbound";
 
+const no_gamepad = "Gamepad: none";
+const covered_mark = "*";
+const covered_text = "* Global uses this gamepad button, so the game never gets it";
+
 const systems_cols = 10;
-const button_cols = 8;
+const pad_cols = 1 + gamepad.longest_label + covered_mark.len;
+
+const Cols = struct {
+    name: usize,
+    key: usize,
+
+    fn of(l: *const Line, s: *const Screen) Cols {
+        const room = l.cols -| (systems_cols + 1);
+        const wide: Cols, const narrow: Cols = if (s.section == .global)
+            .{ .{ .name = 13, .key = 15 }, .{ .name = 13, .key = 0 } }
+        else
+            .{ .{ .name = 8, .key = 13 }, .{ .name = 7, .key = 8 } };
+        return if (wide.name + wide.key + pad_cols <= room) wide else narrow;
+    }
+};
 
 frame: panel.Frame,
 game: []const u8 = "",
 notice: ?[]const u8 = null,
+gamepads: [map.max_controllers]?Ports.Identity = @splat(null),
 help_buf: [panel.help_buf_len]u8 = undefined,
 help_lines: [panel.max_help_lines][]const u8 = undefined,
 overflow_buf: [1024]u8 = undefined,
@@ -34,7 +56,7 @@ pub fn init(frame: panel.Frame) View {
 pub fn draw(v: *View, w: *Writer, s: *Screen) Writer.Error!void {
     if (try v.frame.drawTooSmall(w)) return;
     try drawHeader(w, v.frame);
-    try drawBody(w, v.frame.geom(), s);
+    try v.drawBody(w, v.frame.geom(), s);
     try v.frame.drawBottom(w);
     const overflow = try v.drawOverlay(w, s);
     try v.drawStatus(w, s, overflow);
@@ -46,18 +68,22 @@ fn drawHeader(w: *Writer, frame: panel.Frame) Writer.Error!void {
     try frame.endHeader(&l);
 }
 
-fn drawBody(w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
+fn drawBody(v: *const View, w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
     const total = g.bodyRows();
     var row = g.firstRow();
     const last = row + total;
-    var notes: [2][]const u8 = undefined;
+    var notes: [3][]const u8 = undefined;
     var n_notes: usize = 0;
     if (s.warning()) |t| {
         notes[n_notes] = t;
         n_notes += 1;
     }
-    if (s.store.overridden(.of(s.system))) {
+    if (s.store.overridden(s.section)) {
         notes[n_notes] = Screen.overridden_text;
+        n_notes += 1;
+    }
+    if (s.layer == .view and s.anyCovered()) {
+        notes[n_notes] = covered_text;
         n_notes += 1;
     }
     for (notes[0..n_notes]) |t| {
@@ -69,9 +95,9 @@ fn drawBody(w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
         row += 1;
     }
     const list_rows = (last -| row) -| 2;
-    const systems = std.enums.values(map.System);
-    const sys_scroll = scrollFor(@backingInt(s.system), list_rows);
-    const btn_scroll = scrollFor(s.row, list_rows);
+    const sections = std.enums.values(map.Section);
+    const section_scroll = scrollFor(@backingInt(s.section), list_rows);
+    const row_scroll = scrollFor(s.row, list_rows -| 1);
     var i: usize = 0;
     while (row < last) : ({
         row += 1;
@@ -86,19 +112,22 @@ fn drawBody(w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
                 l.pad = " ";
             },
             else => {
-                const at = sys_scroll + i - 2;
-                if (at < systems.len) try systemCell(&l, s, systems[at]);
+                const at = section_scroll + i - 2;
+                if (at < sections.len) try sectionCell(&l, s, sections[at]);
             },
         }
         try l.padTo(systems_cols);
         if (s.layer == .view) switch (i) {
             0 => try tabsRow(&l, s),
             1 => try ruleRow(&l, s),
+            2 => {
+                try l.plain("│");
+                try v.headerRow(&l, s);
+            },
             else => {
                 try l.plain("│");
-                const b = btn_scroll + i - 2;
-                const buttons = s.system.buttons();
-                if (b < buttons.len) try buttonRow(&l, s, buttons[b], b == s.row);
+                const at = row_scroll + i - 3;
+                if (at < s.rowCount()) try bindingRow(&l, s, at);
             },
         } else try l.plain(if (i == 1) "┤" else "│");
         try l.end();
@@ -110,11 +139,11 @@ fn scrollFor(sel: usize, rows: u32) usize {
     return if (sel >= rows) sel + 1 - rows else 0;
 }
 
-fn systemCell(l: *Line, s: *const Screen, sys: map.System) Writer.Error!void {
-    const sel = sys == s.system;
+fn sectionCell(l: *Line, s: *const Screen, sec: map.Section) Writer.Error!void {
+    const sel = sec == s.section;
     if (sel) try l.w.writeAll(sgr.reverse);
     try l.plain(" ");
-    try l.plain(Screen.systemLabel(sys));
+    try l.plain(Screen.sectionLabel(sec));
     try l.padTo(systems_cols);
     if (sel) try l.w.writeAll(sgr.no_reverse);
 }
@@ -134,6 +163,7 @@ fn tabLabel(buf: []u8, cells: usize, i: usize) []const u8 {
 }
 
 fn tabsRow(l: *Line, s: *const Screen) Writer.Error!void {
+    if (s.section == .global) return l.plain("│ Any gamepad, every system");
     const cells = tabCells(l, s);
     try l.plain("│");
     for (0..s.mapping().len) |i| {
@@ -146,8 +176,12 @@ fn tabsRow(l: *Line, s: *const Screen) Writer.Error!void {
 }
 
 fn ruleRow(l: *Line, s: *const Screen) Writer.Error!void {
-    const cells = tabCells(l, s);
     try l.plain("┼");
+    if (s.section == .global) {
+        l.pad = "─";
+        return;
+    }
+    const cells = tabCells(l, s);
     for (0..s.mapping().len) |_| {
         for (0..cells) |_| try l.plain("─");
         try l.plain("┴");
@@ -155,29 +189,95 @@ fn ruleRow(l: *Line, s: *const Screen) Writer.Error!void {
     l.pad = "─";
 }
 
-fn buttonRow(l: *Line, s: *const Screen, b: map.Button, selected: bool) Writer.Error!void {
+fn headerRow(v: *const View, l: *Line, s: *const Screen) Writer.Error!void {
+    const cols: Cols = .of(l, s);
     const base = l.at;
+    try l.w.writeAll(sgr.dim);
+    if (cols.key > 0) {
+        try l.padTo(base + cols.name);
+        try l.plain(if (s.section == .global) " Keyboard" else " Key");
+    }
+    try l.padTo(base + cols.name + cols.key);
+    try l.plain(" ");
+    if (s.section == .global) {
+        try l.plain("Gamepad");
+    } else if (v.gamepads[s.tab]) |*id| {
+        const name = id.name.slice();
+        const prefix = "Gamepad: ";
+        if (prefix.len + text.escapedWidth(name, .{}) <= l.cols - l.at) try l.plain(prefix);
+        try l.escaped(name, l.cols, false);
+    } else try l.plain(no_gamepad);
+    try l.w.writeAll(sgr.no_dim);
+}
+
+fn bindingRow(l: *Line, s: *const Screen, at: usize) Writer.Error!void {
+    const cols: Cols = .of(l, s);
+    const selected = at == s.row;
+    const base = l.at;
+    const t = s.targetAt(at);
     if (selected) try l.w.writeAll(sgr.reverse);
     try l.plain(" ");
-    try l.plain(Screen.buttonLabel(b));
-    try l.padTo(base + 1 + button_cols);
-    if (s.mapping().get(.{ .port = s.tab, .button = b })) |k| {
+    try l.plain(switch (t) {
+        .button => |sl| Screen.buttonLabel(sl.button),
+        .function => |f| Screen.functionLabel(f),
+    });
+    try l.padTo(base + cols.name);
+    if (selected) try l.w.writeAll(sgr.no_reverse);
+
+    if (cols.key > 0) {
         var buf: [32]u8 = undefined;
         var kw: Writer = .fixed(&buf);
-        Screen.writeKey(k, &kw) catch unreachable;
-        try l.escaped(kw.buffered(), l.cols, false);
-    } else {
-        try l.w.writeAll(sgr.dim);
-        try l.plain(unbound_text);
-        try l.w.writeAll(sgr.no_dim);
+        const bound = switch (t) {
+            .button => |sl| if (s.mapping().get(sl)) |k| bound: {
+                Screen.writeKey(k, &kw) catch unreachable;
+                break :bound true;
+            } else false,
+            .function => |f| bound: {
+                s.writeFunctionKeys(f, &kw) catch {};
+                break :bound true;
+            },
+        };
+        try cell(l, .{
+            .text = if (bound) kw.buffered() else unbound_text,
+            .dim = !bound or t == .function,
+            .selected = selected and t == .button and s.column == .key,
+            .cols = cols.key,
+        });
     }
+    const covered = t == .button and s.coveredBy(t.button) != null;
+    var buf: [gamepad.longest_label + covered_mark.len]u8 = undefined;
+    const input = s.padOf(t);
+    try cell(l, .{
+        .text = if (input) |i| std.mem.print(&buf, "{s}{s}", .{ i.label(), if (covered) covered_mark else "" }) catch unreachable else unbound_text,
+        .dim = input == null or covered,
+        .selected = selected and (t == .function or s.column == .pad),
+        .cols = pad_cols,
+    });
+}
+
+const Cell = struct {
+    text: []const u8,
+    dim: bool,
+    selected: bool,
+    cols: usize,
+};
+
+fn cell(l: *Line, c: Cell) Writer.Error!void {
+    const base = l.at;
+    if (c.selected) try l.w.writeAll(sgr.reverse);
+    try l.plain(" ");
+    if (c.dim) try l.w.writeAll(sgr.dim);
+    try l.escaped(c.text, c.cols - 1, false);
+    if (c.dim) try l.w.writeAll(sgr.no_dim);
+    try l.padTo(base + c.cols);
+    if (c.selected) try l.w.writeAll(sgr.no_reverse);
 }
 
 fn drawOverlay(v: *View, w: *Writer, s: *Screen) Writer.Error![]const []const u8 {
     const area = v.frame.boxArea();
     const o = s.overlay orelse return &.{};
     var buf: [512]u8 = undefined;
-    var lines_buf: [2][]const u8 = undefined;
+    var lines_buf: [8][]const u8 = undefined;
     const lines: []const []const u8 = switch (o) {
         .help => {
             s.setPageRows(area.rows -| 3);
@@ -188,18 +288,22 @@ fn drawOverlay(v: *View, w: *Writer, s: *Screen) Writer.Error![]const []const u8
         .prompt => blk: {
             var bw: Writer = .fixed(&buf);
             s.writePrompt(&bw) catch {};
-            lines_buf[0] = bw.buffered();
-            if (s.message()) |m| {
-                lines_buf[1] = m;
-                break :blk lines_buf[0..2];
+            var n: usize = 0;
+            var asked = std.mem.splitScalar(u8, bw.buffered(), '\n');
+            while (asked.next()) |line| : (n += 1) lines_buf[n] = line;
+            var rest = s.message() orelse "";
+            while (rest.len > 0 and n < lines_buf.len) : (n += 1) {
+                const cut = text.wrapFit(rest, @max(area.cols -| boxes.frame_cols, 1));
+                lines_buf[n] = rest[0..cut];
+                rest = rest[cut..];
             }
-            break :blk lines_buf[0..1];
+            break :blk lines_buf[0..n];
         },
         .confirm => blk: {
             var bw: Writer = .fixed(&buf);
             s.writeConfirm(&bw) catch {};
-            lines_buf = .{ bw.buffered(), common.confirm_hint };
-            break :blk &lines_buf;
+            lines_buf[0..2].* = .{ bw.buffered(), common.confirm_hint };
+            break :blk lines_buf[0..2];
         },
     };
     const r = boxes.layout(lines, .center, area) orelse {
@@ -318,21 +422,22 @@ test "system list: a pane of system names, the selection; the status line" {
     try testing.expect(isTitleRule(h.line(1)));
     try testing.expectEqualStrings(" System   │", h.trimmed(2));
     try testing.expectEqualStrings("──────────┤", h.trimmed(3));
-    try testing.expectEqualStrings(" SNES     │", h.trimmed(4));
-    try testing.expectEqualStrings(" NES      │", h.trimmed(5));
-    try testing.expectEqualStrings(" Game Boy │", h.trimmed(6));
-    try testing.expectEqualStrings(" RetroPad │", h.trimmed(7));
-    try testing.expectEqualStrings("          │", h.trimmed(8));
-    try testing.expect(h.rowSelected(4, 1, 10));
-    try testing.expect(!h.term.at(4, 11).bg);
-    try testing.expect(!h.rowSelected(5, 1, 10));
+    try testing.expectEqualStrings(" Global   │", h.trimmed(4));
+    try testing.expectEqualStrings(" SNES     │", h.trimmed(5));
+    try testing.expectEqualStrings(" NES      │", h.trimmed(6));
+    try testing.expectEqualStrings(" Game Boy │", h.trimmed(7));
+    try testing.expectEqualStrings(" RetroPad │", h.trimmed(8));
+    try testing.expectEqualStrings("          │", h.trimmed(9));
+    try testing.expect(h.rowSelected(5, 1, 10));
+    try testing.expect(!h.term.at(5, 11).bg);
+    try testing.expect(!h.rowSelected(4, 1, 10));
     try testing.expect(std.mem.startsWith(u8, h.line(10), " CONTROLS  ?: help  Esc: back  Space: close"));
 
     h.char('j');
     h.char('j');
     try h.render();
-    try testing.expect(h.rowSelected(6, 1, 10));
-    try testing.expect(!h.rowSelected(4, 1, 10));
+    try testing.expect(h.rowSelected(7, 1, 10));
+    try testing.expect(!h.rowSelected(5, 1, 10));
 
     const gb = h.ctl.store.systems.getPtr(.gb);
     gb.source = .config;
@@ -354,26 +459,32 @@ test "system view: the systems pane stays, a divider, tabs, button rows, the sel
     try testing.expect(isTitleRule(h.line(1)));
     try testing.expectEqualStrings(" System   │ Controller 1 │ Controller 2 │", h.trimmed(2));
     try testing.expectEqualStrings("──────────┼──────────────┴──────────────┴─────────", h.trimmed(3));
-    try testing.expectEqualStrings(" SNES     │ Up      e", h.trimmed(4));
-    try testing.expectEqualStrings(" NES      │ Down    d", h.trimmed(5));
-    try testing.expectEqualStrings(" Game Boy │ Left    s", h.trimmed(6));
-    try testing.expectEqualStrings(" RetroPad │ Right   f", h.trimmed(7));
-    try testing.expectEqualStrings("          │ Select  g", h.trimmed(11));
-    try testing.expectEqualStrings("          │", h.trimmed(12));
-    try testing.expect(h.rowSelected(5, 1, 10));
-    try testing.expect(!h.term.at(5, 11).bg);
+    try testing.expectEqualStrings(" Global   │         Key          Gamepad: none", h.trimmed(4));
+    try testing.expectEqualStrings(" SNES     │ Up      e            D-pad up", h.trimmed(5));
+    try testing.expectEqualStrings(" NES      │ Down    d            D-pad down", h.trimmed(6));
+    try testing.expectEqualStrings(" Game Boy │ Left    s            D-pad left", h.trimmed(7));
+    try testing.expectEqualStrings(" RetroPad │ Right   f            D-pad right", h.trimmed(8));
+    try testing.expectEqualStrings("          │ Select  g            Select", h.trimmed(12));
+    try testing.expectEqualStrings("          │", h.trimmed(13));
+    try testing.expect(h.rowSelected(6, 1, 10));
+    try testing.expect(!h.term.at(6, 11).bg);
     try testing.expect(h.term.at(2, 13).bg and !h.term.at(2, 28).bg);
-    try testing.expect(h.rowSelected(4, 12, 50));
-    try testing.expect(!h.term.at(4, 11).bg);
+    try testing.expect(h.rowSelected(5, 12, 32));
+    try testing.expect(!h.term.at(5, 11).bg and !h.term.at(5, 33).bg);
+    h.char('l');
+    try h.render();
+    try testing.expect(h.rowSelected(5, 12, 19) and h.rowSelected(5, 33, 47));
+    try testing.expect(!h.term.at(5, 20).bg and !h.term.at(5, 32).bg);
+    h.char('h');
 
     h.char('L');
     h.char('j');
     try h.render();
     try testing.expect(h.term.at(2, 28).bg and !h.term.at(2, 13).bg);
-    try testing.expectEqualStrings(" NES      │ Down    unbound", h.trimmed(5));
-    try testing.expect(h.term.at(5, 21).dim and !h.term.at(5, 13).dim);
-    try testing.expect(h.rowSelected(5, 12, 50));
-    try testing.expect(!h.rowSelected(4, 12, 50));
+    try testing.expectEqualStrings(" NES      │ Down    unbound      D-pad down", h.trimmed(6));
+    try testing.expect(h.term.at(6, 21).dim and !h.term.at(6, 13).dim);
+    try testing.expect(h.rowSelected(6, 12, 32));
+    try testing.expect(!h.term.at(5, 13).bg);
 
     h.char('H');
     h.named(.enter);
@@ -381,17 +492,17 @@ test "system view: the systems pane stays, a divider, tabs, button rows, the sel
     h.char('j');
     h.named(.backspace);
     try h.render();
-    try testing.expectEqualStrings(" NES      │ Down    ↑", h.trimmed(5));
-    try testing.expectEqualStrings(" Game Boy │ Left    unbound", h.trimmed(6));
+    try testing.expectEqualStrings(" NES      │ Down    ↑            D-pad down", h.trimmed(6));
+    try testing.expectEqualStrings(" Game Boy │ Left    unbound      D-pad left", h.trimmed(7));
 
     h.char('h');
     try h.render();
     try testing.expectEqualStrings(" System   │", h.trimmed(2));
     try testing.expectEqualStrings("──────────┤", h.trimmed(3));
-    try testing.expectEqualStrings(" NES      │", h.trimmed(5));
-    try testing.expectEqualStrings(" RetroPad │", h.trimmed(7));
-    try testing.expectEqualStrings("          │", h.trimmed(8));
-    try testing.expect(h.rowSelected(5, 1, 10));
+    try testing.expectEqualStrings(" NES      │", h.trimmed(6));
+    try testing.expectEqualStrings(" RetroPad │", h.trimmed(8));
+    try testing.expectEqualStrings("          │", h.trimmed(9));
+    try testing.expect(h.rowSelected(6, 1, 10));
 }
 
 test "system view: short tab labels when the long ones don't fit" {
@@ -411,9 +522,10 @@ test "system view scrolls to keep the selected row in view" {
     for (0..11) |_| h.char('j');
     try h.render();
     try testing.expectEqualStrings(" System   │ 1 │ 2 │", h.trimmed(2));
-    try testing.expectEqualStrings("          │ Select  g", h.trimmed(8));
-    try testing.expect(h.rowSelected(8, 12, 40));
-    try testing.expectEqualStrings(" SNES     │ Y       j", h.trimmed(4));
+    try testing.expectEqualStrings(" RetroPad │ Select g       Select", h.trimmed(8));
+    try testing.expect(h.rowSelected(8, 12, 26));
+    try testing.expectEqualStrings(" Global   │        Key     Gamepad: none", h.trimmed(4));
+    try testing.expectEqualStrings(" SNES     │ L      a       L1", h.trimmed(5));
 }
 
 test "the prompt box: the question, a refusal under it, and the move question" {
@@ -422,17 +534,17 @@ test "the prompt box: the question, a refusal under it, and the move question" {
     h.openAt(.snes);
     h.named(.enter);
     try h.render();
-    try testing.expect(h.rowOf("Press a key for controller 1 Up · Esc cancels") != null);
+    try testing.expect(h.lineHas(h.rowOf("Press a key or gamepad button").? + 1, "for controller 1 Up · Esc cancels"));
 
     h.char(' ');
     try h.render();
     const refusal = h.rowOf("Space can't be bound: it is the leader").?;
-    try testing.expect(h.lineHas(refusal - 1, "Press a key for controller 1 Up"));
+    try testing.expect(h.lineHas(refusal - 1, "for controller 1 Up"));
     try testing.expect(!h.lineHas(16, "can't be bound"));
 
     h.char('k');
     try h.render();
-    try testing.expect(h.rowOf("\"k\" is controller 1 B. Enter: move it here · Esc: cancel") != null);
+    try testing.expect(h.lineHas(h.rowOf("\"k\" is controller 1 B.").? + 1, "Enter: move it here · Esc: cancel"));
 }
 
 test "confirmation, error and help boxes; a message on the status line" {
@@ -526,13 +638,87 @@ test "too small, a box with no room on the status line, and a panel over a game"
     try testing.expect(std.mem.endsWith(u8, h.line(p.row + 1), "│" ++ hashes[0..10]));
     try testing.expect(std.mem.startsWith(u8, h.line(p.row + 2), hashes[0..10] ++ "│──────────┼──────────────┴"));
     try testing.expect(std.mem.endsWith(u8, h.line(p.row + 2), "─│" ++ hashes[0..10]));
-    try testing.expect(std.mem.startsWith(u8, h.line(p.row + 3), hashes[0..10] ++ "│ SNES     │ Up      e"));
-    try testing.expect(h.rowSelected(p.row + 3, p.col + 12, p.col + p.cols - 2));
-    try testing.expect(h.rowSelected(p.row + 4, p.col + 1, p.col + 10));
+    try testing.expect(std.mem.startsWith(u8, h.line(p.row + 3), hashes[0..10] ++ "│ Global   │         Key          Gamepad: none"));
+    try testing.expect(std.mem.startsWith(u8, h.line(p.row + 4), hashes[0..10] ++ "│ SNES     │ Up      e            D-pad up"));
+    try testing.expect(h.rowSelected(p.row + 4, p.col + 12, p.col + 32));
+    try testing.expect(h.rowSelected(p.row + 5, p.col + 1, p.col + 10));
     try testing.expect(std.mem.startsWith(u8, h.line(p.row + p.rows - 1), hashes[0..10] ++ "└──"));
     try testing.expect(h.lineHas(24, "Zel\\eda · paused"));
     h.char('?');
     try h.render();
     try testing.expectEqualStrings(&hashes, h.line(p.row + p.rows));
     try testing.expectEqualStrings(&hashes, h.line(p.row - 1));
+}
+
+test "the gamepad column names the controller's gamepad, and marks what Global covers" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.view.gamepads[0] = .init(.{ .name = "DualSense" });
+    h.view.gamepads[1] = .init(.{ .name = "Xbox Series X\x1b Controller" });
+    h.ctl.store.global.mapping.pad.set(.mute, .south);
+    h.openAt(.snes);
+    try h.render();
+    try testing.expect(std.mem.startsWith(u8, h.line(2), " * Global uses this gamepad button"));
+    try testing.expectEqualStrings(" Global   │         Key          Gamepad: DualSense", h.trimmed(5));
+    try testing.expectEqualStrings("          │ B       k            South*", h.trimmed(11));
+    try testing.expect(h.term.at(11, 34).dim and !h.term.at(10, 34).dim);
+    h.char('L');
+    try h.render();
+    try testing.expect(h.lineHas(5, "Key          Xbox Series X"));
+    h.char('L');
+    h.ctl.store.global.mapping.pad.set(.mute, .r3);
+    try h.render();
+    try testing.expectEqualStrings(" System   │ Controller 1 │ Controller 2 │", h.trimmed(2));
+}
+
+test "Global: its functions, their keys for reference, and in a narrow window without them" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.ctl.store.global.mapping.pad.set(.pause, .rstick_right);
+    h.ctl.openGlobal();
+    h.char('j');
+    try h.render();
+    try testing.expectEqualStrings(" System   │ Any gamepad, every system", h.trimmed(2));
+    try testing.expectEqualStrings(" Global   │              Keyboard       Gamepad", h.trimmed(4));
+    try testing.expectEqualStrings(" SNES     │ TUI mode     Esc            unbound", h.trimmed(5));
+    try testing.expectEqualStrings(" NES      │ Pause        Space p        R-stick right", h.trimmed(6));
+    try testing.expectEqualStrings("          │ Quick save   Ctrl-S         unbound", h.trimmed(11));
+    try testing.expectEqualStrings("          │ Volume down  Space a j      unbound", h.trimmed(15));
+    try testing.expect(h.term.at(6, 26).dim and h.rowSelected(6, 12, 24) and h.rowSelected(6, 40, 54) and !h.term.at(6, 30).bg);
+
+    var n = try Harness.create(40, 18);
+    defer n.destroy();
+    n.ctl.store.global.mapping.pad.set(.normal_speed, .rstick_right);
+    n.ctl.openGlobal();
+    try n.render();
+    try testing.expectEqualStrings(" Global   │              Gamepad", n.trimmed(4));
+    try testing.expectEqualStrings("          │ Normal speed R-stick right", n.trimmed(9));
+}
+
+test "every key and gamepad label is readable in 40 columns" {
+    var h = try Harness.create(40, 20);
+    defer h.destroy();
+    h.view.gamepads[0] = .init(.{ .name = "Wireless Controller" });
+    h.openAt(.snes);
+    h.named(.backspace);
+    h.char('j');
+    h.named(.enter);
+    _ = h.ctl.pad(.rstick_right);
+    h.char('j');
+    h.named(.enter);
+    h.named(.left_shift);
+    try h.render();
+    try testing.expect(h.lineHas(4, "Key     Wireless"));
+    try testing.expectEqualStrings(" SNES     │ Up     unbound D-pad up", h.trimmed(5));
+    try testing.expectEqualStrings(" NES      │ Down   d       R-stick right", h.trimmed(6));
+    try testing.expect(h.lineHas(7, "Left   Left"));
+    try testing.expect(h.lineHas(7, " D-pad left"));
+
+    h.ctl.store.global.mapping.pad.set(.normal_speed, .r3);
+    h.named(.enter);
+    _ = h.ctl.pad(.r3);
+    try h.render();
+    const row = h.rowOf("R3 can't be bound").?;
+    try testing.expect(h.lineHas(row - 1, "for controller 1 Left"));
+    try testing.expect(h.lineHas(row + 1, "Normal speed"));
 }

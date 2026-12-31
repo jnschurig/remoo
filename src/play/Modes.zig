@@ -391,7 +391,7 @@ pub fn setFocus(m: *Modes, focused: bool) void {
     if (!m.padsCanAct()) m.pads.releaseAll();
 }
 
-fn padsCanAct(m: *const Modes) bool {
+pub fn padsCanAct(m: *const Modes) bool {
     return m.focused or m.config.background_pads;
 }
 
@@ -1052,6 +1052,7 @@ fn normalized(k: keys.Key) keys.Key {
 
 const testing = std.testing;
 const logs = @import("../testing/logs.zig");
+const ControlsScreen = @import("../controls/Screen.zig");
 const ms = std.time.ns_per_ms;
 const Button = map.Button;
 
@@ -3085,5 +3086,26 @@ test "gamepad functions: a menu, a mode switch, losing focus and disconnecting e
             else => h.m.padGone(null, &h.out),
         }
         try testing.expect(!has(h.tickAt(1000), .{ .audio = .volume_up }));
+    }
+}
+
+test "the keys the controls screen shows for Global's functions do the same" {
+    const config: keyname.Reserved = .{};
+    for (std.enums.values(map.Function)) |f| {
+        var h: Harness = .init(.{ .path = .kitty });
+        errdefer std.debug.print("{t}\n", .{f});
+        if (f == .step) h.paused = true;
+        const wanted = effectOf(f, h.paused);
+        var fx: []const Effect = &.{};
+        switch (ControlsScreen.functionKeys(f, config)) {
+            .after_leader => |chars| {
+                _ = h.key(leader.event(config.leader), 0);
+                for (chars) |c| fx = h.key(press(c), 1);
+            },
+            .direct => |c| fx = h.key(press(c), 1),
+            .escape => fx = h.key(named(.escape), 1),
+            .reserved => |k| fx = h.key(leader.event(k), 1),
+        }
+        if (wanted) |want| try testing.expect(has(fx, want)) else try testing.expectEqual(Mode.tui, h.m.view().mode);
     }
 }
