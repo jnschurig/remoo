@@ -501,7 +501,7 @@ fn makeSdl3(
             for ([_][]const u8{ "IOKit", "CoreFoundation", "ForceFeedback" }) |framework| mod.linkFramework(framework, .{});
         },
         .windows => for ([_][]const u8{ "advapi32", "dxguid", "gdi32", "ole32", "oleaut32", "setupapi", "shell32", "user32", "winmm" }) |dll| {
-            mod.linkSystemLibrary(dll, .{});
+            mod.linkSystemLibrary(dll, .{ .use_pkg_config = .no });
         },
         else => {},
     }
