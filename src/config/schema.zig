@@ -276,7 +276,7 @@ pub fn validate(cfg: *Config, scratch: Allocator, root: Value, opts: Options) Al
     }
     if (opts.cross_check and errors.items.len == 0) {
         try errors.appendSlice(scratch, try crossCheck(cfg, scratch));
-        try warnings.appendSlice(scratch, try crossWarnings(cfg, scratch));
+        try warnings.appendSlice(scratch, try crossWarnings(cfg, scratch, .all));
     }
     return .{ .errors = errors.items, .warnings = warnings.items, .via_controls_lua = walk.via };
 }
@@ -372,7 +372,7 @@ pub fn validateLayered(cfg: *Config, scratch: Allocator, root: Value, controls_l
     var warnings: std.ArrayList([]const u8) = .empty;
     try warnings.appendSlice(scratch, own_report.warnings);
     try warnings.appendSlice(scratch, report.warnings);
-    if (opts.cross_check) try warnings.appendSlice(scratch, try crossWarnings(cfg, scratch));
+    if (opts.cross_check) try warnings.appendSlice(scratch, try crossWarnings(cfg, scratch, .all));
     return .{ .errors = errors.items, .warnings = warnings.items, .via_controls_lua = report.via_controls_lua };
 }
 
@@ -415,13 +415,15 @@ pub fn crossCheck(cfg: *const Config, scratch: Allocator) Allocator.Error![]cons
     return out.items;
 }
 
-pub fn crossWarnings(cfg: *const Config, scratch: Allocator) Allocator.Error![]const []const u8 {
+pub const Covered = enum { set_in_config, all };
+
+pub fn crossWarnings(cfg: *const Config, scratch: Allocator, covered: Covered) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     if (cfg.controls_lua) |own| for (std.enums.values(map.System)) |sys| {
         const m = own.get(sys) orelse continue;
         try reservedIn(cfg, scratch, &out, controls_label, @tagName(sys), &m, ", so it does nothing");
     };
-    try coveredByGlobal(cfg, scratch, &out);
+    if (covered == .all or cfg.controls_from.get(.global) == .config) try coveredByGlobal(cfg, scratch, &out);
     return out.items;
 }
 

@@ -132,7 +132,7 @@ pub fn resolve(io: Io, gpa: Allocator, arena: Allocator, opts: *const cli.Option
         else
             .{ .kind = .invalid, .path = invalid_path.?, .messages = clashes });
     }
-    const crossed = try schema.crossWarnings(&cfg, arena);
+    const crossed = try schema.crossWarnings(&cfg, arena, .set_in_config);
     if (crossed.len > 0) s.warnings = try std.mem.concat(arena, []const u8, &.{ s.warnings, crossed });
     s.cfg = cfg;
     return .{ .ok = s };
@@ -714,7 +714,7 @@ test "controls.lua: not required, and overridden by the config" {
     try testing.expect(!over.cfg.overridesControlsLua(.snes));
 }
 
-test "controls.lua: global applies, is overridden, and covers game buttons" {
+test "controls.lua: global applies and is overridden; only config.lua's warns about game buttons" {
     var f: Fixture = try .init();
     defer f.deinit();
     try f.d.write("remoo/controls.lua", "return { global = { pad = { mode = 'select', pause = 'r3' } } }");
@@ -723,8 +723,7 @@ test "controls.lua: global applies, is overridden, and covers game buttons" {
     try testing.expectEqual(map.Function.mode, r.cfg.controls.global.find(.select).?);
     try testing.expectEqual(Config.ControlsFrom.@"controls.lua", r.cfg.controls_from.get(.global));
     try testing.expect(r.cfg.inControlsLua(.global) and !r.cfg.overridesControlsLua(.global));
-    try testing.expectEqual(1, r.warnings.len);
-    try testing.expectEqualStrings("controls.lua: global.pad.mode: \"select\" is also bound to select; games no longer get it", r.warnings[0]);
+    try testing.expectEqual(0, r.warnings.len);
     var opts = cli.parse(&.{ "play", "g" }).ok;
     applyTo(&r, &opts);
     try testing.expect(opts.controls.global.mapping.eql(&r.cfg.controls.global));
@@ -735,7 +734,7 @@ test "controls.lua: global applies, is overridden, and covers game buttons" {
 
     try f.d.write("remoo/config.lua",
         \\local c = require "controls"
-        \\c.global = { pad = { mode = "l3" } }
+        \\c.global = { pad = { mode = "start" } }
         \\return { controls = c }
     );
     var over = (try f.run(&.{ "play", "g" })).ok;
@@ -743,7 +742,8 @@ test "controls.lua: global applies, is overridden, and covers game buttons" {
     try testing.expectEqual(null, over.cfg.controls.global.find(.r3));
     try testing.expectEqual(Config.ControlsFrom.config, over.cfg.controls_from.get(.global));
     try testing.expect(over.cfg.overridesControlsLua(.global));
-    try testing.expectEqual(0, over.warnings.len);
+    try testing.expectEqual(1, over.warnings.len);
+    try testing.expectEqualStrings("controls.global.pad.mode: \"start\" is also bound to start; games no longer get it", over.warnings[0]);
 }
 
 test "controls.lua: reserved keys, after the flags, are warnings; the config's are errors" {
