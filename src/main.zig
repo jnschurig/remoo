@@ -381,6 +381,9 @@ test {
     _ = @import("testing/logs.zig");
     _ = @import("libretro/core_log.zig");
     _ = @import("gamepad/sdl.zig");
+    _ = @import("gamepad/input.zig");
+    _ = @import("gamepad/Analog.zig");
+    _ = @import("gamepad/Ports.zig");
     _ = @import("audio/ma.zig");
     _ = @import("config/lua.zig");
     _ = @import("config/stuck_test.zig");
