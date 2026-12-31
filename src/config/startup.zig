@@ -154,6 +154,7 @@ pub fn applyTo(s: *const Startup, opts: *cli.Options) void {
     opts.look = cfg.video.look();
     opts.status_line = cfg.status_line;
     opts.controls = .init(cfg, s.controls_path);
+    opts.gamepad = cfg.input.gamepad;
     const tuning: cli.Tuning = .{
         .speed = cfg.emulation.speed,
         .present_fps = cfg.video.present_fps,

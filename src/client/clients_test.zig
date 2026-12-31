@@ -1,13 +1,12 @@
 const std = @import("std");
 const testing = std.testing;
-const client = @import("../control/client.zig");
 const registry = @import("../control/registry.zig");
 const Attached = @import("../testing/Attached.zig");
 const ControlClient = @import("../testing/ControlClient.zig");
+const HeldButtons = @import("../testing/HeldButtons.zig");
 const Instances = @import("../testing/Instances.zig");
 const pty = @import("../testing/pty.zig");
 const wait = @import("../testing/wait.zig");
-const testcore = @import("testcore_spec");
 const rom = @import("test_options").testcore_rom;
 
 const Keys = Attached.Keys;
@@ -154,43 +153,15 @@ test "clients: another's mode switch and panel are told, and once it is killed t
     }
 }
 
-const Buttons = struct {
-    in: *const Instances,
-    want: u16,
-
-    fn act(b: *const Buttons) pty.Act {
-        return .{ .ctx = b, .func = do };
-    }
-
-    fn do(ctx: *const anyopaque) anyerror!void {
-        const b: *const Buttons = @ptrCast(@alignCast(ctx));
-        var l = try b.in.list();
-        defer l.deinit();
-        var conn: client.Conn = try .open(testing.allocator, &l.entries[0].meta, wait.default_timeout);
-        defer conn.close();
-        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-        defer arena.deinit();
-        const d: wait.Deadline = .start(testing.io, "the core to see the buttons");
-        while (true) : (try d.tick()) {
-            const sram = (try conn.call(.read_ram, arena.allocator(), .{ .space = "save_ram", .addr = 0, .len = testcore.sram_size })).ok.data.bytes;
-            if (testcore.sramButtons(sram, 0) == b.want) return;
-        }
-    }
-};
-
-const lr = @import("libretro");
-const button_a: u16 = 1 << lr.RETRO_DEVICE_ID_JOYPAD_A;
-const button_b: u16 = 1 << lr.RETRO_DEVICE_ID_JOYPAD_B;
-
 test "clients: two hold different buttons; a killed one lets go of its own only" {
     if (is_windows) return error.SkipZigTest;
     var in: Instances = try .init();
     defer in.deinit();
     defer in.killAll();
     const id = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom });
-    const both: Buttons = .{ .in = &in, .want = button_a | button_b };
-    const mine: Buttons = .{ .in = &in, .want = button_a };
-    const none: Buttons = .{ .in = &in, .want = 0 };
+    const both: HeldButtons = .{ .in = &in, .want = HeldButtons.a | HeldButtons.b };
+    const mine: HeldButtons = .{ .in = &in, .want = HeldButtons.a };
+    const none: HeldButtons = .{ .in = &in, .want = 0 };
     var second: Second = .{ .in = &in, .id = &id, .script = undefined };
     second.script = &.{
         .{ .bytes = Keys.typed('k'), .log = first_picture, .act = both.act() },

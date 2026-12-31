@@ -21,7 +21,7 @@ const fast_poll: Io.Duration = .fromMilliseconds(2);
 const slow_poll: Io.Duration = .fromMilliseconds(250);
 const settle_time: Io.Duration = .fromMilliseconds(250);
 const devices_check_ns = std.time.ns_per_s;
-const max_pads = 16;
+pub const max_pads = 16;
 
 var orphans_alive: std.atomic.Value(u32) = .init(0);
 
@@ -224,6 +224,7 @@ const Job = struct {
             const active = job.active.load(.acquire);
             const becomes_active = active and !was_active;
             was_active = active;
+            if (becomes_active) log.debug("active: new presses count from now on", .{});
             const ran_line = if (fifo.*) |*f| !becomes_active and f.runLine() else false;
 
             sdl.poll();

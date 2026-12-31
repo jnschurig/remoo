@@ -372,7 +372,6 @@ pub fn handle(m: *Modes, input: keys.Input, now: i96, paused: bool, out: *Effect
     m.tick(now, paused, out);
     switch (input) {
         .focus => |gained| {
-            m.setFocus(gained);
             if (!gained) {
                 log.debug("focus lost: releasing every button", .{});
                 m.releaseKeys();
@@ -392,8 +391,12 @@ pub fn setFocus(m: *Modes, focused: bool) void {
     if (!m.padsCanAct()) m.pads.releaseAll();
 }
 
-pub fn padsCanAct(m: *const Modes) bool {
+fn padsCanAct(m: *const Modes) bool {
     return m.focused or m.config.background_pads;
+}
+
+pub fn takesPads(m: *const Modes) bool {
+    return m.padsCanAct() and !m.empty and m.modal == .none and m.menu_open == null;
 }
 
 pub fn padInput(m: *Modes, port: ?u8, i: Input, change: Reader.Event.Change, now: i96, paused: bool, out: *Effects) void {
@@ -413,7 +416,7 @@ pub fn padGone(m: *Modes, port: ?u8, out: *Effects) void {
 }
 
 fn padPressed(m: *Modes, port: ?u8, i: Input, now: i96, paused: bool, out: *Effects) void {
-    if (!m.padsCanAct() or m.modal != .none or m.menu_open != null) return;
+    if (!m.takesPads()) return;
     if (m.config.global.find(i)) |f| {
         m.runFunction(f, paused, out);
         return m.pads.repeat(f, port, i, now);
@@ -1086,6 +1089,7 @@ const Harness = struct {
     fn in(h: *Harness, input: keys.Input, t_ms: i96) []const Effect {
         h.t = t_ms * ms;
         h.out.clear();
+        if (input == .focus) h.m.setFocus(input.focus);
         h.m.handle(input, h.t, h.paused, &h.out);
         h.apply();
         return h.out.slice();

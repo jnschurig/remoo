@@ -72,8 +72,12 @@ pub fn waitForOne(in: *const Instances) ![]u8 {
     }
 }
 
+pub fn readLog(in: *const Instances) ![]u8 {
+    return in.tmp.dir.readFileAlloc(testing.io, log_name, testing.allocator, .limited(4 << 20));
+}
+
 fn printLog(in: *const Instances) void {
-    const text = in.tmp.dir.readFileAlloc(testing.io, log_name, testing.allocator, .limited(1 << 20)) catch |err| {
+    const text = in.readLog() catch |err| {
         std.debug.print("no {s}: {t}\n", .{ log_name, err });
         return;
     };

@@ -506,6 +506,7 @@ test {
     _ = @import("client/Sound.zig");
     _ = @import("client/Client.zig");
     _ = @import("client/Player.zig");
+    _ = @import("client/Gamepads.zig");
     _ = @import("client/Messages.zig");
     _ = @import("client/MessagesView.zig");
     _ = @import("client/Palette.zig");
@@ -546,6 +547,7 @@ test {
     _ = @import("play/Terminal.zig");
     _ = Runner;
     _ = @import("client/clients_test.zig");
+    _ = @import("client/gamepads_test.zig");
     _ = @import("client/palette_test.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");

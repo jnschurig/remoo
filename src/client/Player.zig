@@ -17,6 +17,8 @@ const fs_path = @import("../fs/path.zig");
 const common = @import("../ui/common.zig");
 const Modes = @import("../play/Modes.zig");
 const scale = @import("../render/scale.zig");
+const Input = @import("../gamepad/input.zig").Input;
+const Reader = @import("../gamepad/Reader.zig");
 const Commands = @import("Commands.zig");
 const Completer = @import("Completer.zig");
 const Link = @import("Link.zig");
@@ -75,8 +77,10 @@ pub fn init(modes: Modes.Config, panels: *Panels, commands: Commands, sync: Sync
         .os = os,
     };
     const runner = &commands.runner;
+    var config = modes;
+    config.global = panels.controls.global();
     return .{
-        .modes = .init(modes),
+        .modes = .init(config),
         .panels = panels,
         .palette = .init(panels.gpa, palette),
         .commands = commands,
@@ -158,7 +162,7 @@ pub fn take(p: *Player, r: *Remote, event: Remote.Event, now: i96) Allocator.Err
     }
 }
 
-fn systemOf(r: *const Remote) map.System {
+pub fn systemOf(r: *const Remote) map.System {
     return .named(r.session.system);
 }
 
@@ -193,6 +197,11 @@ pub fn showUnlisted(p: *Player, notice: []const u8, now: i96) void {
     w.writeAll(text.utf8Cut(notice, p.shown.len - w.end)) catch unreachable;
     p.modes.showNotice(w.buffered(), now);
     p.panels.dirty = true;
+}
+
+pub fn tellGamepad(p: *Player, said: []const u8, now: i96) Allocator.Error!void {
+    if (p.modes.notice) |n| if (n.until == null) return p.panels.messages.notice(.info, said);
+    try p.showNotice(.info, said, now);
 }
 
 const News = enum { none, game_mode, tui_mode, panel };
@@ -285,6 +294,22 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
     }
     if (p.panels.cover()) return p.afterPanel(r, try p.panels.handle(r, in, now), now);
     p.modes.handle(in, now, p.paused(r), &p.fx);
+    return p.apply(r, now);
+}
+
+pub fn takesPads(p: *const Player, r: ?*const Remote) bool {
+    const x = r orelse return false;
+    return x.status != null and p.catching_up == null and !p.palette.is_open and !p.panels.isOpen() and p.modes.takesPads();
+}
+
+pub fn padInput(p: *Player, r: ?*Remote, port: ?u8, i: Input, change: Reader.Event.Change, now: i96) Allocator.Error!Outcome {
+    if (change == .pressed and !p.takesPads(r)) return .{};
+    p.modes.padInput(port, i, change, now, p.paused(r), &p.fx);
+    return p.apply(r, now);
+}
+
+pub fn padGone(p: *Player, r: ?*Remote, port: ?u8, now: i96) Allocator.Error!Outcome {
+    p.modes.padGone(port, &p.fx);
     return p.apply(r, now);
 }
 
@@ -773,6 +798,42 @@ const Rig = struct {
         return f.p.handle(&f.r, .{ .key = e }, 0);
     }
 };
+
+test "gamepads press nothing before the first status, in the palette or behind a panel; releases always arrive" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try testing.expect(!f.p.takesPads(null) and !f.p.takesPads(&f.r));
+    while (f.r.status == null) _ = try f.next();
+    try f.settle();
+    try testing.expect(f.p.takesPads(&f.r));
+
+    const down = struct {
+        fn get(p: *const Player) bool {
+            return std.mem.findScalar(bool, &p.modes.sent[0], true) != null;
+        }
+    }.get;
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(down(&f.p));
+    f.p.palette.open();
+    try testing.expect(!f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, 0, .south, .released, 0);
+    try testing.expect(!down(&f.p));
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(!down(&f.p));
+    f.p.palette.close();
+
+    f.p.showMessages(null);
+    try testing.expect(!f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(!down(&f.p));
+    f.panels.closeMessages();
+
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(down(&f.p));
+    _ = try f.p.padGone(&f.r, 0, 0);
+    try testing.expect(!down(&f.p));
+}
 
 test "a player's switches and pauses reach the session, and the session's reach the player" {
     var f: Rig = undefined;

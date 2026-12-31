@@ -56,7 +56,7 @@ fn Text(comptime capacity: usize) type {
             return t;
         }
 
-        fn slice(t: *const Self) []const u8 {
+        pub fn slice(t: *const Self) []const u8 {
             return t.bytes[0..t.len];
         }
 

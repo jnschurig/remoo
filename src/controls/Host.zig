@@ -67,6 +67,11 @@ pub fn mapping(h: *const Host, sys: map.System) *const map.Mapping {
     return h.store.mapping(sys);
 }
 
+pub fn global(h: *const Host) *const map.Global {
+    h.pinned.assertNotMoved();
+    return &h.store.global.mapping;
+}
+
 pub fn mappings(h: *const Host) map.Mappings {
     return h.store.mappings();
 }
