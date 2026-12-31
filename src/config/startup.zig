@@ -157,7 +157,7 @@ pub fn applyTo(s: *const Startup, opts: *cli.Options) void {
     const tuning: cli.Tuning = .{
         .speed = cfg.emulation.speed,
         .present_fps = cfg.video.present_fps,
-        .keys = cfg.input,
+        .keys = cfg.input.reserved(),
         .audio_buffer_ms = cfg.audio.buffer_ms,
         .audio_period_ms = cfg.audio.period_ms,
         .volume_step = cfg.audio.step,

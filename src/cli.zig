@@ -543,8 +543,10 @@ pub fn parse(args: []const [:0]const u8) Result {
                     return .{ .err = .{ .kind = .invalid_keyboard, .arg = name, .value = value } },
             }
         } else if (dottedFlag(arg)) |d| {
-            const k = schema.find(d.path) orelse
-                return .{ .err = .{ .kind = .unknown_key, .arg = d.flag, .value = schema.suggestFlag(d.path) orelse "" } };
+            const k = schema.find(d.path) orelse return .{ .err = if (schema.isTable(d.path))
+                .{ .kind = .table_key, .arg = d.flag }
+            else
+                .{ .kind = .unknown_key, .arg = d.flag, .value = schema.suggestFlag(d.path) orelse "" } };
             if (!schema.keys[k].flag) return .{ .err = .{ .kind = .table_key, .arg = d.flag } };
             const value = d.inline_value orelse blk: {
                 i += 1;
@@ -1710,6 +1712,7 @@ test "usage documents core" {
 
 test "dotted config flags: both value forms, in order" {
     const o = try expectCommand(&.{ "play", "g", "--emulation.speed", "2", "--audio.step=30", "--speed", "4", "--roms.open_last", "true", "--cores.buildbot_url=" }, .play);
+    try testing.expectEqualStrings("false", setText(&try expectCommand(&.{"--input.gamepad.enabled=false"}, .browse), "input.gamepad.enabled").?);
     const s = o.sets();
     try testing.expectEqual(5, s.len);
     try testing.expectEqualStrings("--emulation.speed", s[0].flag);
@@ -1727,6 +1730,8 @@ test "dotted config flags: unknown, table-valued and missing values" {
     try testing.expectEqualStrings("emulation.speed", parse(&.{"--emulation.sped=2"}).err.value);
     try testing.expectEqualStrings("", parse(&.{ "--bogus.key", "1" }).err.value);
     try expectErr(&.{ "--status_line.game", "x" }, .table_key, "--status_line.game");
+    try expectErr(&.{ "--input.gamepad", "false" }, .table_key, "--input.gamepad");
+    try testing.expectEqualStrings("input.gamepad.enabled", parse(&.{"--input.gamepad.enabeld=false"}).err.value);
     try expectErr(&.{"--log.level"}, .missing_value, "--log.level");
     try expectErr(&.{"--no.such"}, .unknown_key, "--no.such");
 }

@@ -40,10 +40,6 @@ pub const Key = struct {
         return k.path[0..std.mem.findScalar(u8, k.path, '.').?];
     }
 
-    pub fn name(k: Key) []const u8 {
-        return k.path[std.mem.findScalar(u8, k.path, '.').? + 1 ..];
-    }
-
     pub fn usedByRun(k: Key, playable: bool) bool {
         return k.all_commands or k.run_too or (playable and std.mem.eql(u8, k.section(), "saves"));
     }
@@ -117,6 +113,10 @@ pub const keys = [_]Key{
     },
     quickKeyFor("input.quick_save", "Writes the quick save state, in game and TUI mode"),
     quickKeyFor("input.quick_load", "Loads the quick save state, in game and TUI mode"),
+    boolKey("input.gamepad.enabled", "Reads gamepads; false: they are never looked for"),
+    boolKey("input.gamepad.accept_background_input", "Gamepads also act while the terminal doesn't have focus, in every open remoo at once"),
+    percentKey("input.gamepad.stick_threshold", "How far a stick must be pushed to count as pressed, in percent", 10, 90),
+    percentKey("input.gamepad.trigger_threshold", "How far L2 or R2 must be pulled to count as pressed, in percent", 10, 90),
     .{
         .path = "audio.volume",
         .doc = "\"last\": the remembered volume and mute; a number 0-100: start there, unmuted",
@@ -216,6 +216,25 @@ pub const sections = blk: {
     break :blk out;
 };
 
+const nested_paths = blk: {
+    var out: []const []const u8 = &key_paths;
+    for (keys) |k| {
+        var end = k.section().len;
+        while (std.mem.findScalarPos(u8, k.path, end + 1, '.')) |dot| : (end = dot) {
+            const table = k.path[0..dot];
+            for (out) |o| {
+                if (std.mem.eql(u8, o, table)) break;
+            } else out = out ++ &[_][]const u8{table};
+        }
+    }
+    break :blk out;
+};
+
+pub fn isTable(path: []const u8) bool {
+    for (keys) |k| if (k.path.len > path.len and k.path[path.len] == '.' and std.mem.startsWith(u8, k.path, path)) return true;
+    return false;
+}
+
 pub fn find(path: []const u8) ?usize {
     for (keys, 0..) |k, i| if (std.mem.eql(u8, k.path, path)) return i;
     return null;
@@ -230,9 +249,9 @@ const Report = struct {
 pub fn validate(cfg: *Config, scratch: Allocator, root: Value, opts: Options) Allocator.Error!Report {
     var errors: std.ArrayList([]const u8) = .empty;
     var warnings: std.ArrayList([]const u8) = .empty;
-    var via: std.EnumSet(map.System) = .empty;
+    var walk: Walk = .{ .cfg = cfg, .scratch = scratch, .opts = opts, .errors = &errors, .warnings = &warnings };
     switch (root) {
-        .table => {},
+        .table => |entries| try walk.table("", entries, null),
         .nil => {
             try errors.append(scratch, "the config returned nothing: end it with `return { ... }`");
             return .{ .errors = errors.items, .warnings = warnings.items };
@@ -242,46 +261,52 @@ pub fn validate(cfg: *Config, scratch: Allocator, root: Value, opts: Options) Al
             return .{ .errors = errors.items, .warnings = warnings.items };
         },
     }
-    for (root.table) |e| {
-        if (e.key != .string) {
-            try warnings.append(scratch, try scratch.print("[{f}]: unknown key, ignored", .{described(e.key)}));
-            continue;
-        }
-        const sec = e.key.string;
-        if (!isSection(sec)) {
-            try warnings.append(scratch, try unknownKey(scratch, sec, sec, sections));
-            continue;
-        }
-        const own: ?Value = if (std.mem.eql(u8, sec, "controls")) opts.controls_lua else null;
-        if (own != null and own.?.eql(e.value) and e.value != .table) continue;
-        if (e.value != .table) {
-            try errors.append(scratch, try scratch.print("{s}: expected a table, got {f}", .{ sec, described(e.value) }));
-            continue;
-        }
-        for (e.value.table) |f| {
-            if (own) |o| if (f.key == .string) if (o.get(f.key.string)) |ov| if (ov.eql(f.value)) {
-                if (std.meta.stringToEnum(map.System, f.key.string)) |sys| via.insert(sys);
-                continue;
-            };
-            if (f.key != .string) {
-                try warnings.append(scratch, try scratch.print("{s}[{f}]: unknown key, ignored", .{ sec, described(f.key) }));
-                continue;
-            }
-            const full = try scratch.print("{s}.{s}", .{ sec, f.key.string });
-            const i = find(full) orelse {
-                try warnings.append(scratch, try unknownKey(scratch, full, full, &key_paths));
-                continue;
-            };
-            if (!try applyOne(cfg, scratch, i, f.value, opts, &warnings, &errors, .{ .prefix = keys[i].path })) continue;
-            cfg.source[i] = .config;
-        }
-    }
     for (std.enums.values(map.System)) |sys| {
         if (cfg.source[controlsIndex(sys)] == .config) cfg.controls_from.set(sys, .config);
     }
     if (opts.cross_check and errors.items.len == 0) try errors.appendSlice(scratch, try crossCheck(cfg, scratch));
-    return .{ .errors = errors.items, .warnings = warnings.items, .via_controls_lua = via };
+    return .{ .errors = errors.items, .warnings = warnings.items, .via_controls_lua = walk.via };
 }
+
+const Walk = struct {
+    cfg: *Config,
+    scratch: Allocator,
+    opts: Options,
+    errors: *std.ArrayList([]const u8),
+    warnings: *std.ArrayList([]const u8),
+    via: std.EnumSet(map.System) = .empty,
+
+    fn table(w: *Walk, at: []const u8, entries: []const lua.Entry, own: ?Value) Allocator.Error!void {
+        for (entries) |e| {
+            if (own) |o| if (e.key == .string) if (o.get(e.key.string)) |ov| if (ov.eql(e.value)) {
+                if (std.meta.stringToEnum(map.System, e.key.string)) |sys| w.via.insert(sys);
+                continue;
+            };
+            if (e.key != .string) {
+                try w.warn("{s}[{f}]: unknown key, ignored", .{ at, described(e.key) });
+                continue;
+            }
+            const name = e.key.string;
+            const path = if (at.len == 0) name else try w.scratch.print("{s}.{s}", .{ at, name });
+            if (std.mem.findScalar(u8, name, '.') != null) {
+                try w.warn("{s}: unknown key, ignored", .{path});
+            } else if (find(path)) |i| {
+                if (try applyOne(w.cfg, w.scratch, i, e.value, w.opts, w.warnings, w.errors, .{ .prefix = keys[i].path })) w.cfg.source[i] = .config;
+            } else if (isTable(path)) {
+                const inner: ?Value = if (std.mem.eql(u8, path, "controls")) w.opts.controls_lua else null;
+                if (e.value == .table) {
+                    try w.table(path, e.value.table, inner);
+                } else if (inner == null or !inner.?.eql(e.value)) {
+                    try w.errors.append(w.scratch, try w.scratch.print("{s}: expected a table, got {f}", .{ path, described(e.value) }));
+                }
+            } else try w.warnings.append(w.scratch, try unknownKey(w.scratch, path, path, if (at.len == 0) sections else nested_paths));
+        }
+    }
+
+    fn warn(w: *Walk, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+        try w.warnings.append(w.scratch, try w.scratch.print(fmt, args));
+    }
+};
 
 pub fn validateControlsLua(cfg: *Config, scratch: Allocator, root: Value, opts: Options) Allocator.Error!Report {
     var errors: std.ArrayList([]const u8) = .empty;
@@ -365,6 +390,7 @@ pub fn keepRunKeys(cfg: *Config, playable: bool) void {
 
 pub fn crossCheck(cfg: *const Config, scratch: Allocator) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
+    const reserved = cfg.input.reserved();
     const pairs = [_][2]keyname.Reserved.Which{
         .{ .leader, .mode_key },
         .{ .quick_save, .leader },
@@ -373,8 +399,8 @@ pub fn crossCheck(cfg: *const Config, scratch: Allocator) Allocator.Error![]cons
         .{ .quick_load, .mode_key },
         .{ .quick_load, .quick_save },
     };
-    for (pairs) |p| if (cfg.input.get(p[0]).eql(cfg.input.get(p[1])))
-        try out.append(scratch, try scratch.print("input.{t}: the same key as input.{t} ({f}); they must differ", .{ p[0], p[1], cfg.input.get(p[0]) }));
+    for (pairs) |p| if (reserved.get(p[0]).eql(reserved.get(p[1])))
+        try out.append(scratch, try scratch.print("input.{t}: the same key as input.{t} ({f}); they must differ", .{ p[0], p[1], reserved.get(p[0]) }));
     for (std.enums.values(map.System)) |sys| {
         if (cfg.controls_from.get(sys) == .config)
             try reservedIn(cfg, scratch, &out, "controls.", @tagName(sys), cfg.controlsFor(sys), "");
@@ -395,7 +421,7 @@ pub fn shadowedInControlsLua(cfg: *const Config, scratch: Allocator) Allocator.E
 fn reservedIn(cfg: *const Config, scratch: Allocator, out: *std.ArrayList([]const u8), label: []const u8, sys_name: []const u8, m: *const map.Mapping, suffix: []const u8) Allocator.Error!void {
     for (m.slice(), 1..) |*c, n| for (m.system.buttons()) |b| {
         const k = c.keys.get(b) orelse continue;
-        const why = keyname.reservedReason(k, cfg.input) orelse continue;
+        const why = keyname.reservedReason(k, cfg.input.reserved()) orelse continue;
         var flag: []const u8 = "";
         if (why.by) |w| if (cfg.source[reservedIndex(w)] == .flag) {
             flag = try scratch.print(" (--input.{t})", .{w});
@@ -470,11 +496,6 @@ fn applyOne(
     return true;
 }
 
-fn isSection(s: []const u8) bool {
-    for (sections) |x| if (std.mem.eql(u8, x, s)) return true;
-    return false;
-}
-
 const key_paths = blk: {
     var out: [keys.len][]const u8 = undefined;
     for (keys, 0..) |k, i| out[i] = k.path;
@@ -494,24 +515,27 @@ fn unknownKey(scratch: Allocator, shown: []const u8, name: []const u8, candidate
     return scratch.print("{s}: unknown key, ignored", .{shown});
 }
 
-fn sectionOf(comptime p: []const u8) []const u8 {
-    return p[0..comptime std.mem.findScalar(u8, p, '.').?];
+fn FieldType(T: type, comptime p: []const u8) type {
+    const dot = comptime std.mem.findScalar(u8, p, '.') orelse return @FieldType(T, p);
+    return FieldType(@FieldType(T, p[0..dot]), p[dot + 1 ..]);
 }
 
-fn nameOf(comptime p: []const u8) []const u8 {
-    return p[comptime std.mem.findScalar(u8, p, '.').? + 1..];
+fn fieldIn(comptime p: []const u8, parent: anytype) *FieldType(@typeInfo(@TypeOf(parent)).pointer.child, p) {
+    const dot = comptime std.mem.findScalar(u8, p, '.');
+    return if (dot) |d| fieldIn(p[d + 1 ..], &@field(parent, p[0..d])) else &@field(parent, p);
 }
 
-fn FieldType(comptime p: []const u8) type {
-    return @FieldType(@FieldType(Config, sectionOf(p)), nameOf(p));
+fn field(comptime p: []const u8, c: *Config) *FieldType(Config, p) {
+    return fieldIn(p, c);
 }
 
-fn field(comptime p: []const u8, c: *Config) *FieldType(p) {
-    return &@field(@field(c, sectionOf(p)), nameOf(p));
+fn get(comptime p: []const u8, c: *const Config) FieldType(Config, p) {
+    return valueIn(p, c);
 }
 
-fn get(comptime p: []const u8, c: *const Config) FieldType(p) {
-    return @field(@field(c, sectionOf(p)), nameOf(p));
+fn valueIn(comptime p: []const u8, parent: anytype) FieldType(@typeInfo(@TypeOf(parent)).pointer.child, p) {
+    const dot = comptime std.mem.findScalar(u8, p, '.');
+    return if (dot) |d| valueIn(p[d + 1 ..], &@field(parent, p[0..d])) else @field(parent, p);
 }
 
 fn numeric(s: []const u8) ?Value {
@@ -747,6 +771,15 @@ fn boolKey(comptime p: []const u8, comptime doc: []const u8) Key {
         }
     };
     return .{ .path = p, .doc = doc, .expected = "true or false", .text = .boolean, .apply = S.apply };
+}
+
+fn percentKey(comptime p: []const u8, comptime doc: []const u8, comptime lo: u8, comptime hi: u8) Key {
+    const S = struct {
+        fn apply(ctx: *Ctx, v: Value) Fail!void {
+            field(p, ctx.cfg).* = @intCast(integer(v, lo, hi) orelse return error.Invalid);
+        }
+    };
+    return .{ .path = p, .doc = doc, .expected = std.fmt.comptimePrint("an integer from {d} to {d}", .{ lo, hi }), .text = .number, .apply = S.apply };
 }
 
 fn enumKey(comptime p: []const u8, E: type, comptime doc: []const u8, comptime all_commands: bool) Key {
@@ -1043,8 +1076,13 @@ pub fn expectReport(c: *const Checked, errors: []const []const u8, warnings: []c
 }
 
 fn sourceFor(buf: []u8, p: []const u8, value_lua: []const u8) ![]const u8 {
-    const k = keys[find(p).?];
-    return std.mem.print(buf, "return {{ {s} = {{ {s} = {s} }} }}", .{ k.section(), k.name(), value_lua });
+    var w: Writer = .fixed(buf);
+    try w.writeAll("return ");
+    var parts = std.mem.splitScalar(u8, p, '.');
+    while (parts.next()) |part| try w.print("{{ {s} = ", .{part});
+    try w.writeAll(value_lua);
+    try w.splatBytesAll(" }", std.mem.countScalar(u8, p, '.') + 1);
+    return w.buffered();
 }
 
 test "renderer_names lists auto and every backend" {
@@ -1061,6 +1099,10 @@ test "every key: its default" {
         .{ "input.mode_key", "\"ctrl-]\"" },
         .{ "input.quick_save", "\"ctrl-s\"" },
         .{ "input.quick_load", "\"ctrl-l\"" },
+        .{ "input.gamepad.enabled", "true" },
+        .{ "input.gamepad.accept_background_input", "false" },
+        .{ "input.gamepad.stick_threshold", "50" },
+        .{ "input.gamepad.trigger_threshold", "25" },
         .{ "audio.volume", "\"last\"" },
         .{ "audio.step", "20" },
         .{ "audio.buffer_ms", "24" },
@@ -1103,6 +1145,11 @@ test "every key: a valid value in the config" {
         .{ "input.quick_save", "'F5'", "\"f5\"" },
         .{ "input.quick_save", "'ctrl+tab'", "\"ctrl-tab\"" },
         .{ "input.quick_load", "'ctrl-o'", "\"ctrl-o\"" },
+        .{ "input.gamepad.enabled", "false", "false" },
+        .{ "input.gamepad.accept_background_input", "true", "true" },
+        .{ "input.gamepad.stick_threshold", "10", "10" },
+        .{ "input.gamepad.stick_threshold", "90", "90" },
+        .{ "input.gamepad.trigger_threshold", "80 / 2", "40" },
         .{ "audio.volume", "60", "60" },
         .{ "audio.volume", "0", "0" },
         .{ "audio.volume", "100 / 2", "50" },
@@ -1177,6 +1224,11 @@ test "every key: an invalid value in the config" {
         .{ "input.quick_save", "'space'", "input.quick_save: expected " ++ quick_key_expected ++ ", got \"space\"" },
         .{ "input.quick_load", "'ctrl-c'", "input.quick_load: expected " ++ quick_key_expected ++ ", got \"ctrl-c\" (reserved for quitting; it can't be used)" },
         .{ "input.quick_load", "true", "input.quick_load: expected " ++ quick_key_expected ++ ", got true" },
+        .{ "input.gamepad.enabled", "1", "input.gamepad.enabled: expected true or false, got 1" },
+        .{ "input.gamepad.accept_background_input", "'no'", "input.gamepad.accept_background_input: expected true or false, got \"no\"" },
+        .{ "input.gamepad.stick_threshold", "9", "input.gamepad.stick_threshold: expected an integer from 10 to 90, got 9" },
+        .{ "input.gamepad.stick_threshold", "91", "input.gamepad.stick_threshold: expected an integer from 10 to 90, got 91" },
+        .{ "input.gamepad.trigger_threshold", "25.5", "input.gamepad.trigger_threshold: expected an integer from 10 to 90, got 25.5" },
         .{ "saves.dir", "'rel/dir'", "saves.dir: expected an absolute path (~ expands), got \"rel/dir\"" },
         .{ "saves.dir", "''", "saves.dir: expected an absolute path (~ expands), got \"\"" },
         .{ "saves.dir", "1", "saves.dir: expected an absolute path (~ expands), got 1" },
@@ -1249,6 +1301,13 @@ test "every flag key: valid and invalid text" {
         .{ "input.quick_save", ",", null },
         .{ "input.quick_load", "Ctrl-L", "\"ctrl-l\"" },
         .{ "input.quick_load", "f13", null },
+        .{ "input.gamepad.enabled", "false", "false" },
+        .{ "input.gamepad.enabled", "off", null },
+        .{ "input.gamepad.accept_background_input", "true", "true" },
+        .{ "input.gamepad.stick_threshold", "60", "60" },
+        .{ "input.gamepad.stick_threshold", "100", null },
+        .{ "input.gamepad.trigger_threshold", "10", "10" },
+        .{ "input.gamepad.trigger_threshold", "low", null },
         .{ "audio.volume", "40", "40" },
         .{ "audio.volume", "last", "\"last\"" },
         .{ "audio.volume", "-5", null },
@@ -1387,6 +1446,41 @@ test "unknown keys are warnings, with the nearest key" {
     });
     try testing.expectEqual(@as(u8, 30), c.cfg.audio.step);
     try testing.expectEqual(@as(usize, 1), c.cfg.status_line.game.left.len);
+}
+
+test "nested keys: misspelled at each level, a value where a table belongs, dots in a key" {
+    var c = try checkForTest(
+        \\return {
+        \\  inptu = { gamepad = { enabled = false } },
+        \\  input = {
+        \\    gamepda = { enabled = false },
+        \\    ['gamepad.enabled'] = false,
+        \\    gamepad = { enabeld = false, rumble = true, stick_threshold = 60, [1] = 2 },
+        \\  },
+        \\  ['input.leader'] = 'f1',
+        \\}
+    , .{});
+    defer c.deinit();
+    try expectReport(&c, &.{}, &.{
+        "inptu: unknown key, ignored (did you mean input?)",
+        "input.gamepad[1]: unknown key, ignored",
+        "input.gamepad.enabeld: unknown key, ignored (did you mean input.gamepad.enabled?)",
+        "input.gamepad.rumble: unknown key, ignored",
+        "input.gamepad.enabled: unknown key, ignored",
+        "input.gamepda: unknown key, ignored (did you mean input.gamepad?)",
+        "input.leader: unknown key, ignored",
+    });
+    try testing.expect(c.cfg.input.gamepad.enabled);
+    try testing.expect(c.cfg.input.leader.eql(.space));
+    try testing.expectEqual(@as(u8, 60), c.cfg.input.gamepad.stick_threshold);
+
+    var d = try checkForTest("return { input = { gamepad = false, leader = 3 } }", .{});
+    defer d.deinit();
+    try expectReport(&d, &.{
+        "input.gamepad: expected a table, got false",
+        "input.leader: expected " ++ keyname.expected ++ ", got 3",
+    }, &.{});
+    try testing.expectEqualStrings("input.gamepad.enabled", suggestFlag("input.gamepad.enabeld").?);
 }
 
 test "the config must return a table" {
