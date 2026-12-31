@@ -380,6 +380,7 @@ test {
     _ = @import("testing/Instances.zig");
     _ = @import("testing/logs.zig");
     _ = @import("libretro/core_log.zig");
+    _ = @import("gamepad/sdl.zig");
     _ = @import("audio/ma.zig");
     _ = @import("config/lua.zig");
     _ = @import("config/stuck_test.zig");

@@ -149,14 +149,15 @@ jobs:
           check zig-out/macos-x86_64/remoo  '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
           check zig-out/macos-aarch64/remoo '^Mach-O 64-bit (executable arm64|arm64 executable)'
 
-      - name: Check linked libraries (no frameworks)
+      - name: Check linked libraries (SDL's three frameworks only)
         run: |
           set -euo pipefail
           for bin in zig-out/macos-x86_64/remoo zig-out/macos-aarch64/remoo; do
             linked=$(otool -L "$bin")
             echo "$linked"
-            if tail -n +2 <<<"$linked" | grep '\.framework/' >/dev/null; then
-              echo "::error file=$bin::links a framework"
+            frameworks=$(tail -n +2 <<<"$linked" | sed -n 's|.*/\([A-Za-z]*\)\.framework/.*|\1|p' | sort | paste -sd ' ' -)
+            if [ "$frameworks" != "CoreFoundation ForceFeedback IOKit" ]; then
+              echo "::error file=$bin::links these frameworks: $frameworks"
               exit 1
             fi
           done
