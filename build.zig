@@ -149,7 +149,7 @@ fn addBench(b: *std.Build, target: std.Build.ResolvedTarget, check_tests: *std.B
     const delay = b.addRunArtifact(exe);
     delay.addArg("delay");
     delay.addPassthruArgs();
-    b.step("bench-delay", "Run remoo-bench delay (key press to drawn frame; pass options after --)").dependOn(&delay.step);
+    b.step("bench-delay", "Run remoo-bench delay (key or gamepad press to drawn frame; pass options after --)").dependOn(&delay.step);
 
     const tests = b.addTest(.{ .root_module = benchModule(b, target, .debug) });
     const test_step = b.step("bench-test", "Run remoo-bench unit tests");

@@ -1,0 +1,18 @@
+{"case": "main", "cpu_percent": 1.8885769041360312, "mcycles_per_s": 40.2815548024744, "minstructions_per_s": 79.8362481000806, "sdl_started": false, "gamepads": 0}
+{"case": "gamepads off in config", "cpu_percent": 1.668780640172747, "mcycles_per_s": 30.42036776600307, "minstructions_per_s": 80.43800534691377, "sdl_started": false, "gamepads": 0}
+{"case": "none connected", "cpu_percent": 1.6258289146759723, "mcycles_per_s": 29.008952475061577, "minstructions_per_s": 80.4976145256691, "sdl_started": true, "gamepads": 0}
+{"case": "one idle", "cpu_percent": 2.679092438179273, "mcycles_per_s": 49.957786314970946, "minstructions_per_s": 107.898687282517, "sdl_started": true, "gamepads": 1}
+{"case": "one idle, no focus", "cpu_percent": 1.6469702841194842, "mcycles_per_s": 29.916740847289905, "minstructions_per_s": 80.29988297464492, "sdl_started": true, "gamepads": 1}
+{"case": "one in play", "cpu_percent": 2.971128221427425, "mcycles_per_s": 56.398551587354326, "minstructions_per_s": 110.03391721936735, "sdl_started": true, "gamepads": 1}
+{"case": "main", "cpu_percent": 1.9492375386313814, "mcycles_per_s": 35.343703386118705, "minstructions_per_s": 79.8148932168367, "sdl_started": false, "gamepads": 0}
+{"case": "gamepads off in config", "cpu_percent": 1.9598539070283267, "mcycles_per_s": 41.330046618650236, "minstructions_per_s": 80.13855925362591, "sdl_started": false, "gamepads": 0}
+{"case": "none connected", "cpu_percent": 1.7879583937486858, "mcycles_per_s": 37.19079670914742, "minstructions_per_s": 80.27800929038465, "sdl_started": true, "gamepads": 0}
+{"case": "one idle", "cpu_percent": 2.915377012629094, "mcycles_per_s": 52.80507332471821, "minstructions_per_s": 107.83208567255573, "sdl_started": true, "gamepads": 1}
+{"case": "one idle, no focus", "cpu_percent": 1.8764740606691956, "mcycles_per_s": 34.08636350517007, "minstructions_per_s": 80.43455180165773, "sdl_started": true, "gamepads": 1}
+{"case": "one in play", "cpu_percent": 3.1325657524350827, "mcycles_per_s": 56.53708150839783, "minstructions_per_s": 109.75967303534783, "sdl_started": true, "gamepads": 1}
+{"case": "main", "cpu_percent": 1.9533494879507116, "mcycles_per_s": 41.01310860464502, "minstructions_per_s": 79.64312051832074, "sdl_started": false, "gamepads": 0}
+{"case": "gamepads off in config", "cpu_percent": 1.9385639202591602, "mcycles_per_s": 40.42694141068631, "minstructions_per_s": 80.43170606971498, "sdl_started": false, "gamepads": 0}
+{"case": "none connected", "cpu_percent": 1.9569263074206527, "mcycles_per_s": 40.79049605503617, "minstructions_per_s": 80.5079095583952, "sdl_started": true, "gamepads": 0}
+{"case": "one idle", "cpu_percent": 2.874294289259646, "mcycles_per_s": 59.614567709132494, "minstructions_per_s": 108.0608477660702, "sdl_started": true, "gamepads": 1}
+{"case": "one idle, no focus", "cpu_percent": 1.8389418271929636, "mcycles_per_s": 38.17806913628967, "minstructions_per_s": 80.38728846268546, "sdl_started": true, "gamepads": 1}
+{"case": "one in play", "cpu_percent": 3.189214292420734, "mcycles_per_s": 66.22117393844549, "minstructions_per_s": 110.1562418542226, "sdl_started": true, "gamepads": 1}

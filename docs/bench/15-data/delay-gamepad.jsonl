@@ -1,0 +1,1 @@
+{"type":"delay","optimize":"fast","through":"play","input":"gamepad","audio":false,"device_opened":false,"rounds":5,"presses":500,"min_ms":0.89375,"median_ms":10.884084,"p95_ms":18.153959,"max_ms":30.150208,"round_median_min_ms":10.486375,"round_median_max_ms":11.519417,"buffer_ms":null,"period_ms":null,"sound":null}

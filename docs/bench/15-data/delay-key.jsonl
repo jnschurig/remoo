@@ -1,0 +1,1 @@
+{"type":"delay","optimize":"fast","through":"play","input":"key","audio":false,"device_opened":false,"rounds":5,"presses":500,"min_ms":0.5255,"median_ms":9.7055,"p95_ms":16.752291,"max_ms":19.387,"round_median_min_ms":9.371,"round_median_max_ms":9.711666,"buffer_ms":null,"period_ms":null,"sound":null}

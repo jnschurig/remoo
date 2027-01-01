@@ -9,8 +9,7 @@ const Allocator = std.mem.Allocator;
 const c = std.c;
 const ms = std.time.ns_per_ms;
 
-const press_a = "\x1b[108u";
-const release_a = "\x1b[108;1:3u";
+const pad_name = "Bench Pad";
 const frame_ns = std.time.ns_per_s / testcore.fps;
 const settle_ns = 3 * frame_ns;
 const start_timeout_ns = 30 * std.time.ns_per_s;
@@ -20,9 +19,22 @@ const warmup = 10;
 
 pub const Through = enum { play, attach };
 pub const Audio = enum { both, on, off };
+pub const Input = enum {
+    key,
+    gamepad,
+
+    fn press(i: Input) []const u8 {
+        return if (i == .key) "\x1b[108u" else "press 1 east\n";
+    }
+
+    fn release(i: Input) []const u8 {
+        return if (i == .key) "\x1b[108;1:3u" else "release 1 east\n";
+    }
+};
 
 pub const Options = struct {
     through: Through = .play,
+    input: Input = .key,
     remoo: ?[:0]const u8 = null,
     rounds: u32 = 5,
     presses: u32 = 100,
@@ -52,6 +64,7 @@ pub const Result = struct {
     type: []const u8 = "delay",
     optimize: []const u8 = bench_options.optimize,
     through: Through,
+    input: Input,
     audio: bool,
     device_opened: bool,
     rounds: u32,
@@ -95,8 +108,8 @@ pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer)
     try Io.Dir.cwd().createDirPath(io, root);
     defer Io.Dir.cwd().deleteTree(io, root) catch |err| std.log.warn("cannot remove {s}: {t}", .{ root, err });
 
-    try out.print("remoo-bench delay ({s}): key press to drawn frame through '{t}', test core at {d} fps, ascii on a pty, {d} rounds of {d} presses\n\n", .{
-        bench_options.optimize, o.through, testcore.fps, o.rounds, o.presses,
+    try out.print("remoo-bench delay ({s}): {t} press to drawn frame through '{t}', test core at {d} fps, ascii on a pty, {d} rounds of {d} presses\n\n", .{
+        bench_options.optimize, o.input, o.through, testcore.fps, o.rounds, o.presses,
     });
     try out.print("{s:<10} {s:>8} {s:>8} {s:>8} {s:>8}   {s}\n", .{ "ms", "min", "median", "p95", "max", "medians of the rounds" });
     try out.flush();
@@ -123,6 +136,7 @@ pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer)
                 .root = root,
                 .audio = audio,
                 .through = o.through,
+                .input = o.input,
                 .buffer_ms = o.buffer_ms,
                 .period_ms = o.period_ms,
                 .count_restarts = o.audio == .on,
@@ -145,6 +159,7 @@ pub fn run(gpa: Allocator, io: Io, o: Options, out: *Io.Writer, jw: ?*Io.Writer)
         }
         const res: Result = .{
             .through = o.through,
+            .input = o.input,
             .audio = i == 1,
             .device_opened = i == 1 and opened[1],
             .rounds = o.rounds,
@@ -185,6 +200,7 @@ const Target = struct {
     root: []const u8,
     audio: bool,
     through: Through,
+    input: Input,
     buffer_ms: ?u8 = null,
     period_ms: ?u8 = null,
     count_restarts: bool = false,
@@ -262,7 +278,10 @@ fn measure(gpa: Allocator, io: Io, t: Target, out: []i96, sound: *SoundLog) !boo
     defer arena_state.deinit();
     const session: ?Session = if (t.through == .attach) try .start(arena_state.allocator(), io, t) else null;
     defer if (session) |s| s.end();
-    var pty: Pty = try .start(gpa, io, t, if (session) |s| s.id else null, log_path);
+    const pads: ?Pads = if (t.input == .gamepad) try .open(gpa, t.root) else null;
+    defer if (pads) |p| p.close(gpa);
+    var pty: Pty = try .start(gpa, io, t, if (session) |s| s.id else null, log_path, if (pads) |p| p.path else null);
+    if (pads) |p| pty.input_fd = p.fd;
     measurePresses(&pty, out) catch |err| {
         pty.end();
         logRun(gpa, io, log_path);
@@ -322,13 +341,42 @@ fn logRun(gpa: Allocator, io: Io, log_path: []const u8) void {
     std.log.err("the run failed; its log:\n{s}", .{text});
 }
 
+const Pads = struct {
+    path: [:0]const u8,
+    fd: c_int,
+
+    fn open(gpa: Allocator, root: []const u8) !Pads {
+        const path = try gpa.printSentinel("{s}/pads", .{root}, 0);
+        errdefer gpa.free(path);
+        _ = c.unlink(path);
+        if (libc.mkfifo(path, 0o600) != 0) return error.FifoFailed;
+        const fd = c.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true });
+        if (fd < 0) return error.FifoFailed;
+        errdefer _ = c.close(fd);
+        try writeAll(fd, "connect 1 " ++ pad_name ++ "\n");
+        return .{ .path = path, .fd = fd };
+    }
+
+    fn close(p: Pads, gpa: Allocator) void {
+        _ = c.close(p.fd);
+        _ = c.unlink(p.path);
+        gpa.free(p.path);
+    }
+};
+
+fn writeAll(fd: c_int, bytes: []const u8) !void {
+    if (c.write(fd, bytes.ptr, bytes.len) != @as(isize, @intCast(bytes.len))) return error.WriteFailed;
+}
+
 fn measurePresses(pty: *Pty, out: []i96) !void {
+    const press = pty.input.press();
+    const release = pty.input.release();
     const give_up = pty.now() + start_timeout_ns;
     while (true) {
         pty.scanner = .{};
-        try pty.write(press_a);
+        try pty.send(press);
         const seen = try pty.drawnBefore(pty.now() + retry_ns);
-        try pty.write(release_a);
+        try pty.send(release);
         try pty.pause(settle_ns);
         if (seen != null) break;
         if (pty.now() > give_up) return error.NeverDrawn;
@@ -337,9 +385,9 @@ fn measurePresses(pty: *Pty, out: []i96) !void {
         try pty.pause(settle_ns + phase(i));
         pty.scanner = .{};
         const t0 = pty.now();
-        try pty.write(press_a);
+        try pty.send(press);
         const drawn = try pty.drawnBefore(t0 + press_timeout_ns) orelse return error.PressNotDrawn;
-        try pty.write(release_a);
+        try pty.send(release);
         if (i >= warmup) out[i - warmup] = drawn - t0;
     }
 }
@@ -351,6 +399,7 @@ fn phase(i: usize) i96 {
 
 const libc = struct {
     extern "c" fn posix_openpt(flags: c_int) c_int;
+    extern "c" fn mkfifo(path: [*:0]const u8, mode: c.mode_t) c_int;
     extern "c" fn grantpt(fd: c_int) c_int;
     extern "c" fn unlockpt(fd: c_int) c_int;
     extern "c" fn ptsname(fd: c_int) ?[*:0]const u8;
@@ -362,9 +411,11 @@ const Pty = struct {
     io: Io,
     master: c_int,
     pid: c.pid_t,
+    input: Input,
+    input_fd: c_int,
     scanner: Scanner = .{},
 
-    fn start(gpa: Allocator, io: Io, t: Target, session: ?[:0]const u8, log_path: [:0]const u8) !Pty {
+    fn start(gpa: Allocator, io: Io, t: Target, session: ?[:0]const u8, log_path: [:0]const u8, pads: ?[:0]const u8) !Pty {
         var arena_state: std.heap.ArenaAllocator = .init(gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
@@ -386,7 +437,7 @@ const Pty = struct {
         const envp = [_:null]?[*:0]const u8{
             "TERM=xterm-256color",
             "COLORTERM=truecolor",
-            "REMOO_TEST_GAMEPADS=none",
+            (try arena.printSentinel("REMOO_TEST_GAMEPADS={s}", .{pads orelse "none"}, 0)).ptr,
             (try arena.printSentinel("REMOO_RUNTIME_DIR={s}/r", .{t.root}, 0)).ptr,
         };
 
@@ -410,7 +461,7 @@ const Pty = struct {
             _ = c.execve(t.exe, argv.ptr, &envp);
             c._exit(122);
         }
-        return .{ .io = io, .master = master, .pid = pid };
+        return .{ .io = io, .master = master, .pid = pid, .input = t.input, .input_fd = master };
     }
 
     fn end(p: *Pty) void {
@@ -435,8 +486,8 @@ const Pty = struct {
         return Io.Clock.awake.now(p.io).nanoseconds;
     }
 
-    fn write(p: *Pty, bytes: []const u8) !void {
-        if (c.write(p.master, bytes.ptr, bytes.len) != @as(isize, @intCast(bytes.len))) return error.WriteFailed;
+    fn send(p: *Pty, bytes: []const u8) !void {
+        try writeAll(p.input_fd, bytes);
     }
 
     fn read(p: *Pty, timeout_ms: c_int) !bool {

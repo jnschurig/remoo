@@ -75,8 +75,9 @@ const usage_text =
     \\delay (POSIX):
     \\  --remoo <path>      the remoo to measure (default: the one built with this bench)
     \\  --through <cmd>     play (default), or attach: a client of a detached session
+    \\  --input <i>         key (default), or gamepad: a virtual one, polled like a real one
     \\  --rounds <n>        runs without and with audio, in turn (default 5)
-    \\  --presses <n>       key presses per run (default 100)
+    \\  --presses <n>       presses per run (default 100)
     \\  --audio <a>         both (default), on or off; on also counts restarts of the sound
     \\  --buffer-ms <n>     audio.buffer_ms for the runs with audio (1-200)
     \\  --period-ms <n>     audio.period_ms for the runs with audio (1-20)
@@ -108,6 +109,7 @@ const Options = struct {
     presses: u32 = 100,
     remoo: ?[:0]const u8 = null,
     through: delay.Through = .play,
+    input: delay.Input = .key,
     audio: delay.Audio = .both,
     buffer_ms: ?u8 = null,
     period_ms: ?u8 = null,
@@ -186,6 +188,8 @@ fn parse(args: []const [:0]const u8, err_buf: []u8) union(enum) { ok: Options, e
             o.remoo = v;
         } else if (std.mem.eql(u8, a, "--through")) {
             o.through = std.meta.stringToEnum(delay.Through, v) orelse return bad;
+        } else if (std.mem.eql(u8, a, "--input")) {
+            o.input = std.meta.stringToEnum(delay.Input, v) orelse return bad;
         } else if (std.mem.eql(u8, a, "--audio")) {
             o.audio = std.meta.stringToEnum(delay.Audio, v) orelse return bad;
         } else if (std.mem.eql(u8, a, "--buffer-ms")) {
@@ -293,6 +297,7 @@ pub fn main(init: std.process.Init) !u8 {
         delay.run(gpa, io, .{
             .remoo = opts.remoo,
             .through = opts.through,
+            .input = opts.input,
             .rounds = opts.rounds,
             .presses = opts.presses,
             .audio = opts.audio,
@@ -569,6 +574,9 @@ test "parse: modes, options and errors" {
     try testing.expectEqual(delay.Through.play, e.through);
     try testing.expectEqual(delay.Through.attach, parse(&.{ "delay", "--through", "attach" }, &buf).ok.through);
     try testing.expect(parse(&.{ "delay", "--through", "run" }, &buf) == .err);
+    try testing.expectEqual(delay.Input.key, e.input);
+    try testing.expectEqual(delay.Input.gamepad, parse(&.{ "delay", "--input", "gamepad" }, &buf).ok.input);
+    try testing.expect(parse(&.{ "delay", "--input", "mouse" }, &buf) == .err);
 
     try testing.expect(parse(&.{}, &buf) == .err);
     try testing.expect(parse(&.{ "delay", "--presses", "0" }, &buf) == .err);

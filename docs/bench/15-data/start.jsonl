@@ -1,0 +1,5 @@
+{"what": "--version", "remoo": "main", "runs": 200, "min_ms": 2.82, "median_ms": 3.17, "p95_ms": 3.43}
+{"what": "--version", "remoo": "branch", "runs": 200, "min_ms": 3.95, "median_ms": 4.31, "p95_ms": 4.68}
+{"what": "play to first picture", "remoo": "main", "runs": 30, "min_ms": 524.78, "median_ms": 529.02, "p95_ms": 537.3}
+{"what": "play to first picture", "remoo": "branch", "runs": 30, "min_ms": 520.89, "median_ms": 533.64, "p95_ms": 539.31}
+{"what": "play to first picture", "remoo": "branch, gamepads off", "runs": 30, "min_ms": 526.62, "median_ms": 537.43, "p95_ms": 542.49}
