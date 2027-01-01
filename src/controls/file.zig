@@ -34,6 +34,13 @@ pub fn write(w: *Writer, saved: *const map.Saved) Writer.Error!void {
     try w.writeAll("}\n");
 }
 
+const pad_example =
+    \\--   pad = { up = "dpup", down = "dpdown", left = "dpleft", right = "dpright",
+    \\--           a = "east", b = "south", x = "north", y = "west",
+    \\--           l = "l1", r = "r1", start = "start", select = "select" }
+    \\
+;
+
 pub fn template(w: *Writer, leader: keyname.Key, mode_key: keyname.Key) Writer.Error!void {
     try w.writeAll(header);
     try w.writeAll(
@@ -58,19 +65,11 @@ pub fn template(w: *Writer, leader: keyname.Key, mode_key: keyname.Key) Writer.E
         \\-- default) and the speed keys + = - 0.
         \\--
         \\-- A controller can also have a `pad` table of button = gamepad input, each
-        \\-- input on one button. It replaces the controller's gamepad defaults
-        \\-- wholesale, and `pad = {{}}` unbinds them all. The defaults, for the buttons
-        \\-- the system has:
+        \\-- input on one button. No gamepad button is bound until you bind it, such as
         \\--
         \\
     , .{ leader, mode_key });
-    const pad = map.System.retropad.defaultPad();
-    const rows = [_][]const map.Button{ &.{ .up, .down, .left, .right }, &.{ .a, .b, .x, .y }, &.{ .l, .r, .start, .select } };
-    for (rows, 0..) |row, i| {
-        try w.writeAll(if (i == 0) "--   pad = {" else ",\n--          ");
-        try writeEntries(w, row, &pad);
-    }
-    try w.writeAll(" }\n");
+    try w.writeAll(pad_example);
     try w.writeAll(
         \\--
         \\-- A left stick direction that isn't bound acts as the d-pad's. Gamepad
@@ -134,7 +133,7 @@ pub fn writeController(w: *Writer, m: *const map.Mapping, port: u8) Writer.Error
     const c = &m.controllers[port];
     try w.writeAll("{ keys = ");
     try writeTable(w, m.system.buttons(), &c.keys);
-    if (!m.hasDefaultPad(port)) {
+    if (c.padBound()) {
         try w.writeAll(", pad = ");
         try writeTable(w, m.system.buttons(), &c.pad);
     }
@@ -242,6 +241,10 @@ test "template: valid as written (empty), and the built-in defaults uncommented"
     }
     const back = try readBack(a, un.items);
     for (std.enums.values(map.System)) |s| try testing.expect(s.defaults().eql(&back.get(s).?));
+
+    const example = try std.mem.replaceOwned(u8, a, pad_example, "--", "");
+    const with_pad = try readBack(a, try a.print("return {{ retropad = {{ {{ {s} }} }} }}", .{example}));
+    for (map.System.retropad.buttons()) |b| try testing.expect(with_pad.get(.retropad).?.getPad(.{ .port = 0, .button = b }) != null);
 }
 
 test "round-trip: every system, unbound controllers, escaped and named keys" {
@@ -276,7 +279,7 @@ test "round-trip: every system, unbound controllers, escaped and named keys" {
     }
 }
 
-test "round-trip: gamepad inputs and global, written only where they differ" {
+test "round-trip: gamepad inputs and global, written only for a controller that has some" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -285,8 +288,8 @@ test "round-trip: gamepad inputs and global, written only where they differ" {
     _ = saved.global.?.bind(.volume_up, .rstick_up);
     var nes = map.System.nes.defaults();
     _ = nes.bindPad(.{ .port = 1, .button = .a }, .lstick_left);
+    _ = nes.bindPad(.{ .port = 1, .button = .start }, .start);
     try nes.addController();
-    for (nes.system.buttons()) |b| nes.clearPad(.{ .port = 2, .button = b });
     saved.set(.nes, nes);
 
     const got = try render(a, &saved);
@@ -295,8 +298,8 @@ test "round-trip: gamepad inputs and global, written only where they differ" {
         \\  global = { pad = { mode = "r3", volume_up = "rstick-up" } },
         \\  nes = {
         \\    { keys = { up = "e", down = "d", left = "s", right = "f", a = "l", b = "k", start = "h", select = "g" } },
-        \\    { keys = {}, pad = { up = "dpup", down = "dpdown", left = "dpleft", right = "dpright", a = "lstick-left", b = "south", start = "start", select = "select" } },
-        \\    { keys = {}, pad = {} },
+        \\    { keys = {}, pad = { a = "lstick-left", start = "start" } },
+        \\    { keys = {} },
         \\  },
         \\}
         \\
@@ -313,7 +316,7 @@ test "round-trip: gamepad inputs and global, written only where they differ" {
     try testing.expect((try readBack(a, none)).global.?.eql(&.{}));
 }
 
-test "a controls.lua from before gamepads is written back unchanged" {
+test "a controls.lua without gamepad buttons is written back unchanged, and has none" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const old = header ++
@@ -328,5 +331,5 @@ test "a controls.lua from before gamepads is written back unchanged" {
     ;
     const back = try readBack(arena.allocator(), old);
     try testing.expectEqualStrings(old, try render(arena.allocator(), &back));
-    try testing.expectEqual(map.Button.b, back.get(.snes).?.padButton(1, .south).?);
+    for (0..2) |port| try testing.expect(!back.get(.snes).?.controllers[port].padBound());
 }

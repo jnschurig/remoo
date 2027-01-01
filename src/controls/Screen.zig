@@ -9,6 +9,7 @@ const effects = @import("../ui/effects.zig");
 const map = @import("map.zig");
 const Store = @import("Store.zig");
 const Input = @import("../gamepad/input.zig").Input;
+const Ports = @import("../gamepad/Ports.zig");
 
 const log = std.log.scoped(.controls);
 
@@ -146,6 +147,7 @@ const max_err_lines = 4;
 
 config: Config,
 store: *Store,
+gamepads: [map.max_controllers]?Ports.Identity = @splat(null),
 is_open: bool = false,
 layer: Layer = .list,
 section: map.Section = .snes,
@@ -393,10 +395,11 @@ fn writeKeyQuoted(k: keys.Key, w: *Writer) Writer.Error!void {
     try writeKey(k, w);
 }
 
-pub fn padPressed(s: *Screen, i: Input, out: *Effects) void {
+pub fn padPressed(s: *Screen, from_port: ?u8, i: Input, out: *Effects) void {
     const o = s.overlay orelse return;
     if (!s.is_open or o != .prompt) return;
     const p = &s.overlay.?.prompt;
+    if (!s.answers(from_port, p.target)) return;
     out.push(.redraw);
     p.move = null;
     s.msg.clear();
@@ -412,6 +415,13 @@ pub fn padPressed(s: *Screen, i: Input, out: *Effects) void {
         return;
     }
     p.move = .{ .pad = .{ .input = i, .from = from } };
+}
+
+fn answers(s: *const Screen, from_port: ?u8, t: Target) bool {
+    return switch (t) {
+        .button => |sl| s.gamepads[sl.port] == null or from_port == sl.port,
+        .function => true,
+    };
 }
 
 pub fn handle(s: *Screen, input: keys.Input, out: *Effects) void {
@@ -650,7 +660,7 @@ fn remove(s: *Screen, out: *Effects) void {
         out.push(.redraw);
         return;
     }
-    if (m.customized(m.len - 1)) {
+    if (m.controllers[m.len - 1].bound()) {
         s.overlay = .{ .confirm = .remove };
         out.push(.redraw);
         return;
@@ -772,6 +782,7 @@ fn quoted(k: keys.Key) std.fmt.Alt(keys.Key, writeKeyQuoted) {
 
 const testing = std.testing;
 const ConfigFile = @import("../config/Config.zig");
+const pad_layout = @import("../testing/pad_layout.zig");
 
 pub const Harness = struct {
     cfg: ConfigFile = .{},
@@ -811,9 +822,17 @@ pub const Harness = struct {
     }
 
     pub fn pad(h: *Harness, i: Input) []const Effect {
+        return h.padFrom(0, i);
+    }
+
+    fn padFrom(h: *Harness, port: ?u8, i: Input) []const Effect {
         h.out.clear();
-        h.screen.padPressed(i, &h.out);
+        h.screen.padPressed(port, i, &h.out);
         return h.out.slice();
+    }
+
+    pub fn bindPads(h: *Harness, sys: map.System) void {
+        pad_layout.bindAll(&h.store.systems.getPtr(sys).mapping);
     }
 
     pub fn openGlobal(h: *Harness) void {
@@ -1218,6 +1237,7 @@ test "Ctrl-C closes from every layer, the prompt included, and is handed on" {
 test "gamepad column: l and h move between the columns, then to the list; Backspace clears only the selected one" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openAt(.snes);
     h.selectRow(.a);
     _ = h.char('l');
@@ -1245,6 +1265,7 @@ test "gamepad column: l and h move between the columns, then to the list; Backsp
 test "prompt: a gamepad press binds, from either column and on that controller only; without a prompt it does nothing" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openAt(.snes);
     h.selectRow(.a);
     try testing.expectEqual(0, h.pad(.r3).len);
@@ -1266,6 +1287,7 @@ test "prompt: a gamepad press binds, from either column and on that controller o
 test "prompt: a gamepad button bound elsewhere on the controller is moved after Enter; its own closes the prompt" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openAt(.snes);
     h.selectRow(.a);
     _ = h.named(.enter);
@@ -1289,6 +1311,44 @@ test "prompt: a gamepad button bound elsewhere on the controller is moved after 
     try testing.expectEqual(null, h.screen.overlay);
 }
 
+test "prompt: only the controller's own gamepad answers; any does where it has none, and in Global" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.screen.gamepads[0] = .init(.{ .name = "One" });
+    h.openAt(.snes);
+    h.selectRow(.a);
+    _ = h.named(.enter);
+    for ([_]?u8{ 1, 5, null }) |other| try testing.expectEqual(0, h.padFrom(other, .r3).len);
+    try testing.expect(h.screen.overlay.? == .prompt);
+    try testing.expect(has(h.padFrom(0, .r3), .{ .changed = .snes }));
+    try testing.expectEqual(.r3, h.getPad(0, .a));
+
+    _ = h.char('L');
+    for ([_]?u8{ 0, 1, null }, [_]Input{ .l3, .l2, .r2 }) |other, i| {
+        _ = h.named(.enter);
+        try testing.expect(has(h.padFrom(other, i), .{ .changed = .snes }));
+        try testing.expectEqual(i, h.getPad(1, .a));
+    }
+
+    h.openGlobal();
+    _ = h.named(.enter);
+    try testing.expect(has(h.padFrom(3, .l1), .{ .changed = .global }));
+}
+
+test "R leaves no gamepad button, and a controller with only those asks before it goes" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.bindPads(.snes);
+    h.openAt(.snes);
+    _ = h.char('d');
+    try testing.expectEqual(Confirm.remove, h.screen.overlay.?.confirm);
+    _ = h.named(.escape);
+    _ = h.char('R');
+    try testing.expect(has(h.named(.enter), .{ .changed = .snes }));
+    try testing.expect(h.screen.mapping().eql(&map.System.snes.defaults()));
+    for (h.screen.mapping().slice()) |*c| try testing.expect(!c.padBound());
+}
+
 test "prompt: a gamepad button of Global is refused, naming its function" {
     var h = try Harness.create(.{});
     defer h.destroy();
@@ -1305,6 +1365,7 @@ test "prompt: a gamepad button of Global is refused, naming its function" {
 test "Global: only gamepad buttons bind; one a game uses says so; moving, clearing and resetting" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openGlobal();
     try testing.expectEqual(Layer.view, h.screen.layer);
     h.selectFunction(.pause);

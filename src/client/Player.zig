@@ -329,7 +329,7 @@ fn playsPads(p: *const Player, r: ?*const Remote) bool {
 
 pub fn padInput(p: *Player, r: ?*Remote, port: ?u8, i: Input, change: Reader.Event.Change, now: i96) Allocator.Error!Outcome {
     if (change == .pressed and !p.playsPads(r)) {
-        if (p.bindsPads()) p.panels.padPressed(i);
+        if (p.bindsPads()) p.panels.padPressed(port, i);
         return .{};
     }
     p.modes.padInput(port, i, change, now, p.paused(r), &p.fx);
@@ -639,6 +639,7 @@ fn askPause(p: *Player, remote: ?*Remote, args: proto.Args, then_paused: bool) A
 }
 
 const testing = std.testing;
+const pad_layout = @import("../testing/pad_layout.zig");
 const wait = @import("../testing/wait.zig");
 const Instances = @import("../testing/Instances.zig");
 const Roms = @import("Roms.zig");
@@ -676,6 +677,7 @@ const Rig = struct {
         f.d = try .init(&f.r);
         f.cfg = try .init(testing.allocator);
         errdefer f.cfg.deinit();
+        f.cfg.controls.retropad = pad_layout.mapping(.retropad);
         f.controls_path = try Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(f.in.path).?, "controls.lua" });
         f.panels.init(testing.allocator, testing.io, f.in.env(), .init(&f.cfg, f.controls_path), .{}, .{ .cols = 80, .rows = 24 });
         f.tl = .{};

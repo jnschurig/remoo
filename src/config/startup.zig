@@ -715,7 +715,7 @@ test "controls.lua: not required, and overridden by the config" {
 test "controls.lua: global applies and is overridden; only config.lua's warns about game buttons" {
     var f: Fixture = try .init();
     defer f.deinit();
-    try f.d.write("remoo/controls.lua", "return { global = { pad = { mode = 'select', pause = 'r3' } } }");
+    try f.d.write("remoo/controls.lua", "return { global = { pad = { mode = 'select', pause = 'r3' } }, nes = { { pad = { select = 'select' } } } }");
     var r = (try f.run(&.{ "play", "g" })).ok;
     defer r.deinit();
     try testing.expectEqual(map.Function.mode, r.cfg.controls.global.find(.select).?);
@@ -733,6 +733,7 @@ test "controls.lua: global applies and is overridden; only config.lua's warns ab
     try f.d.write("remoo/config.lua",
         \\local c = require "controls"
         \\c.global = { pad = { mode = "start" } }
+        \\c.snes = { { pad = { start = "start" } } }
         \\return { controls = c }
     );
     var over = (try f.run(&.{ "play", "g" })).ok;
@@ -741,7 +742,7 @@ test "controls.lua: global applies and is overridden; only config.lua's warns ab
     try testing.expectEqual(Config.ControlsFrom.config, over.cfg.controls_from.get(.global));
     try testing.expect(over.cfg.overridesControlsLua(.global));
     try testing.expectEqual(1, over.warnings.len);
-    try testing.expectEqualStrings("controls.global.pad.mode: \"start\" is also bound to start; games no longer get it", over.warnings[0]);
+    try testing.expectEqualStrings("controls.global.pad.mode: \"start\" is also bound to start (snes); games no longer get it", over.warnings[0]);
 }
 
 test "controls.lua: reserved keys, after the flags, are warnings; the config's are errors" {

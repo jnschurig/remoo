@@ -9,7 +9,6 @@ const Geom = panel.Geom;
 const Line = panel.Line;
 const map = @import("map.zig");
 const Screen = @import("Screen.zig");
-const Ports = @import("../gamepad/Ports.zig");
 const gamepad = @import("../gamepad/input.zig");
 
 const View = @This();
@@ -42,7 +41,6 @@ const Cols = struct {
 frame: panel.Frame,
 game: []const u8 = "",
 notice: ?[]const u8 = null,
-gamepads: [map.max_controllers]?Ports.Identity = @splat(null),
 help_buf: [panel.help_buf_len]u8 = undefined,
 help_lines: [panel.max_help_lines][]const u8 = undefined,
 overflow_buf: [1024]u8 = undefined,
@@ -56,7 +54,7 @@ pub fn init(frame: panel.Frame) View {
 pub fn draw(v: *View, w: *Writer, s: *Screen) Writer.Error!void {
     if (try v.frame.drawTooSmall(w)) return;
     try drawHeader(w, v.frame);
-    try v.drawBody(w, v.frame.geom(), s);
+    try drawBody(w, v.frame.geom(), s);
     try v.frame.drawBottom(w);
     const overflow = try v.drawOverlay(w, s);
     try v.drawStatus(w, s, overflow);
@@ -68,7 +66,7 @@ fn drawHeader(w: *Writer, frame: panel.Frame) Writer.Error!void {
     try frame.endHeader(&l);
 }
 
-fn drawBody(v: *const View, w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
+fn drawBody(w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
     const total = g.bodyRows();
     var row = g.firstRow();
     const last = row + total;
@@ -122,7 +120,7 @@ fn drawBody(v: *const View, w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
             1 => try ruleRow(&l, s),
             2 => {
                 try l.plain("│");
-                try v.headerRow(&l, s);
+                try headerRow(&l, s);
             },
             else => {
                 try l.plain("│");
@@ -189,7 +187,7 @@ fn ruleRow(l: *Line, s: *const Screen) Writer.Error!void {
     l.pad = "─";
 }
 
-fn headerRow(v: *const View, l: *Line, s: *const Screen) Writer.Error!void {
+fn headerRow(l: *Line, s: *const Screen) Writer.Error!void {
     const cols: Cols = .of(l, s);
     const base = l.at;
     try l.w.writeAll(sgr.dim);
@@ -201,7 +199,7 @@ fn headerRow(v: *const View, l: *Line, s: *const Screen) Writer.Error!void {
     try l.plain(" ");
     if (s.section == .global) {
         try l.plain("Gamepad");
-    } else if (v.gamepads[s.tab]) |*id| {
+    } else if (s.gamepads[s.tab]) |*id| {
         const name = id.name.slice();
         const prefix = "Gamepad: ";
         if (prefix.len + text.escapedWidth(name, .{}) <= l.cols - l.at) try l.plain(prefix);
@@ -449,6 +447,7 @@ test "system list: a pane of system names, the selection; the status line" {
 test "system view: the systems pane stays, a divider, tabs, button rows, the selection" {
     var h = try Harness.create(50, 16);
     defer h.destroy();
+    h.ctl.bindPads(.nes);
     h.openAt(.nes);
     try h.render();
     try testing.expect(isTitleRule(h.line(1)));
@@ -500,6 +499,18 @@ test "system view: the systems pane stays, a divider, tabs, button rows, the sel
     try testing.expect(h.rowSelected(6, 1, 10));
 }
 
+test "an unbound gamepad button is shown like an unbound key, on every controller" {
+    var h = try Harness.create(50, 16);
+    defer h.destroy();
+    h.openAt(.nes);
+    try h.render();
+    try testing.expectEqualStrings(" SNES     │ Up      e            unbound", h.trimmed(5));
+    h.char('L');
+    try h.render();
+    try testing.expectEqualStrings(" SNES     │ Up      unbound      unbound", h.trimmed(5));
+    try testing.expect(h.term.at(5, 21).dim and h.term.at(5, 34).dim);
+}
+
 test "system view: short tab labels when the long ones don't fit" {
     var h = try Harness.create(40, 16);
     defer h.destroy();
@@ -513,6 +524,7 @@ test "system view: short tab labels when the long ones don't fit" {
 test "system view scrolls to keep the selected row in view" {
     var h = try Harness.create(40, 9);
     defer h.destroy();
+    h.ctl.bindPads(.snes);
     h.openAt(.snes);
     for (0..11) |_| h.char('j');
     try h.render();
@@ -615,6 +627,7 @@ test "too small, a box with no room on the status line, and a panel over a game"
     const p = panel.panelFor(80, 24).?;
     h.view.frame.panel = p;
     h.view.game = "Zel\x1bda";
+    h.ctl.bindPads(.nes);
     for (1..24) |r| {
         var buf: [16]u8 = undefined;
         try h.term.feed(try std.mem.print(&buf, "\x1b[{d};1H", .{r}));
@@ -645,8 +658,9 @@ test "too small, a box with no room on the status line, and a panel over a game"
 test "the gamepad column names the controller's gamepad, and marks what Global covers" {
     var h = try Harness.create(60, 18);
     defer h.destroy();
-    h.view.gamepads[0] = .init(.{ .name = "DualSense" });
-    h.view.gamepads[1] = .init(.{ .name = "Xbox Series X\x1b Controller" });
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.gamepads[0] = .init(.{ .name = "DualSense" });
+    h.ctl.screen.gamepads[1] = .init(.{ .name = "Xbox Series X\x1b Controller" });
     h.ctl.store.global.mapping.pad.set(.mute, .south);
     h.openAt(.snes);
     try h.render();
@@ -690,7 +704,8 @@ test "Global: its functions, their keys for reference, and in a narrow window wi
 test "every key and gamepad label is readable in 40 columns" {
     var h = try Harness.create(40, 20);
     defer h.destroy();
-    h.view.gamepads[0] = .init(.{ .name = "Wireless Controller" });
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.gamepads[0] = .init(.{ .name = "Wireless Controller" });
     h.openAt(.snes);
     h.named(.backspace);
     h.char('j');

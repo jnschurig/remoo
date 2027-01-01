@@ -1132,8 +1132,11 @@ fn normalized(k: keys.Key) keys.Key {
 const testing = std.testing;
 const logs = @import("../testing/logs.zig");
 const ControlsScreen = @import("../controls/Screen.zig");
+const pad_layout = @import("../testing/pad_layout.zig");
 const ms = std.time.ns_per_ms;
 const Button = map.Button;
+
+const with_pads = pad_layout.mapping(.retropad);
 
 const Harness = struct {
     m: Modes,
@@ -1143,7 +1146,9 @@ const Harness = struct {
     recheck: ?bool = false,
 
     fn init(config: Config) Harness {
-        return .{ .m = .init(config) };
+        var c = config;
+        if (c.mapping == &default_mapping) c.mapping = &with_pads;
+        return .{ .m = .init(c) };
     }
 
     fn apply(h: *Harness) void {
@@ -3008,7 +3013,7 @@ test "gamepad: a key and a gamepad on one button, released in either order" {
 }
 
 test "gamepad: two controllers, one without a number, and one that disconnects" {
-    const m = map.System.snes.defaults();
+    const m = pad_layout.mapping(.snes);
     var h: Harness = .init(.{ .path = .kitty, .mapping = &m });
     _ = h.pad(0, .south, .pressed, 0);
     _ = h.pad(1, .south, .pressed, 1);

@@ -72,11 +72,12 @@ pub fn nextDeadline(p: *const PadInput) ?i96 {
 }
 
 const testing = std.testing;
+const pad_layout = @import("../testing/pad_layout.zig");
 const ms = std.time.ns_per_ms;
 
 fn buttonsOf(p: *const PadInput) Buttons {
     var b: Buttons = @splat(@splat(false));
-    p.pressInto(&map.System.snes.defaults(), &b);
+    p.pressInto(&pad_layout.mapping(.snes), &b);
     return b;
 }
 

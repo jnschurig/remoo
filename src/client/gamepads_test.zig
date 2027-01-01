@@ -5,6 +5,7 @@ const Attached = @import("../testing/Attached.zig");
 const HeldButtons = @import("../testing/HeldButtons.zig");
 const Instances = @import("../testing/Instances.zig");
 const TestPads = @import("../testing/TestPads.zig");
+const pad_layout = @import("../testing/pad_layout.zig");
 const pty = @import("../testing/pty.zig");
 const rom = @import("test_options").testcore_rom;
 
@@ -13,12 +14,21 @@ const is_windows = @import("builtin").os.tag == .windows;
 const active = "debug(gamepad): active: new presses count from now on";
 const inactive = "debug(gamepad): inactive: inputs are released";
 const quiet = Attached.quiet_kitty ++ [_][:0]const u8{"--verbose"};
+const controllers = "{ { pad = " ++ pad_layout.lua ++ " } }";
 const focus_in = "\x1b[I";
 const focus_out = "\x1b[O";
 
 fn attach(p: *const TestPads, extra: []const [:0]const u8, script: []const pty.Step) !Attached {
     const id = try p.in.startSaving(&.{ "--playable", "--speed", "1", "--rom", rom, "--verbose" });
-    return .runWith(p.in, &id, .{ .extra = extra, .env = &.{p.env} }, script);
+    for (extra) |x| {
+        if (std.mem.eql(u8, x, "--config")) return .runWith(p.in, &id, .{ .extra = extra, .env = &.{p.env} }, script);
+    }
+    try p.in.tmp.dir.writeFile(testing.io, .{ .sub_path = "pads.lua", .data = "return { controls = { retropad = " ++ controllers ++ " } }\n" });
+    const config = try testing.allocator.printSentinel("{s}/pads.lua", .{Io.Dir.path.dirname(p.in.path).?}, 0);
+    defer testing.allocator.free(config);
+    const with_pads = try std.mem.concat(testing.allocator, [:0]const u8, &.{ extra, &.{ "--config", config } });
+    defer testing.allocator.free(with_pads);
+    return .runWith(p.in, &id, .{ .extra = with_pads, .env = &.{p.env} }, script);
 }
 
 const Do = struct {
@@ -90,7 +100,7 @@ test "gamepads: a button bound to mode switches it, and background input acts wi
     defer in.killAll();
     const pads: TestPads = try .init(&in);
     defer pads.deinit();
-    try in.tmp.dir.writeFile(testing.io, .{ .sub_path = "config.lua", .data = "return { controls = { global = { pad = { mode = 'r3' } } }, input = { gamepad = { accept_background_input = true } } }\n" });
+    try in.tmp.dir.writeFile(testing.io, .{ .sub_path = "config.lua", .data = "return { controls = { retropad = " ++ controllers ++ ", global = { pad = { mode = 'r3' } } }, input = { gamepad = { accept_background_input = true } } }\n" });
     const config = try testing.allocator.printSentinel("{s}/config.lua", .{Io.Dir.path.dirname(in.path).?}, 0);
     defer testing.allocator.free(config);
     const connect: Do = .{ .pads = &pads, .lines = "connect 1\n" };

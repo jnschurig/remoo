@@ -213,17 +213,11 @@ On exit remoo prints a summary (`N frames in S s: emu X fps, presented Y fps`, t
 
 ## Gamepads
 
-Connect a gamepad, before or while remoo runs, and play. A notice names it and its controller (`DualSense: controller 1`). Keys and gamepads work at the same time.
+Connect a gamepad, before or while remoo runs. A message names it and its controller (`DualSense: controller 1`). No gamepad button is bound at first: bind them in the [controls screen](#controls) or in the [config](#configuration), for each system. Keys and gamepads work at the same time.
 
-| Gamepad | Button |
-| --- | --- |
-| D-pad, left stick | Up, Down, Left, Right |
-| `south` (Xbox A, PlayStation ✕), `east` (B, ○) | B, A |
-| `west` (X, □), `north` (Y, △) | Y, X |
-| `l1`, `r1` | L, R |
-| `start`, `select` | Start, Select |
+Files name the buttons by position, so a mapping means the same on every brand: `south` (Xbox A, PlayStation ✕), `east` (B, ○), `west` (X, □), `north` (Y, △), `l1`, `r1`, `start`, `select`, `dpup` and so on. Sticks and triggers act as buttons. A left stick direction that isn't bound acts as the d-pad's.
 
-These are the defaults for every controller of every system, which takes the buttons it has. Change them in the [controls screen](#controls) or in the [config](#configuration). Buttons are named by position, so a mapping means the same on every brand. Sticks and triggers act as buttons.
+Until 2027 every controller started with built-in gamepad buttons. Ones saved in `controls.lua` or `config.lua` still work; a controller that relied on the built-in ones is now unbound.
 
 **Controller numbers.** Each gamepad takes the lowest free number, and gets it back when it reconnects if it is still free. One beyond the system's controllers does nothing in games, and its notice says so: Game Boy starts with one controller, SNES and NES with two, and `a` in the [controls screen](#controls) adds more. Disconnecting releases its buttons, and the game runs on.
 
@@ -432,7 +426,7 @@ Each system has its own controls: `snes`, `nes`, `gb` (Game Boy and Game Boy Col
 | `gb` | the same as `nes` | 1, 2 (SameBoy's link mode; with gambatte controller 2 does nothing) |
 | `retropad` | the same as `snes` | 1, 8 |
 
-Controller 1 starts with the keys above; the other controllers start without keys. All of them start with the [default gamepad buttons](#gamepads). A controller beyond the console's own count reaches the core's port, but whether the core reads it (snes9x's multitap, for one) is the core's choice: remoo doesn't select port devices yet.
+Controller 1 starts with the keys above; the other controllers start without keys, and none has [gamepad buttons](#gamepads). A controller beyond the console's own count reaches the core's port, but whether the core reads it (snes9x's multitap, for one) is the core's choice: remoo doesn't select port devices yet.
 
 **The controls screen.** Space `c` opens it, from the ROM explorer (at the list of systems) or over a game (at the game's system), drawn like the ROM explorer: a panel over a loaded game, which pauses while it is open and resumes on close if it was running. Closing it returns where it was opened. Each button has a **Key** and a **Gamepad** column, and the view names the gamepad connected to that controller. The list starts with **Global**, which binds gamepad buttons to remoo's own functions; it shows their keys too, which can't be changed there. Every change applies at once, to the running game too, and is saved at once.
 
@@ -444,9 +438,9 @@ Controller 1 starts with the keys above; the other controllers start without key
 | `H` `L`, Shift-Tab Tab | The previous, next controller (tabs across the top) |
 | Enter | Bind the selected button: press a key or a gamepad button, and it goes in its own column. Esc cancels |
 | Backspace, Delete | Unbind the selected key or gamepad button |
-| `a` | Add a controller, without keys (up to the system's maximum) |
+| `a` | Add a controller, with nothing bound (up to the system's maximum) |
 | `d` | Remove the last controller (asks first when it has bindings; at least one stays) |
-| `R` | Reset the system, keys and gamepad, or Global to the built-in controls, taking it out of `controls.lua` (asks first) |
+| `R` | Reset the system to its default keys and no gamepad buttons, or Global to nothing bound, taking it out of `controls.lua` (asks first) |
 | `h`, ← | Back to the list of systems (from the Key column) |
 | `?` | Help |
 | Esc | Back one layer; closes the screen from the list |
@@ -454,7 +448,7 @@ Controller 1 starts with the keys above; the other controllers start without key
 
 In the binding prompt, a key that can't be bound is refused with the reason, and the prompt waits for another. Bindable: printable characters, Space (when it isn't the leader), Enter, Tab, Backspace, the arrows, Home, End, PgUp, PgDn, Insert, Delete, F1–F12, and Left and Right Shift. Not: Esc, Ctrl-C, the leader, the mode key, the speed keys (`+`, `=`, `-`, `0`), Ctrl, Alt, Super or Caps Lock alone, or a chord (a key with Ctrl, Alt or Super). A leader or mode key that is a Ctrl chord arriving as a plain key without the kitty keyboard protocol (Ctrl-I as Tab, Ctrl-M as Enter, …) also reserves that key. A key already bound to another button asks to move it there, leaving that button unbound. Left and Right Shift can be captured only where the terminal reports a modifier pressed alone (the kitty keyboard protocol, the Windows console), not on `--keyboard legacy`.
 
-Any connected gamepad can answer the prompt. A button or stick already held when it opens counts only once released and pressed again. One bound to another button of that controller asks to move it, and one that Global uses is refused. Binding a button in Global that games use is allowed: it is then marked `*` in those systems, which no longer get it.
+Only the gamepad connected as that controller answers the prompt; if there is none, or in Global, any does. A button or stick already held when it opens counts only once released and pressed again. One bound to another button of that controller asks to move it, and one that Global uses is refused. Binding a button in Global that games use is allowed: it is then marked `*` in those systems, which no longer get it.
 
 **`controls.lua`.** remoo saves the remaps to `controls.lua` beside the config in use (`config.lua`'s directory, or `--config`'s), a Lua module returning a table of the same shape as the config's `controls` section. `config.lua` loads it with `controls = require "controls"`; with no `config.lua` at all, remoo loads it itself. With `--no-config`, remaps last only until remoo quits, and the screen says so; it also warns when `config.lua` doesn't require `"controls"`, and marks a system whose `config.lua` value overrides `controls.lua`'s. remoo rewrites the file whole on each change, through a temporary file and a rename, keeping the values you edit by hand but not your comments. A save that fails (a read-only directory, a full disk) keeps the change for the session and says so in a box. Two remoo processes saving at once: the last write wins.
 
@@ -531,7 +525,7 @@ controls.nes = controls.nes or {
 return { controls = controls }
 ```
 
-**Gamepad buttons** go in a controller's `pad` table, beside `keys`. Without one the controller has the [defaults](#gamepads); with one, a button it leaves out is unbound, and `pad = {}` unbinds them all. A left stick direction that isn't bound acts as the d-pad's. `controls.global.pad` binds remoo's functions: `mode` (TUI mode and back), `pause`, `faster`, `slower`, `normal_speed`, `step`, `quick_save`, `quick_load`, `mute`, `volume_up` and `volume_down`; holding `step` or a volume button repeats it.
+**Gamepad buttons** go in a controller's `pad` table, beside `keys`. A button it leaves out is unbound. A left stick direction that isn't bound acts as the d-pad's. `controls.global.pad` binds remoo's functions: `mode` (TUI mode and back), `pause`, `faster`, `slower`, `normal_speed`, `step`, `quick_save`, `quick_load`, `mute`, `volume_up` and `volume_down`; holding `step` or a volume button repeats it.
 
 ```lua
 local controls = require "controls"

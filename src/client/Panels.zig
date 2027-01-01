@@ -194,8 +194,8 @@ pub fn bindsPads(p: *const Panels) bool {
     return p.controls.isOpen() and !p.messages_view.is_open;
 }
 
-pub fn padPressed(p: *Panels, i: Input) void {
-    if (p.controls.padPressed(i).redraw) p.dirty = true;
+pub fn padPressed(p: *Panels, port: ?u8, i: Input) void {
+    if (p.controls.padPressed(port, i).redraw) p.dirty = true;
 }
 
 pub fn setGamepad(p: *Panels, port: u8, identity: ?Ports.Identity) void {
