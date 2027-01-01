@@ -231,8 +231,12 @@ const Job = struct {
 
             sdl.poll();
             const t = job.now();
-            pads.refresh(t);
-            pads.read(t, .{ .active = active, .becomes_active = becomes_active });
+            {
+                sdl.lock();
+                defer sdl.unlock();
+                pads.refresh(t);
+                pads.read(t, .{ .active = active, .becomes_active = becomes_active });
+            }
             job.deliver(&pads);
 
             if (builtin.os.tag == .linux and job.hardware == .real and t >= devices_at) {
@@ -449,7 +453,7 @@ test "connect, press, release, disconnect, connect again" {
             try expectInput(r, i, .released);
         }
         try pad.disconnect();
-        try testing.expectEqual(pad.virtual.id, (try nextEvent(r, "the gamepad to disconnect")).disconnected);
+        try testing.expectEqual(Event{ .disconnected = pad.virtual.id }, try nextEvent(r, "the gamepad to disconnect"));
     }
 }
 
@@ -460,7 +464,7 @@ test "a gamepad that disconnects with a button down needs no release first" {
     try pad.set(.south, true);
     try expectInput(r, .south, .pressed);
     try pad.disconnect();
-    try testing.expectEqual(pad.virtual.id, (try nextEvent(r, "the gamepad to disconnect")).disconnected);
+    try testing.expectEqual(Event{ .disconnected = pad.virtual.id }, try nextEvent(r, "the gamepad to disconnect"));
 }
 
 test "a press that ends before the loop looks is delivered whole" {

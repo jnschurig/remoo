@@ -15,6 +15,8 @@ extern fn remoo_sdl_attach_virtual(name: [*:0]const u8, vendor: u16, product: u1
 extern fn SDL_Quit() callconv(.c) void;
 extern fn SDL_GetError() callconv(.c) [*:0]const u8;
 extern fn SDL_GetPlatform() callconv(.c) [*:0]const u8;
+extern fn SDL_LockJoysticks() callconv(.c) void;
+extern fn SDL_UnlockJoysticks() callconv(.c) void;
 extern fn SDL_DelayNS(ns: u64) callconv(.c) void;
 extern fn SDL_free(memory: ?*anyopaque) callconv(.c) void;
 extern fn SDL_GetGamepads(count: *c_int) callconv(.c) ?[*]u32;
@@ -110,6 +112,14 @@ pub fn platform() []const u8 {
 
 pub fn delay(duration: std.Io.Duration) void {
     SDL_DelayNS(@intCast(duration.nanoseconds));
+}
+
+pub fn lock() void {
+    SDL_LockJoysticks();
+}
+
+pub fn unlock() void {
+    SDL_UnlockJoysticks();
 }
 
 pub fn poll() void {
