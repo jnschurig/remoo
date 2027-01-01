@@ -79,7 +79,7 @@ pub const help_sections = [_]HelpSection{
     .{ .title = "Help (?)", .bindings = &help_keys },
 };
 
-pub const News = struct { level: common.Level, text: []const u8 };
+pub const News = struct { kind: common.Kind, text: []const u8 };
 
 const Confirm = struct { id: Id, others: u32 };
 
@@ -150,7 +150,7 @@ pub fn ended(s: *Sessions, e: Lister.Ended, out: *Effects) ?News {
             if (s.indexOf(e.id)) |i| {
                 s.news.set("Ended {f}", .{Title{ .meta = s.items()[i].meta }});
             } else s.news.set("Ended session {s}", .{e.id});
-            return .{ .level = .info, .text = s.news.message() };
+            return .{ .kind = .result, .text = s.news.message() };
         },
         .in_use => |n| {
             s.askEnd(e.id, n, out);
@@ -158,11 +158,11 @@ pub fn ended(s: *Sessions, e: Lister.Ended, out: *Effects) ?News {
         },
         .refused => |why| {
             s.news.set("{s}: not ended, {s}", .{ e.id, why.message() });
-            return .{ .level = .err, .text = s.news.message() };
+            return .{ .kind = .err, .text = s.news.message() };
         },
         .no_answer => {
             s.news.set("{s}: unresponsive, may still be running", .{e.id});
-            return .{ .level = .warning, .text = s.news.message() };
+            return .{ .kind = .warning, .text = s.news.message() };
         },
     }
 }
@@ -173,15 +173,15 @@ pub fn toggled(s: *Sessions, t: Lister.Toggled, out: *Effects) ?News {
         .paused, .resumed => return null,
         .gone => {
             s.news.set("Session ended", .{});
-            return .{ .level = .info, .text = s.news.message() };
+            return .{ .kind = .result, .text = s.news.message() };
         },
         .refused => |why| {
             s.news.set("{s}: pause failed, {s}", .{ t.id, why.message() });
-            return .{ .level = .err, .text = s.news.message() };
+            return .{ .kind = .err, .text = s.news.message() };
         },
         .no_answer => {
             s.news.set("{s}: unresponsive", .{t.id});
-            return .{ .level = .warning, .text = s.news.message() };
+            return .{ .kind = .warning, .text = s.news.message() };
         },
     }
 }
@@ -542,7 +542,7 @@ test "p pauses or resumes the selected session, shown here or not, and says why 
     }
     h.out.clear();
     const news = h.s.toggled(.{ .id = "bbbbbb".*, .outcome = .no_answer }, &h.out).?;
-    try testing.expectEqual(.warning, news.level);
+    try testing.expectEqual(.warning, news.kind);
     try testing.expectEqualStrings("bbbbbb: unresponsive", news.text);
 }
 
@@ -588,10 +588,10 @@ test "what became of an end: asked again when someone shows it by now; a session
     try testing.expectEqual(null, h.s.ended(.{ .id = "aaaaaa".*, .outcome = .{ .in_use = 1 } }, &h.out));
     try testing.expectEqual(null, h.s.overlay);
     const silent = h.s.ended(.{ .id = "bbbbbb".*, .outcome = .no_answer }, &h.out).?;
-    try testing.expectEqual(.warning, silent.level);
+    try testing.expectEqual(.warning, silent.kind);
     try testing.expectEqualStrings("bbbbbb: unresponsive, may still be running", silent.text);
     const over = h.s.ended(.{ .id = "bbbbbb".*, .outcome = .ended }, &h.out).?;
-    try testing.expectEqual(.info, over.level);
+    try testing.expectEqual(.result, over.kind);
     try testing.expectEqualStrings("Ended mario (session bbbbbb)", over.text);
     try h.expectMessage("");
 }

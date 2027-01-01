@@ -181,24 +181,19 @@ fn takeSlots(p: *Player, result: Link.Reply.Result) void {
     };
 }
 
-pub fn say(p: *Player, level: common.Level, comptime fmt: []const u8, args: anytype, now: i96) Allocator.Error!void {
-    try p.panels.messages.say(level, fmt, args);
-    p.flashNew(now);
-}
-
-pub fn sayResult(p: *Player, level: common.Level, comptime fmt: []const u8, args: anytype, now: i96) Allocator.Error!void {
-    try p.panels.messages.sayResult(level, fmt, args);
+pub fn say(p: *Player, kind: common.Kind, comptime fmt: []const u8, args: anytype, now: i96) Allocator.Error!void {
+    try p.panels.messages.say(kind, fmt, args);
     p.flashNew(now);
 }
 
 pub fn relay(p: *Player, st: *const proto.Status, now: i96) Allocator.Error!void {
     const said = st.notice orelse return;
-    if (st.notice_result) try p.sayResult(st.level(), "{s}", .{said}, now) else try p.say(st.level(), "{s}", .{said}, now);
+    try p.say(st.kind(), "{s}", .{said}, now);
 }
 
-pub fn sayAndHold(p: *Player, level: common.Level, said: []const u8, now: i96) Allocator.Error!void {
-    try p.say(level, "{s}", .{said}, now);
-    p.modes.holdNotice(level, p.keepShown(said));
+pub fn sayAndHold(p: *Player, kind: common.Kind, said: []const u8, now: i96) Allocator.Error!void {
+    try p.say(kind, "{s}", .{said}, now);
+    p.modes.holdNotice(kind.level(), p.keepShown(said));
 }
 
 fn flashNew(p: *Player, now: i96) void {
@@ -207,8 +202,8 @@ fn flashNew(p: *Player, now: i96) void {
     var new = m.after(p.flashed);
     p.flashed = m.said;
     while (new.next()) |e| {
-        if (e.level.? == .info and !e.result and p.modes.showsProblem()) continue;
-        p.flash(e.level.?, e.head, now);
+        if (e.kind.? == .news and p.modes.showsProblem()) continue;
+        p.flash(e.kind.?.level(), e.head, now);
     }
 }
 
@@ -234,7 +229,7 @@ fn tell(p: *Player, news: News, now: i96) Allocator.Error!void {
         .tui_mode => "Other client: TUI mode",
         .panel => "Other client: panel open",
     };
-    try p.say(.info, "{s}", .{said}, now);
+    try p.say(.news, "{s}", .{said}, now);
 }
 
 fn follow(p: *Player, r: *const Remote, newer: ?proto.Mode) News {
@@ -536,7 +531,7 @@ pub fn openRoms(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
 pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     p.sync.start(false);
     if (p.sync.take()) |result| {
-        try p.sayResult(if (result.failed > 0 or result.alone) .warning else .info, "{f}", .{result}, now);
+        try p.say(if (result.failed > 0 or result.alone) .warning else .result, "{f}", .{result}, now);
     }
     const done = try p.panels.tick(now);
     p.flashNew(now);
@@ -1139,13 +1134,13 @@ test "every message is listed and logged; the status line keeps a problem over n
     try a.init();
     defer a.deinit();
     const p = &a.p;
-    try p.say(.info, "Saved slot {d}", .{1}, 0);
+    try p.say(.news, "Saved slot {d}", .{1}, 0);
     try a.expectShown("Saved slot 1");
     try p.say(.warning, "Saving is off", .{}, 0);
     try a.expectShown("Saving is off");
-    try p.say(.info, "Resumed", .{}, 0);
+    try p.say(.news, "Resumed", .{}, 0);
     try a.expectShown("Saving is off");
-    try p.sayResult(.info, "Saved slot 2", .{}, 0);
+    try p.say(.result, "Saved slot 2", .{}, 0);
     try a.expectShown("Saved slot 2");
     try p.say(.err, "Can't load", .{}, 0);
     try p.say(.warning, "Sound stopped", .{}, 0);
@@ -1153,12 +1148,12 @@ test "every message is listed and logged; the status line keeps a problem over n
 
     _ = try p.tick(null, Modes.status_notice_ns);
     try a.expectShown(null);
-    try p.say(.info, "Saved slot 3", .{}, Modes.status_notice_ns);
+    try p.say(.news, "Saved slot 3", .{}, Modes.status_notice_ns);
     try a.expectShown("Saved slot 3");
 
-    try p.sayAndHold(.info, "Saving…", 0);
-    try p.sayResult(.err, "Can't pause", .{}, 0);
-    try p.sayResult(.info, "Reset", .{}, 0);
+    try p.sayAndHold(.news, "Saving…", 0);
+    try p.say(.err, "Can't pause", .{}, 0);
+    try p.say(.result, "Reset", .{}, 0);
     p.flash(.info, "frame 60", 0);
     _ = try p.tick(null, 10 * Modes.status_notice_ns);
     try a.expectShown("Saving…");
@@ -1210,13 +1205,13 @@ test "a repeated message is shown again, and a long one is cut between character
     try a.init();
     defer a.deinit();
     const p = &a.p;
-    try p.say(.info, "Reset", .{}, 0);
+    try p.say(.news, "Reset", .{}, 0);
     _ = try p.tick(null, Modes.status_notice_ns);
     try a.expectShown(null);
-    try p.say(.info, "Reset", .{}, Modes.status_notice_ns);
+    try p.say(.news, "Reset", .{}, Modes.status_notice_ns);
     try a.expectShown("Reset");
     try a.expectListed(&.{"Reset"});
-    try p.say(.info, "{s}", .{rep("ü", 400)}, 0);
+    try p.say(.news, "{s}", .{rep("ü", 400)}, 0);
     try testing.expect(std.unicode.utf8ValidateSlice(p.modes.view().notice.?));
 }
 
@@ -1574,7 +1569,7 @@ test "the message view leaves the game running, with its buttons released, and i
     const all = f.panels.messages.entries.items;
     const e = all[all.len - 1];
     try testing.expectEqualStrings(said, e.head);
-    try testing.expectEqual(.err, e.level.?);
+    try testing.expectEqual(.err, e.kind.?);
 
     _ = try f.key(.named(.escape));
     try testing.expect(!f.panels.isOpen() and f.panels.uncovered and f.p.asked == null);
@@ -1900,7 +1895,7 @@ test "after Esc a command goes on: its answer is a notice, and a long one is in 
     while (f.r.status.?.stats.frame < 10) : (try d.tick()) try f.pump();
     try f.ran("pause");
     while (f.asked(2).command.?.running) : (try d.tick()) try f.pump();
-    try testing.expectEqual(.err, f.asked(2).level.?);
+    try testing.expectEqual(.err, f.asked(2).kind.?);
     try testing.expect(std.mem.find(u8, f.asked(2).answer(), "paused again before the step's last frame") != null);
 }
 

@@ -174,7 +174,7 @@ pub fn run(
 fn printNotices(stderr: *std.Io.Writer, notices: *const Notices) void {
     var printed: Notices.Number = 0;
     while (notices.after(printed)) |n| : (printed = n.number) {
-        if (n.level == .info) stderr.print("remoo: {s}\n", .{n.text}) catch {} else warn(stderr, "{s}", .{n.text});
+        if (n.kind.level() == .info) stderr.print("remoo: {s}\n", .{n.text}) catch {} else warn(stderr, "{s}", .{n.text});
     }
 }
 

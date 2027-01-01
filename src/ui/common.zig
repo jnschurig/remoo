@@ -7,6 +7,21 @@ pub const Flag = enum { none, legacy, game_disabled, gamepad_only, no_game_keys 
 
 pub const Level = enum { info, warning, err };
 
+pub const Kind = enum {
+    news,
+    result,
+    warning,
+    err,
+
+    pub fn level(k: Kind) Level {
+        return switch (k) {
+            .news, .result => .info,
+            .warning => .warning,
+            .err => .err,
+        };
+    }
+};
+
 pub const StateDir = enum { save, load };
 
 pub const confirm_hint = "Enter to confirm";

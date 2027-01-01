@@ -653,7 +653,7 @@ fn goesOn(a: *App, closed: Closed) !bool {
     if (by_command and a.next == null) {
         a.panels.closeMessages();
         try a.player.conclude(null, said.code == 0, line, &meta, now);
-    } else if (!by_command or said.code != 0) try a.player.sayResult(if (said.code == 0) .info else .err, "{s}", .{line}, now);
+    } else if (!by_command or said.code != 0) try a.player.say(if (said.code == 0) .result else .err, "{s}", .{line}, now);
     const next = a.next orelse return true;
     a.next = null;
     switch (next) {
@@ -887,8 +887,8 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
 }
 
 fn greet(a: *App, s: *const Shown, now: i96) !void {
-    if (s.held.pid != null) return a.player.say(.info, "Started {f}", .{pick.Game{ .rom = s.meta.rom }}, now);
-    if (!s.by_command) try a.player.say(.info, "Attached to {f}", .{pick.Title{ .meta = &s.meta }}, now);
+    if (s.held.pid != null) return a.player.say(.news, "Started {f}", .{pick.Game{ .rom = s.meta.rom }}, now);
+    if (!s.by_command) try a.player.say(.news, "Attached to {f}", .{pick.Title{ .meta = &s.meta }}, now);
 }
 
 fn tellGraphics(a: *App, now: i96) !bool {
@@ -897,7 +897,7 @@ fn tellGraphics(a: *App, now: i96) !bool {
     const method = s.client.picture.viewer.renderer.method();
     if (std.meta.eql(a.graphics, method)) return false;
     a.graphics = method;
-    try a.player.say(.info, "Graphics: {f}", .{method}, now);
+    try a.player.say(.news, "Graphics: {f}", .{method}, now);
     s.client.picture.viewer.statusChanged();
     return true;
 }
@@ -1060,12 +1060,12 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
             .connected => |*pad| here: {
                 if (pad.port) |n| a.panels.setGamepad(n, pad.identity);
                 const mapping = if (a.system()) |s| a.panels.controls.mapping(s) else null;
-                try a.player.say(.info, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .connected, .mapping = mapping }}, t);
+                try a.player.say(.news, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .connected, .mapping = mapping }}, t);
                 break :here try a.player.padConnected(a.remote(), !a.gamepads.scanned, t);
             },
             .disconnected => |*pad| gone: {
                 if (pad.port) |n| a.panels.setGamepad(n, null);
-                try a.player.say(.info, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .disconnected, .mapping = null }}, t);
+                try a.player.say(.news, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .disconnected, .mapping = null }}, t);
                 break :gone try a.player.padGone(a.remote(), pad.port, a.gamepads.anyConnected(), t);
             },
             .input => |i| input: {
@@ -1148,7 +1148,7 @@ fn keepWaiting(a: *App, s: *Shown, now: i96) !?Closed {
     switch (l.due(now)) {
         .nothing => {},
         .show => {
-            try a.player.sayAndHold(if (l.stopped) .warning else .info, l.text(), now);
+            try a.player.sayAndHold(if (l.stopped) .warning else .news, l.text(), now);
             s.client.picture.viewer.statusChanged();
         },
         .stop => {

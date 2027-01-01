@@ -409,7 +409,7 @@ fn drawBracket(v: *const View, l: *panel.Line, i: usize) Writer.Error!void {
 
 fn drawRow(v: *const View, l: *panel.Line, e: *const Messages.Entry, r: Row) Writer.Error!void {
     const has_icon = r.start == 0 and r.part == if (e.command == null) Part.head else Part.answer;
-    if (has_icon) if (e.level) |level| {
+    if (has_icon) if (e.level()) |level| {
         try l.padTo(r.part.column() - 2);
         if (!v.frame.basic_color) try l.w.writeAll(color(level));
         try l.plain(icon(level, v.frame.icons));
@@ -553,9 +553,9 @@ test "commands with their answers, notices with their icons, and what still runs
     defer h.deinit();
     try h.open(null);
     try h.expectBody(&.{ " " ++ none_text, "" });
-    try h.m.say(.info, "Ended mario", .{});
+    try h.m.say(.news, "Ended mario", .{});
     try h.m.say(.warning, "unknown key x", .{});
-    try h.m.say(.info, "Saved slot 3", .{});
+    try h.m.say(.news, "Saved slot 3", .{});
     _ = try h.answer("pause @bot", .{ .ok = true, .text = "paused", .session = "bot" });
     _ = try h.answer("speed 2", .{ .ok = false, .text = "the session is ending", .session = "bot" });
     _ = try h.m.command("step 900", "bot");
@@ -604,7 +604,7 @@ test "a long answer is folded unless the view was opened at it, and Enter switch
     try testing.expectEqualStrings("     … 3 more lines (Enter)", h.body(6));
     try testing.expectEqual(6, h.v.cursor.sel);
 
-    for (0..30) |i| try h.m.say(.info, "news {d}", .{i});
+    for (0..30) |i| try h.m.say(.news, "news {d}", .{i});
     try h.open(first);
     try h.expectBody(&.{ "   :ls", "     1", "     2", "     3", "     4", "     5", "     6" });
     try testing.expectEqual(0, h.v.cursor.sel);
@@ -614,7 +614,7 @@ test "r switches an answer between text and raw JSON, which is folded too" {
     var h: Harness = .init(60, 24);
     defer h.deinit();
     _ = try h.answer("pause", .{ .ok = true, .text = "paused", .reply = "{\"id\":1,\"ok\":true}" });
-    try h.m.say(.info, "news", .{});
+    try h.m.say(.news, "news", .{});
     try h.open(null);
     _ = try h.key(.char('r'));
     try h.expectBody(&.{ "   :pause", "     paused", " i news" });
@@ -637,9 +637,9 @@ test "a bracket joins the lines of a block, also one that scrolls, and the selec
     var h: Harness = .init(60, 24);
     defer h.deinit();
     _ = try h.answer("info", .{ .ok = true, .text = "1\n2" });
-    try h.m.say(.info, "Saved slot 3", .{});
+    try h.m.say(.news, "Saved slot 3", .{});
     _ = try h.answer("pause", .{ .ok = true, .text = "paused" });
-    try h.m.say(.info, "a notice that is much too long to fit into one line of the box", .{});
+    try h.m.say(.news, "a notice that is much too long to fit into one line of the box", .{});
     try h.open(null);
     try h.expectBrackets("┌│└ ┌└┌└ ", &.{ 6, 7 });
     for (0..2) |_| _ = try h.key(.char('k'));
@@ -666,7 +666,7 @@ test "y copies the line and Y the block, unwrapped and unfolded, with control ch
     try h.expectCopied('y', ":ls  · bot");
     for (0..3) |_| _ = try h.key(.char('j'));
     try h.expectCopied('y', "a line that is long enough to be wrapped\\e");
-    try h.m.say(.info, "Saved slot 3", .{});
+    try h.m.say(.news, "Saved slot 3", .{});
     try h.render();
     _ = try h.key(.char('G'));
     for ([_]u8{ 'y', 'Y' }) |c| try h.expectCopied(c, "Saved slot 3");
@@ -682,7 +682,7 @@ test "long lines wrap, at a space if there is one, and control characters are es
     var h: Harness = .init(42, 24);
     defer h.deinit();
     try h.m.say(.err, "Can't reach the session because it crashed", .{});
-    try h.m.say(.info, "a\x1b[2Jb\nc\x07", .{});
+    try h.m.say(.news, "a\x1b[2Jb\nc\x07", .{});
     _ = try h.answer("raw", .{ .ok = true, .text = "aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd\n\nend\x1b]0;t\x07" });
     try h.open(null);
     try h.expectBody(&.{
@@ -705,18 +705,18 @@ test "the cursor follows new messages from the last line only, and stays on its 
     var h: Harness = .init(60, 14);
     defer h.deinit();
     for (0..40) |i| {
-        try h.m.say(.info, "message {d} is long enough to be wrapped when narrow", .{i});
+        try h.m.say(.news, "message {d} is long enough to be wrapped when narrow", .{i});
     }
     try h.open(null);
     try testing.expectEqual(40, h.v.cursor.sel + 1 - (h.v.rows.items.len - 40));
-    try h.m.say(.info, "newest", .{});
+    try h.m.say(.news, "newest", .{});
     try h.render();
     try testing.expectEqual(h.v.rows.items.len - 1, h.v.cursor.sel);
     try testing.expectEqualStrings(" i newest", h.body(h.v.cursor.rows - 1));
 
     _ = try h.key(.named(.page_up));
     const at = h.v.selected().?.id;
-    try h.m.say(.info, "even newer", .{});
+    try h.m.say(.news, "even newer", .{});
     try h.render();
     try testing.expectEqual(at, h.v.selected().?.id);
     for ([_][2]u32{ .{ 34, 14 }, .{ 20, 5 }, .{ 160, 30 } }) |size| {

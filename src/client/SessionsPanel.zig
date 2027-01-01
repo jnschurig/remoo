@@ -107,12 +107,12 @@ pub fn tick(p: *SessionsPanel, messages: *Messages, now: i96) Allocator.Error!vo
     p.fx.clear();
     if (p.lister.takeEnded()) |ended| {
         if (p.isOpen()) {
-            if (p.list.ended(ended, &p.fx)) |n| try messages.sayResult(n.level, "{s}", .{n.text});
+            if (p.list.ended(ended, &p.fx)) |n| try messages.say(n.kind, "{s}", .{n.text});
         }
         p.next_at = now;
     }
     if (p.lister.takeToggled()) |toggled| {
-        if (p.isOpen()) if (p.list.toggled(toggled, &p.fx)) |n| try messages.sayResult(n.level, "{s}", .{n.text});
+        if (p.isOpen()) if (p.list.toggled(toggled, &p.fx)) |n| try messages.say(n.kind, "{s}", .{n.text});
         p.next_at = now;
     }
     if (p.lister.takeListing()) |got| switch (got) {

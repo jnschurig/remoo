@@ -301,9 +301,7 @@ fn tellClients(i: *Instance, now: i96) void {
             t.stats_at = now + stats_period_ns;
             if (notice) |n| {
                 t.heard = n.number;
-                new.notice = n.text;
-                new.notice_level = .of(n.level);
-                new.notice_result = n.result;
+                new.setNotice(n.kind, n.text);
             }
             i.server.sendStatus(t.from, new);
             if (notice == null) break;
@@ -571,7 +569,7 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
         .reset => {
             i.saves.writeSram();
             e.apply(.reset, i.now);
-            if (i.players.count() > 0) i.saves.notices.sayResult(.info, "Reset", .{});
+            if (i.players.count() > 0) i.saves.notices.say(.result, "Reset", .{});
             return .{ .ok = .{ .reset = i.at() } };
         },
         .export_sram => |a| return i.exportSram(arena, from, a.path, a.replace),
@@ -1608,7 +1606,7 @@ test "status: each notice reaches every client once, in order; only the first cl
     try f.init(.{ .playable = true, .saves = .on });
     defer f.deinit();
     f.notices.say(.warning, "Saving is off", .{});
-    f.notices.say(.info, "Resumed", .{});
+    f.notices.say(.news, "Resumed", .{});
     f.i.tick(f.fc.t);
     var a = try joined(&f);
     defer a.close();
@@ -1621,7 +1619,7 @@ test "status: each notice reaches every client once, in order; only the first cl
     try testing.expect(std.mem.find(u8, (try b.line()).?, "\"clients\":2,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":true,\"state\":true,\"off\":null},\"notice\":null,\"notice_level\":null") != null);
     try a.expect("\"clients\":2");
 
-    f.notices.sayResult(.info, "a\xffb", .{});
+    f.notices.say(.result, "a\xffb", .{});
     f.notices.say(.err, "Can't save", .{});
     for ([_]*Client{ &a, &b }) |c| {
         try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"a\u{FFFD}b\",\"notice_level\":\"info\",\"notice_result\":true") != null);
@@ -1666,7 +1664,7 @@ test "status: a client that attaches again hears that autosave is off, but not w
         c.statuses = true;
         try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"Autosave off: this game has another session\",\"notice_level\":\"warning\"") != null);
         try c.ask("{\"id\":1,\"cmd\":\"leave\"}", "{\"id\":1,\"ok\":true,\"result\":{\"ended\":false,\"clients\":0}}");
-        f.notices.say(.info, "Saved slot 1", .{});
+        f.notices.say(.news, "Saved slot 1", .{});
     }
 }
 
@@ -1678,9 +1676,9 @@ test "status: a client that is slow to read gets every notice once it does" {
     defer a.close();
     const waiting = &f.i.server.clients[0].?;
     try waiting.out.appendSlice(testing.allocator, "{\"event\":\"later\"}\n");
-    f.notices.say(.info, "Saved slot 1", .{});
+    f.notices.say(.news, "Saved slot 1", .{});
     f.i.tick(f.fc.t);
-    f.notices.say(.info, "Saved slot 2", .{});
+    f.notices.say(.news, "Saved slot 2", .{});
     f.i.tick(f.fc.t);
     try testing.expectEqualStrings("{\"event\":\"later\"}\n", waiting.out.items[waiting.out_start..]);
     try a.expect("\"later\"");

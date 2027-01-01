@@ -15,7 +15,7 @@ const registry = @import("registry.zig");
 const term_text = @import("../term/text.zig");
 
 pub const Mode = @import("../ui/common.zig").Mode;
-const Level = @import("../ui/common.zig").Level;
+const Kind = @import("../ui/common.zig").Kind;
 
 pub const version: u32 = 1;
 
@@ -861,14 +861,6 @@ pub const Status = struct {
         warning,
         @"error",
 
-        pub fn of(l: Level) NoticeLevel {
-            return switch (l) {
-                .info => .info,
-                .warning => .warning,
-                .err => .@"error",
-            };
-        }
-
         pub fn jsonParseFromValue(_: Allocator, v: Value, _: std.json.ParseOptions) !NoticeLevel {
             return if (v == .string) std.meta.stringToEnum(NoticeLevel, v.string) orelse .info else .info;
         }
@@ -876,9 +868,19 @@ pub const Status = struct {
     pub const Saving = struct { sram: ?bool = null, state: bool, off: ?AutoSave.Reason = null };
     pub const Stats = struct { frame: u64, fps: f64, rebases: u64 };
 
-    pub fn level(s: *const Status) Level {
+    pub fn setNotice(s: *Status, k: Kind, said: []const u8) void {
+        s.notice = said;
+        s.notice_level = switch (k) {
+            .news, .result => .info,
+            .warning => .warning,
+            .err => .@"error",
+        };
+        s.notice_result = k == .result;
+    }
+
+    pub fn kind(s: *const Status) Kind {
         return switch (s.notice_level orelse .info) {
-            .info => .info,
+            .info => if (s.notice_result) .result else .news,
             .warning => .warning,
             .@"error" => .err,
         };
@@ -1444,6 +1446,21 @@ test "events: their wire form, and back" {
         try writeEvent(&out.writer, c[0]);
         try testing.expectEqualStrings(c[1], out.written());
         try testing.expectEqualDeep(c[0], (try parseMessage(a, out.written())).event);
+    }
+}
+
+test "each kind of notice survives the protocol" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    for (std.enums.values(Kind)) |k| {
+        var st: Status = .{ .paused = false, .speed = .{ .value = .max }, .core_fps = 60, .clients = 1, .panel_elsewhere = false, .stats = .{ .frame = 0, .fps = 0, .rebases = 0 } };
+        st.setNotice(k, "Saved slot 3");
+        var out: Io.Writer.Allocating = .init(arena);
+        try writeEvent(&out.writer, .{ .status = st });
+        const got = (try parseMessage(arena, out.written())).event.status;
+        try testing.expectEqual(k, got.kind());
+        try testing.expectEqualStrings("Saved slot 3", got.notice.?);
     }
 }
 

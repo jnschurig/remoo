@@ -225,7 +225,7 @@ const Pending = struct {
     }
 };
 
-pub const News = struct { level: common.Level, text: []u8 };
+pub const News = struct { kind: common.Kind, text: []u8 };
 
 pub const Loaded = struct {
     path: []u8,
@@ -408,10 +408,10 @@ fn pathEnterFailed(b: *Browser, err: anyerror, out: *Effects) Allocator.Error!vo
     }
 }
 
-pub fn tell(b: *Browser, level: common.Level, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+pub fn tell(b: *Browser, kind: common.Kind, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
     const said = try b.gpa.print(fmt, args);
     errdefer b.gpa.free(said);
-    try b.news.append(b.gpa, .{ .level = level, .text = said });
+    try b.news.append(b.gpa, .{ .kind = kind, .text = said });
 }
 
 pub fn dropNews(b: *Browser) void {

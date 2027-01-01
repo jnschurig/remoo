@@ -447,7 +447,7 @@ fn cancelInstall(r: *Roms) Allocator.Error!void {
     const pl = r.pending_launch orelse return;
     log.info("install of {s} cancelled; {f} not launched", .{ pl.core, text.escaped(pl.rom) });
     r.dropPendingLaunch();
-    try r.browser.tell(.info, "Install cancelled", .{});
+    try r.browser.tell(.news, "Install cancelled", .{});
     r.dirty = true;
 }
 

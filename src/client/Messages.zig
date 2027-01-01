@@ -1,6 +1,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Level = @import("../ui/common.zig").Level;
+const common = @import("../ui/common.zig");
+const Kind = common.Kind;
+const Level = common.Level;
 const text = @import("../term/text.zig");
 const time = @import("../time.zig");
 
@@ -35,13 +37,16 @@ pub const Log = struct {
 
 pub const Entry = struct {
     id: Id,
-    level: ?Level = null,
-    result: bool = false,
+    kind: ?Kind = null,
     head: []u8,
     at: i96 = 0,
     times: u32 = 1,
     said: u64 = 0,
     command: ?Command = null,
+
+    pub fn level(e: *const Entry) ?Level {
+        return if (e.kind) |k| k.level() else null;
+    }
 
     pub fn answer(e: *const Entry) []const u8 {
         const c = &(e.command orelse return "");
@@ -95,35 +100,27 @@ pub fn deinit(m: *Messages) void {
     m.* = undefined;
 }
 
-pub fn say(m: *Messages, level: Level, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-    return m.addSaid(level, false, fmt, args);
-}
-
-pub fn sayResult(m: *Messages, level: Level, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-    return m.addSaid(level, true, fmt, args);
-}
-
-fn addSaid(m: *Messages, level: Level, result: bool, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+pub fn say(m: *Messages, kind: Kind, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
     const head = try m.gpa.print(fmt, args);
-    if (m.lastIf(level, head)) |last| {
+    if (m.lastIf(kind.level(), head)) |last| {
         m.gpa.free(head);
         last.times += 1;
         last.at = m.clock.now();
-        last.result = result;
+        last.kind = kind;
         last.said = m.said + 1;
         m.version += 1;
     } else {
         errdefer m.gpa.free(head);
-        _ = try m.add(.{ .id = undefined, .level = level, .result = result, .head = head, .said = m.said + 1 });
+        _ = try m.add(.{ .id = undefined, .kind = kind, .head = head, .said = m.said + 1 });
     }
     m.said += 1;
-    m.to_log.writeFn(m.to_log.ctx, level, m.entries.items[m.entries.items.len - 1].head);
+    m.to_log.writeFn(m.to_log.ctx, kind.level(), m.entries.items[m.entries.items.len - 1].head);
 }
 
 fn lastIf(m: *const Messages, level: Level, head: []const u8) ?*Entry {
     if (m.entries.items.len == 0) return null;
     const last = &m.entries.items[m.entries.items.len - 1];
-    return if (last.command == null and last.level == level and std.mem.eql(u8, last.head, head)) last else null;
+    return if (last.command == null and last.level() == level and std.mem.eql(u8, last.head, head)) last else null;
 }
 
 pub fn after(m: *const Messages, said: u64) After {
@@ -169,7 +166,7 @@ pub fn answered(m: *Messages, id: Id, a: Answer) Allocator.Error!void {
     c.running = false;
     c.text = said;
     c.reply = reply;
-    if (!a.ok) e.level = .err;
+    if (!a.ok) e.kind = .err;
     m.lines += e.lines();
     m.trim(id);
     m.version += 1;
@@ -295,16 +292,16 @@ test "a command is running until it is answered, and then names its session" {
     var m: Messages = .initForTest(null);
     defer m.deinit();
     const step = try m.command("step 60", null);
-    try m.say(.info, "Saved slot 3", .{});
+    try m.say(.news, "Saved slot 3", .{});
     const pause = try m.command("pause @bot", "bot");
     try testing.expectEqualStrings(":step 60", m.get(step).?.head);
     try testing.expectEqualStrings(running_text, m.get(step).?.answer());
     try m.answered(pause, .{ .ok = false, .text = "no session 'bot'" });
-    try testing.expectEqual(.err, m.get(pause).?.level.?);
+    try testing.expectEqual(.err, m.get(pause).?.kind.?);
     try testing.expect(!m.switchRaw(pause) and !m.switchRaw(2));
     try m.answered(step, .{ .ok = true, .text = "frame 60", .reply = "{\"id\":1}", .session = "abcdef" });
     try testing.expectEqualStrings(":step 60  · abcdef", m.get(step).?.head);
-    try testing.expectEqual(null, m.get(step).?.level);
+    try testing.expectEqual(null, m.get(step).?.kind);
     try testing.expectEqualStrings("frame 60", m.get(step).?.answer());
     try testing.expect(m.switchRaw(step));
     try testing.expectEqualStrings("{\"id\":1}", m.get(step).?.answer());
@@ -316,10 +313,10 @@ test "the oldest lines go first, but not a command that still runs" {
     defer m.deinit();
     const running = try m.command("step 100000", null);
     try m.say(.warning, "first", .{});
-    for (0..max_lines - 3) |i| try m.say(.info, "news {d}", .{i});
+    for (0..max_lines - 3) |i| try m.say(.news, "news {d}", .{i});
     try testing.expectEqual(max_lines, m.lines);
     try testing.expect(m.get(2) != null);
-    try m.say(.info, "one more", .{});
+    try m.say(.news, "one more", .{});
     try testing.expectEqual(max_lines, m.lines);
     try testing.expect(m.get(2) == null and m.get(running) != null);
 
@@ -329,7 +326,7 @@ test "the oldest lines go first, but not a command that still runs" {
     try testing.expect(m.lines <= max_lines);
     try testing.expect(m.get(running) != null);
     try testing.expectEqualStrings("one more", m.entries.items[m.entries.items.len - 1].head);
-    try m.say(.info, "and more", .{});
+    try m.say(.news, "and more", .{});
     try testing.expect(m.get(running) == null);
 }
 
@@ -358,7 +355,7 @@ test "a message has its level and time, and is logged; the same one again only c
     const e = &m.entries.items[0];
     try testing.expectEqual(2, e.times);
     try testing.expectEqual(200, e.at);
-    try testing.expectEqual(.warning, e.level.?);
+    try testing.expectEqual(.warning, e.kind.?);
     try testing.expectEqual(1, m.lines);
 
     try m.say(.err, "Saving is off: disk full", .{});

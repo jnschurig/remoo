@@ -169,7 +169,7 @@ pub fn nextDeadline(p: *const Panels, now: i96) ?i96 {
 
 fn romsDid(p: *Panels, did: Roms.Did) Allocator.Error!Done {
     const browser = &p.roms.?.browser;
-    for (browser.news.items) |n| try p.messages.say(n.level, "{s}", .{n.text});
+    for (browser.news.items) |n| try p.messages.say(n.kind, "{s}", .{n.text});
     browser.dropNews();
     if (did.closed) {
         app_log.info("back to the {s}", .{if (p.roms.?.browser.loaded == null) "empty screen" else if (p.was_running) "game, running" else "game, paused"});
@@ -277,8 +277,8 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
     if (p.deleting != null and p.deleting.? == reply.ticket) {
         const name = if (p.states.selected()) |s| s.name else "";
         switch (reply.result) {
-            .ok => try p.messages.sayResult(.info, "Deleted '{s}'", .{name}),
-            .failed => |f| try p.messages.sayResult(.err, "'{s}': not deleted ({s})", .{ name, f.message }),
+            .ok => try p.messages.say(.result, "Deleted '{s}'", .{name}),
+            .failed => |f| try p.messages.say(.err, "'{s}': not deleted ({s})", .{ name, f.message }),
         }
         return .{};
     }
