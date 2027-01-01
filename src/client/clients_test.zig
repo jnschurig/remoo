@@ -113,7 +113,7 @@ test "clients: another's mode switch and panel are told, and once it is killed t
         var in: Instances = try .init();
         defer in.deinit();
         defer in.killAll();
-        const id = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom });
+        const id = try in.startSaving(&.{ "--playable", "--speed", "1", "--rom", rom });
         var second: Second = .{ .in = &in, .id = &id, .extra = quiet_kitty ++ .{ "--fps", "30" }, .script = undefined };
         const killed: pty.Step = .{ .bytes = "", .signal = .KILL };
         second.script = switch (by) {

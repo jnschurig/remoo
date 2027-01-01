@@ -17,6 +17,7 @@ const States = @import("../saves/States.zig");
 const Engine = @import("../play/Engine.zig");
 const Output = @import("../audio/Output.zig");
 const GameSaves = @import("../play/GameSaves.zig");
+const Notices = @import("../play/Notices.zig");
 const rundir = @import("rundir.zig");
 const registry = @import("registry.zig");
 const proto = @import("proto.zig");
@@ -70,7 +71,7 @@ const Told = struct {
     from: Server.Ref,
     status: ?proto.Status = null,
     stats_at: i96 = 0,
-    notices: u32,
+    heard: Notices.Number,
 };
 
 const stats_period_ns = 250 * std.time.ns_per_ms;
@@ -99,9 +100,6 @@ watches: [Server.max_clients]?Watching = @splat(null),
 told: [Server.max_clients]?Told = @splat(null),
 sound: std.ArrayList(i16) = .empty,
 sound_at: u64 = 0,
-notice: term_text.Message(256) = .{},
-notices: u32 = 0,
-greeting: GameSaves.Notice = .{},
 had_client: bool = false,
 last_token: GameSaves.Token = 0,
 shown: u64 = 0,
@@ -221,12 +219,6 @@ pub fn governSaves(i: *Instance, interrupted: *const fn () bool) void {
     i.saves.govern(i.same_saves.others(), i.same_saves.waitForEnding(ending_patience, interrupted));
 }
 
-pub fn greetWith(i: *Instance, text: []const u8) void {
-    const earlier = i.greeting;
-    i.greeting.set("{s}", .{text});
-    if (earlier.pending) i.greeting.putBefore(earlier.msg.message());
-}
-
 pub fn beginEnding(i: *Instance) void {
     if (i.meta.ending) return;
     i.server.flushAll();
@@ -240,6 +232,7 @@ pub fn stop(i: *Instance, why: proto.ExitReason) void {
     i.settleSteps(.exiting);
     i.saves.settle();
     i.settleSaves();
+    i.tellClients(i.now);
     for (0..i.watches.len) |slot| {
         if (i.watches[slot]) |*w| if (w.watch.skipped > 0) i.server.queueLastRam(w.from, .{ .ram = i.sampled(&w.watch) });
         i.endWatch(slot);
@@ -290,27 +283,30 @@ pub fn nextDeadline(i: *const Instance) ?i96 {
 }
 
 fn tellClients(i: *Instance, now: i96) void {
-    if (i.saves.notice.take()) |n| {
-        i.notice.set("{f}", .{std.unicode.fmtUtf8(n)});
-        i.notices +%= 1;
-    }
     for (&i.told) |*slot| if (slot.*) |*t| {
         if (!i.players.has(t.from)) {
             slot.* = null;
             continue;
         }
-        if (!i.server.takesStatus(t.from)) continue;
-        var new = i.status(t.from, now);
-        const noticed = t.notices != i.notices;
-        if (t.status) |old| {
-            var but_stats = new;
-            but_stats.stats = old.stats;
-            const stats_due = now >= t.stats_at and !std.meta.eql(new.stats, old.stats);
-            if (!noticed and !stats_due and std.meta.eql(but_stats, old)) continue;
+        while (i.server.takesStatus(t.from)) {
+            var new = i.status(t.from, now);
+            const notice = i.saves.notices.after(t.heard);
+            if (notice == null) if (t.status) |old| {
+                var but_stats = new;
+                but_stats.stats = old.stats;
+                const stats_due = now >= t.stats_at and !std.meta.eql(new.stats, old.stats);
+                if (!stats_due and std.meta.eql(but_stats, old)) break;
+            };
+            t.status = new;
+            t.stats_at = now + stats_period_ns;
+            if (notice) |n| {
+                t.heard = n.number;
+                new.notice = n.text;
+                new.notice_level = .of(n.level);
+            }
+            i.server.sendStatus(t.from, new);
+            if (notice == null) break;
         }
-        t.* = .{ .from = t.from, .status = new, .stats_at = now + stats_period_ns, .notices = i.notices };
-        if (noticed) new.notice = i.notice.message();
-        i.server.sendStatus(t.from, new);
     };
 }
 
@@ -612,11 +608,11 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
             i.players.join(from, a.can_play) catch return refuse(.invalid_state, "the instance is ending");
             log.info("client {d} joined; {d} now", .{ from.number, i.players.count() });
             i.server.setJoined(from, true);
+            const before = if (i.had_client) i.saves.notices.last else 0;
             i.saves.attach(i.now);
-            i.had_client = true;
-            if (i.greeting.take()) |text| i.saves.notice.putBefore(text);
             const known = if (i.told[from.slot]) |t| t.from.number == from.number else false;
-            if (!known) i.told[from.slot] = .{ .from = from, .notices = i.notices };
+            if (!known) i.told[from.slot] = .{ .from = from, .heard = before };
+            i.had_client = true;
             i.followPlayers();
             return .{ .ok = .{ .join = .{
                 .mode = i.mode(),
@@ -984,7 +980,7 @@ const Fixture = struct {
     dir: []u8,
     fc: time.FakeClock = .{ .per_read = ms },
     engine: Engine = undefined,
-    notice: GameSaves.Notice = .{},
+    notices: Notices = .{},
     saves: GameSaves = undefined,
     i: Instance = undefined,
     loop: Client.Loop = undefined,
@@ -1017,7 +1013,7 @@ const Fixture = struct {
         errdefer host.unload();
         f.engine = .init(f.fc.clock(), .{ .paused = o.paused });
         f.engine.frame_limit = o.frame_limit;
-        f.saves = .init(testing.allocator, testing.io, &f.notice);
+        f.saves = .init(testing.allocator, testing.io, &f.notices);
         errdefer f.saves.close();
         if (o.saves != .off) {
             const dir = try Io.Dir.path.join(testing.allocator, &.{ root, "saves" });
@@ -1562,7 +1558,7 @@ test "panel: covers the game until it closes or its client is gone" {
 }
 
 const event_start = "{\"event\":\"status\",";
-const told_paused = event_start ++ "\"mode\":\"game\",\"paused\":true,\"paused_by\":\"pause\",\"speed\":1,\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":false,\"state\":false,\"off\":null},\"notice\":null,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}";
+const told_paused = event_start ++ "\"mode\":\"game\",\"paused\":true,\"paused_by\":\"pause\",\"speed\":1,\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":false,\"state\":false,\"off\":null},\"notice\":null,\"notice_level\":null,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}";
 
 test "status: sent to a client that joins, and then on every change, to clients only" {
     var f: Fixture = undefined;
@@ -1605,28 +1601,86 @@ test "status: sent to a client that joins, and then on every change, to clients 
     a.close();
 }
 
-test "status: a notice reaches every client once, and not one that joins later" {
+test "status: each notice reaches every client once, in order; only the first client gets those from before it" {
     var f: Fixture = undefined;
     try f.init(.{ .playable = true, .saves = .on });
     defer f.deinit();
-    f.notice.set("old news", .{});
+    f.notices.say(.warning, "Saving is off", .{});
+    f.notices.say(.info, "Resumed", .{});
     f.i.tick(f.fc.t);
     var a = try joined(&f);
     defer a.close();
+    a.statuses = true;
+    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Saving is off\",\"notice_level\":\"warning\"") != null);
+    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Resumed\",\"notice_level\":\"info\"") != null);
     var b = try joined(&f);
     defer b.close();
-    a.statuses = true;
     b.statuses = true;
-    try a.expect("\"saving\":{\"sram\":true,\"state\":true,\"off\":null},\"notice\":null");
+    try testing.expect(std.mem.find(u8, (try b.line()).?, "\"clients\":2,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":true,\"state\":true,\"off\":null},\"notice\":null,\"notice_level\":null") != null);
     try a.expect("\"clients\":2");
-    try b.expect("\"clients\":2");
-    f.notice.set("a\xffb", .{});
-    for ([_]*Client{ &a, &b }) |c| try c.expect("\"notice\":\"a\u{FFFD}b\"");
+
+    f.notices.say(.info, "a\xffb", .{});
+    f.notices.say(.err, "Can't save", .{});
+    for ([_]*Client{ &a, &b }) |c| {
+        try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"a\u{FFFD}b\",\"notice_level\":\"info\"") != null);
+        try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"Can't save\",\"notice_level\":\"error\"") != null);
+    }
     var late = try joined(&f);
     defer late.close();
     late.statuses = true;
-    try late.expect("\"notice\":null");
-    try a.expect("\"clients\":3,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":true,\"state\":true,\"off\":null},\"notice\":null");
+    for ([_]*Client{ &a, &b, &late }) |c| {
+        const line = (try c.line()).?;
+        try testing.expect(std.mem.find(u8, line, "\"clients\":3") != null and std.mem.find(u8, line, "\"notice\":null") != null);
+    }
+}
+
+test "status: a client that attaches again hears that autosave is off, but not what it missed" {
+    var f: Fixture = undefined;
+    try f.init(.{ .playable = true, .saves = .on });
+    defer f.deinit();
+    f.saves.saving.?.auto = .{};
+    try testing.expect(f.saves.saving.?.auto.?.found(.other_session));
+    for (0..2) |_| {
+        var c = try joined(&f);
+        defer c.close();
+        c.statuses = true;
+        try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"Autosave off: this game has another session\",\"notice_level\":\"warning\"") != null);
+        try c.ask("{\"id\":1,\"cmd\":\"leave\"}", "{\"id\":1,\"ok\":true,\"result\":{\"ended\":false,\"clients\":0}}");
+        f.notices.say(.info, "Saved slot 1", .{});
+    }
+}
+
+test "status: a client that is slow to read gets every notice once it does" {
+    var f: Fixture = undefined;
+    try f.init(.{ .playable = true });
+    defer f.deinit();
+    var a = try joined(&f);
+    defer a.close();
+    const waiting = &f.i.server.clients[0].?;
+    try waiting.out.appendSlice(testing.allocator, "{\"event\":\"later\"}\n");
+    f.notices.say(.info, "Saved slot 1", .{});
+    f.i.tick(f.fc.t);
+    f.notices.say(.info, "Saved slot 2", .{});
+    f.i.tick(f.fc.t);
+    try testing.expectEqualStrings("{\"event\":\"later\"}\n", waiting.out.items[waiting.out_start..]);
+    try a.expect("\"later\"");
+    a.statuses = true;
+    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Saved slot 1\"") != null);
+    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Saved slot 2\"") != null);
+}
+
+test "the end: what went wrong while ending comes before the exit event" {
+    var f: Fixture = undefined;
+    try f.init(.{ .playable = true });
+    defer f.deinit();
+    var a = try joined(&f);
+    defer a.close();
+    a.statuses = true;
+    try a.expect("\"clients\":1");
+    f.notices.say(.err, "Couldn't save SRAM", .{});
+    f.stop(.kill);
+    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Couldn't save SRAM\"") != null);
+    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"event\":\"exit\"") != null);
 }
 
 test "status: statistics alone come at most 4 times a second, and stop with a paused game" {
@@ -2007,6 +2061,7 @@ test "a client's save is answered before its file is written, so its buttons don
     c.statuses = true;
     Disk.free.store(true, .release);
     f.saves.settle();
+    try c.expect("\"notice\":\"Saved slot 1\"");
     try c.expect("\"notice\":\"Exported SRAM to x.srm\"");
     _ = try f.tmp.dir.statFile(testing.io, "saves/states/snes/Game/slot1.state", .{});
 }

@@ -545,6 +545,7 @@ test {
     _ = @import("play/input_test.zig");
     _ = @import("play/Engine.zig");
     _ = @import("play/GameSaves.zig");
+    _ = @import("play/Notices.zig");
     _ = @import("play/Viewer.zig");
     _ = @import("play/Terminal.zig");
     _ = Runner;

@@ -741,7 +741,7 @@ test "browser: a ROM with running sessions asks: cancel, attach, start another, 
         .{ .bytes = "", .out = "Autosave off: this game has another session", .act = act(&t, nextSecond) },
         .{ .bytes = " " },
     } ++ detach[1..].* ++ [_]Step{
-        .{ .bytes = "o", .out = "; it keeps running" },
+        .{ .bytes = "o", .log = "info(messages): detached from session" },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
         .{ .bytes = "o", .log = picture },

@@ -697,7 +697,7 @@ const Rig = struct {
 
     fn took(f: *Rig, e: Remote.Event) !void {
         try f.p.take(&f.r, e, 0);
-        if (e == .status) if (e.status.notice) |n| try f.p.say(.info, "{s}", .{n}, 0);
+        if (e == .status) if (e.status.notice) |n| try f.p.say(e.status.level(), "{s}", .{n}, 0);
         while (f.p.nextEarly(&f.r)) |in| _ = try f.p.handle(&f.r, in, 0);
     }
 
@@ -1535,7 +1535,7 @@ test "the message view leaves the game running, with its buttons released, and i
     const all = f.panels.messages.entries.items;
     const e = all[all.len - 1];
     try testing.expectEqualStrings(said, e.head);
-    try testing.expectEqual(.info, e.level.?);
+    try testing.expectEqual(.err, e.level.?);
 
     _ = try f.key(.named(.escape));
     try testing.expect(!f.panels.isOpen() and f.panels.uncovered and f.p.asked == null);
@@ -1548,6 +1548,7 @@ test "the sync menu drives this session as one among the others" {
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
     try f.until("mode", .game);
+    try f.untilNotice("Saving is off: the save directory can't be used (see the log)");
     _ = try f.in.start(&.{ "--rom", rom, "--speed", "1", "--name", "other" });
     _ = try f.typed(" fs=");
     try f.synced("Sync: faster on 2 instances");

@@ -10,6 +10,7 @@ const States = @import("saves/States.zig");
 const Engine = @import("play/Engine.zig");
 const Events = @import("play/Events.zig");
 const GameSaves = @import("play/GameSaves.zig");
+const Notices = @import("play/Notices.zig");
 const Instance = @import("control/Instance.zig");
 const detach = @import("control/detach.zig");
 const stdio = @import("play/stdio.zig");
@@ -52,8 +53,8 @@ pub fn run(
     };
     if (core_output) |*d| events.opts.stdio = d.fd;
 
-    var notice: GameSaves.Notice = .{};
-    var saves: GameSaves = .init(gpa, io, &notice);
+    var notices: Notices = .{};
+    var saves: GameSaves = .init(gpa, io, &notices);
     const core_saves = try saves.open(.{
         .dir = opts.persist_dir orelse opts.saves.dir,
         .system = opts.save_system,
@@ -127,18 +128,11 @@ pub fn run(
     errdefer r.stop(.@"error");
     if (opts.playable) instance.governSaves(session.terminationRequested);
     try saves.start(clock.now());
-    if (opts.persist_dir != null or opts.playable) if (notice.take()) |n| {
-        if (!opts.await_client) warn(stderr, "{s}", .{n});
-        if (opts.playable) instance.greetWith(n);
-    };
     if (opts.playable) {
         if (opts.state_file) |p| try saves.loadStartState(.{ .path = p, .arg = opts.state.? }, diag) else saves.loadResume();
-        if (notice.take()) |n| {
-            if (!opts.await_client) stderr.print("remoo: {s}\n", .{n}) catch {};
-            instance.greetWith(n);
-        }
         if (opts.await_client and opts.paused) r.engine.apply(.step, clock.now());
     } else if (opts.state_file) |p| try loadState(gpa, io, p, stderr, diag);
+    if ((opts.persist_dir != null or opts.playable) and !opts.await_client) printNotices(stderr, &notices);
 
     if (opts.dump_ppm) |path| r.dump = .{
         .io = io,
@@ -175,6 +169,13 @@ pub fn run(
     try stdout.print("{s} {s}: {d} frames, {d}x{d}, {s}\n", .{
         info.name, info.version, r.engine.frame_number, f.width, f.height, host.pixelFormat().name(),
     });
+}
+
+fn printNotices(stderr: *std.Io.Writer, notices: *const Notices) void {
+    var printed: Notices.Number = 0;
+    while (notices.after(printed)) |n| : (printed = n.number) {
+        if (n.level == .info) stderr.print("remoo: {s}\n", .{n.text}) catch {} else warn(stderr, "{s}", .{n.text});
+    }
 }
 
 fn warn(stderr: *std.Io.Writer, comptime fmt: []const u8, args: anytype) void {

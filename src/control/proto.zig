@@ -15,6 +15,7 @@ const registry = @import("registry.zig");
 const term_text = @import("../term/text.zig");
 
 pub const Mode = @import("../ui/common.zig").Mode;
+const Level = @import("../ui/common.zig").Level;
 
 pub const version: u32 = 1;
 
@@ -849,12 +850,38 @@ pub const Status = struct {
     sound: ?SoundPlace = null,
     saving: ?Saving = null,
     notice: ?[]const u8 = null,
+    notice_level: ?NoticeLevel = null,
     stats: Stats,
 
     pub const PausedBy = enum { panel, mode, pause };
     pub const SoundPlace = enum { here, elsewhere };
+    pub const NoticeLevel = enum {
+        info,
+        warning,
+        @"error",
+
+        pub fn of(l: Level) NoticeLevel {
+            return switch (l) {
+                .info => .info,
+                .warning => .warning,
+                .err => .@"error",
+            };
+        }
+
+        pub fn jsonParseFromValue(_: Allocator, v: Value, _: std.json.ParseOptions) !NoticeLevel {
+            return if (v == .string) std.meta.stringToEnum(NoticeLevel, v.string) orelse .info else .info;
+        }
+    };
     pub const Saving = struct { sram: ?bool = null, state: bool, off: ?AutoSave.Reason = null };
     pub const Stats = struct { frame: u64, fps: f64, rebases: u64 };
+
+    pub fn level(s: *const Status) Level {
+        return switch (s.notice_level orelse .info) {
+            .info => .info,
+            .warning => .warning,
+            .@"error" => .err,
+        };
+    }
 };
 
 pub const Audio = struct {
@@ -1404,9 +1431,10 @@ test "events: their wire form, and back" {
             .sound = .elsewhere,
             .saving = .{ .sram = false, .state = false, .off = .other_session },
             .notice = "Saved slot 3",
+            .notice_level = .info,
             .stats = .{ .frame = 61, .fps = 59.5, .rebases = 1 },
-        } }, "{\"event\":\"status\",\"mode\":\"tui\",\"paused\":true,\"paused_by\":\"mode\",\"speed\":2,\"aspect_ratio\":1.25,\"core_fps\":60.1,\"clients\":2,\"panel_elsewhere\":false,\"sound\":\"elsewhere\",\"saving\":{\"sram\":false,\"state\":false,\"off\":\"other_session\"},\"notice\":\"Saved slot 3\",\"stats\":{\"frame\":61,\"fps\":59.5,\"rebases\":1}}\n" },
-        .{ .{ .status = .{ .paused = false, .speed = .{ .value = .max }, .core_fps = 60, .clients = 1, .panel_elsewhere = false, .stats = .{ .frame = 0, .fps = 0, .rebases = 0 } } }, "{\"event\":\"status\",\"mode\":null,\"paused\":false,\"paused_by\":null,\"speed\":\"max\",\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":null,\"notice\":null,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}\n" },
+        } }, "{\"event\":\"status\",\"mode\":\"tui\",\"paused\":true,\"paused_by\":\"mode\",\"speed\":2,\"aspect_ratio\":1.25,\"core_fps\":60.1,\"clients\":2,\"panel_elsewhere\":false,\"sound\":\"elsewhere\",\"saving\":{\"sram\":false,\"state\":false,\"off\":\"other_session\"},\"notice\":\"Saved slot 3\",\"notice_level\":\"info\",\"stats\":{\"frame\":61,\"fps\":59.5,\"rebases\":1}}\n" },
+        .{ .{ .status = .{ .paused = false, .speed = .{ .value = .max }, .core_fps = 60, .clients = 1, .panel_elsewhere = false, .stats = .{ .frame = 0, .fps = 0, .rebases = 0 } } }, "{\"event\":\"status\",\"mode\":null,\"paused\":false,\"paused_by\":null,\"speed\":\"max\",\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":null,\"notice\":null,\"notice_level\":null,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}\n" },
         .{ .{ .exit = .{ .reason = .frame_limit, .frame = 600 } }, "{\"event\":\"exit\",\"reason\":\"frame_limit\",\"frame\":600}\n" },
         .{ .{ .exit = .{ .reason = .@"error", .frame = 0 } }, "{\"event\":\"exit\",\"reason\":\"error\",\"frame\":0}\n" },
     }) |c| {

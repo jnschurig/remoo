@@ -878,7 +878,7 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
         switch (e) {
             .status => |st| {
                 s.last_frame = st.stats.frame;
-                if (s.leaving == null) if (st.notice) |n| try a.player.say(.info, "{s}", .{n}, now);
+                if (s.leaving == null) if (st.notice) |n| try a.player.say(st.level(), "{s}", .{n}, now);
             },
             .exit => |x| {
                 s.last_frame = x.frame;

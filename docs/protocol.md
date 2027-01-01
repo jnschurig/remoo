@@ -624,10 +624,10 @@ The watched bytes right after a frame, all from that same frame.
 
 ### `status`
 
-How the session is doing, for a [client](#join) to show. It always has every field. One comes right after joining, then one for every change. When only `stats` changes, they come at most 4 times a second. A client that is slow to read gets the newest one, not all it missed.
+How the session is doing, for a [client](#join) to show. It always has every field. One comes right after joining, then one for every change. When only `stats` changes, they come at most 4 times a second. A client that is slow to read gets the newest one, not all it missed, except for each `notice`.
 
 ```json
-{"event":"status","mode":"tui","paused":true,"paused_by":"mode","speed":1,"aspect_ratio":1.306122448979592,"core_fps":60.09881389744051,"clients":2,"panel_elsewhere":false,"sound":null,"saving":{"sram":true,"state":true,"off":null},"notice":"Saved slot 3","stats":{"frame":1561,"fps":60.1,"rebases":0}}
+{"event":"status","mode":"tui","paused":true,"paused_by":"mode","speed":1,"aspect_ratio":1.306122448979592,"core_fps":60.09881389744051,"clients":2,"panel_elsewhere":false,"sound":null,"saving":{"sram":true,"state":true,"off":null},"notice":"Saved slot 3","notice_level":"info","stats":{"frame":1561,"fps":60.1,"rebases":0}}
 ```
 
 | Field | |
@@ -638,7 +638,8 @@ How the session is doing, for a [client](#join) to show. It always has every fie
 | `panel_elsewhere` | Another client has a panel open. |
 | `sound` | `"here"` if this client gets the sound, else null. An older remoo sends the sound to one client only, and says `"elsewhere"` to the others. |
 | `saving` | What is saved without being asked: `sram`, the game's own save (null for a game that has none), and `state`, the progress when the game ends. Null for an instance that saves nothing. `off` says why a [playable](#join) instance saves neither at the moment, or is null: `"detached"`, nobody has joined; `"other_session"`, another instance saves to the same files; `"files_changed"`, the files aren't the ones this instance last read or wrote. The last two stay until someone saves by hand, with `save_state` or `export_sram`, while no other such instance is left. |
-| `notice` | A message for people about something that has just happened, sent once. Usually null. |
+| `notice` | A message for people about something that has just happened. Usually null. Each one is sent once to every client, in order and in an event of its own. The first client to join also gets those from before it. A client that is slow to read gets them later; only the last 16 are kept. |
+| `notice_level` | `"info"`, `"warning"` or `"error"`; null without a `notice`. Treat a missing or unknown one as `"info"`. |
 | `stats` | `frame`, the last frame run; `fps`, as in `info`; and `rebases`, how often the game fell so far behind its speed that it gave up catching up. |
 
 ### `exit`

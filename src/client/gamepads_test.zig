@@ -17,7 +17,7 @@ const focus_in = "\x1b[I";
 const focus_out = "\x1b[O";
 
 fn attach(p: *const TestPads, extra: []const [:0]const u8, script: []const pty.Step) !Attached {
-    const id = try p.in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--verbose" });
+    const id = try p.in.startSaving(&.{ "--playable", "--speed", "1", "--rom", rom, "--verbose" });
     return .runWith(p.in, &id, .{ .extra = extra, .env = &.{p.env} }, script);
 }
 

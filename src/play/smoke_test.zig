@@ -380,7 +380,9 @@ test "play: a configured leader opens the menu and names itself; one that shadow
         if (std.mem.find(u8, r.log_text, "shadows") != null) return error.TestUnexpectedResult;
     }
     {
-        var r = try runPlay(gpa, &.{ "--duration", "0.5", "--input.leader", "k" }, &.{});
+        var sd: SavesDir = try .init(gpa);
+        defer sd.deinit(gpa);
+        var r = try runPlay(gpa, &.{ "--duration", "0.5", "--input.leader", "k", "--saves.dir", sd.path }, &.{});
         defer r.deinit(gpa);
         try r.expectExit(0);
         try expectContains(r.log_text, "warning(messages): Leader k shadows");
@@ -1022,7 +1024,7 @@ test "play: another session of a running ROM: neither saves by itself, until a s
         .{ .bytes = "ga", .out = "attached" },
         .{ .bytes = "", .log = first_picture, .out = "no autosave", .act = .{ .ctx = &b, .func = Beside.endUnnamed } },
         .{ .bytes = "\x13" },
-        .{ .bytes = "", .out = "Quick saved", .act = .{ .ctx = &b, .func = Beside.savingIsBack } },
+        .{ .bytes = "", .log = "info(messages): Quick saved", .act = .{ .ctx = &b, .func = Beside.savingIsBack } },
         .{ .bytes = " " },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "q", .log = "info(input): quit menu opened" },
