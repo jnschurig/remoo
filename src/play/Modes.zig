@@ -248,6 +248,7 @@ const game_disabled_text = [_][]const u8{
     "If yours has it, try --keyboard kitty.",
 };
 const keys_lost_notice = "The terminal stopped reporting key releases: only gamepads play now";
+const no_release_notice = "This keyboard can't play games: it doesn't report key releases";
 const input_lost_text = [_][]const u8{
     "The terminal stopped reporting key releases,",
     "so game input is off.",
@@ -730,6 +731,10 @@ fn gameKey(m: *Modes, e_in: keys.Event, now: i96, paused: bool, out: *Effects) v
     switch (m.path) {
         .kitty, .console => {
             if (e.kind != .release and m.config.mapping.lookup(e) == null) return;
+            if (e.no_release) {
+                m.showNotice(no_release_notice, now);
+                return out.push(.layers_changed);
+            }
             switch (e.kind) {
                 .press => if (m.heldIndex(e.key) == null and m.held_len < max_held) {
                     m.held[m.held_len] = normalized(e.key);
@@ -3019,6 +3024,38 @@ test "gamepad: with focus only, unless background input is accepted" {
         _ = h.pad(0, .west, .pressed, 6);
         try testing.expect(h.down(.y));
     }
+}
+
+test "a key that reports no release controls remoo, but never presses a button; a bound one says why" {
+    var h: Harness = .init(.{ .path = .kitty });
+    const typed = struct {
+        fn key(k: keys.Key) keys.Event {
+            return .{ .key = k, .no_release = true };
+        }
+    };
+    const a: keys.Key = .{ .char = 'l' };
+    _ = h.key(typed.key(a), 0);
+    try testing.expect(!h.anyDown());
+    try testing.expectEqualStrings(no_release_notice, h.m.view().notice.?);
+    _ = h.key(.{ .key = a }, 1);
+    try testing.expect(h.down(.a));
+    _ = h.key(typed.key(a), 2);
+    try testing.expect(h.down(.a));
+    _ = h.key(.{ .key = a, .kind = .release }, 3);
+    try testing.expect(!h.anyDown());
+    _ = h.tickAt(@divExact(status_notice_ns, ms) + 2);
+    try testing.expectEqual(null, h.m.view().notice);
+
+    try testing.expectEqual(Effect{ .engine = .faster }, h.key(typed.key(.{ .char = '+' }), 9000)[0]);
+    _ = h.key(typed.key(.{ .char = ' ' }), 9001);
+    try testing.expect(h.m.view().menu != null);
+    _ = h.key(typed.key(.{ .named = .escape }), 9002);
+    try testing.expect(h.m.view().menu == null);
+    _ = h.key(typed.key(.{ .named = .escape }), 9003);
+    try testing.expectEqual(Mode.tui, h.m.mode);
+    _ = h.key(typed.key(.{ .char = 'i' }), 9004);
+    try testing.expectEqual(Mode.game, h.m.mode);
+    try testing.expectEqual(null, h.m.view().notice);
 }
 
 test "gamepad only: a game starts in game mode, where keys press nothing but still control remoo" {

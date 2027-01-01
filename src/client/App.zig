@@ -1025,7 +1025,7 @@ fn feedKeys(a: *App, wake: Events.Wake, t: i96) !?Closed {
     if (wake.input.len > 0) app_log.debug("input: \"{f}\"", .{std.ascii.hexEscape(wake.input, .lower)});
     var it = a.term.decoder.feed(wake.input, t);
     while (it.next()) |in| if (try a.key(in, t)) |closed| return closed;
-    if (a.term.decoder.expire(t)) |in| if (try a.key(in, t)) |closed| return closed;
+    while (a.term.decoder.expire(t)) |in| if (try a.key(in, t)) |closed| return closed;
     return null;
 }
 

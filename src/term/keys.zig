@@ -80,6 +80,7 @@ pub const Event = struct {
     shifted: ?u21 = null,
     mods: Mods = .none,
     kind: Kind = .press,
+    no_release: bool = false,
 
     pub fn char(c: u21) Event {
         return .{ .key = .{ .char = c } };

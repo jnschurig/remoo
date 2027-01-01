@@ -41,6 +41,13 @@ pub const Event = struct {
     }
 };
 
+pub fn introducesSequence(after_esc: u8) bool {
+    return switch (after_esc) {
+        '[', 'O', 'P', '_', ']', 'X', '^' => true,
+        else => false,
+    };
+}
+
 const State = enum { ground, esc, csi, ss3, string, string_esc };
 
 pub const Parser = struct {

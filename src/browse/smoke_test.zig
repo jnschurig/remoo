@@ -24,6 +24,7 @@ const Tree = struct {
     in: Instances,
     stall: [:0]const u8 = testcore.stall_key ++ "=0",
     gamepads: [:0]const u8 = Reader.Source.env_name ++ "=none",
+    answers_kitty_query: bool = false,
 
     fn init(gpa: std.mem.Allocator) !Tree {
         var tmp = testing.tmpDir(.{});
@@ -107,20 +108,26 @@ const Tree = struct {
 
     fn runWith(t: *Tree, gpa: std.mem.Allocator, extra: []const [:0]const u8, script: []const Step) !pty.Run {
         const base = [_][:0]const u8{ "--renderer", "ascii", "--no-audio", "--no-config", "--verbose", "--log-file", t.log_path };
-        var args: [base.len + 2][:0]const u8 = undefined;
+        var args: [base.len + 4][:0]const u8 = undefined;
         @memcpy(args[0..extra.len], extra);
         @memcpy(args[extra.len..][0..base.len], &base);
         const env = [_][:0]const u8{ t.env[0], t.env[1], t.env[2], t.env[3], t.env[4], t.stall, t.gamepads };
-        return pty.runRemoo(gpa, .{ .args = args[0 .. extra.len + base.len], .log_path = t.log_path, .env = &env, .cwd = t.roms }, script);
+        return pty.runRemoo(gpa, .{ .args = args[0 .. extra.len + base.len], .log_path = t.log_path, .env = &env, .cwd = t.roms, .answers_kitty_query = t.answers_kitty_query }, script);
     }
 
     fn runWithCore(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {
+        return t.runWithCoreAnd(gpa, &.{}, script);
+    }
+
+    fn runWithCoreAnd(t: *Tree, gpa: std.mem.Allocator, extra: []const [:0]const u8, script: []const Step) !pty.Run {
         const rel = @import("test_options").test_core_path;
         const real = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, rel, gpa);
         defer gpa.free(real);
         const core = try gpa.dupeSentinel(u8, real, 0);
         defer gpa.free(core);
-        return t.runWith(gpa, &.{ "--core", core }, script);
+        const all = try std.mem.concat(gpa, [:0]const u8, &.{ &.{ "--core", core }, extra });
+        defer gpa.free(all);
+        return t.runWith(gpa, all, script);
     }
 };
 
@@ -254,6 +261,39 @@ test "browser: without key releases, a game starts in game mode when a gamepad i
     defer r.deinit(gpa);
     try r.expectExit(0);
     try expectContains(r.log_text, "info(input): new game: game mode");
+}
+
+test "browser: an on-screen keyboard, which sends plain characters in the kitty protocol, searches, launches, and uses the menu, the palette, a box and a panel" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    t.answers_kitty_query = true;
+    const enter = "\x1b[13u";
+    var r = try t.runWithCoreAnd(gpa, &.{ "--keyboard", "kitty" }, &.{
+        open_browser,
+        .{ .bytes = "/", .log = read_done },
+        .{ .bytes = "mario" ++ enter, .log = "debug(browse): search opened" },
+        .{ .bytes = enter, .log = "debug(browse): search kept: 1 of 4 shown" },
+        .{ .bytes = "l", .log = "info(input): new game: game mode" },
+        .{ .bytes = " ", .out = "This keyboard can't play games" },
+        .{ .bytes = ":", .log = "info(input): menu opened" },
+        .{ .bytes = "pause" ++ enter, .log = "command prompt opened" },
+        .{ .bytes = "\x1b", .log = "succeeded: " },
+        .{ .bytes = " ", .log = "info(input): mode: tui" },
+        .{ .bytes = "r", .log = "info(input): menu opened" },
+        .{ .bytes = "n", .log = "info(input): box: reset_prompt" },
+        .{ .bytes = " ", .log = "info(input): reset cancelled" },
+        .{ .bytes = "c", .log = "info(input): menu opened" },
+        .{ .bytes = " ", .log = "info(controls): controls opened from tui_mode" },
+        .{ .bytes = " ", .log = "controls closed" },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try expectContains(r.log_text, "debug(play): asking the terminal");
+    try pty.expectCount(r.log_text, "isn't active", 0);
 }
 
 test "browser: launches, returns with e, resumes with i, switches games, resets; the next run starts where it launched" {
