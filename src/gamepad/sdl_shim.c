@@ -16,6 +16,9 @@ static const remoo_sdl_hint always[] = {
    {SDL_HINT_NO_SIGNAL_HANDLERS, "1"},
    {SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"},
    {SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "0"},
+#ifdef SDL_PLATFORM_MACOS
+   {SDL_HINT_JOYSTICK_HIDAPI_GIP, "0"},
+#endif
 };
 
 static const char *const hardware_drivers[] = {
