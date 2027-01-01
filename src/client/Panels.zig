@@ -19,6 +19,7 @@ const ExplorerView = @import("../saves/ExplorerView.zig");
 const Modes = @import("../play/Modes.zig");
 const proto = @import("../control/proto.zig");
 const SameSaves = @import("../control/SameSaves.zig");
+const fs_reason = @import("../fs/reason.zig");
 const Link = @import("Link.zig");
 const Messages = @import("Messages.zig");
 const MessagesView = @import("MessagesView.zig");
@@ -158,6 +159,7 @@ pub fn openSessions(p: *Panels, game: []const u8, only: ?SameSaves.Place, now: i
 pub fn tick(p: *Panels, now: i96) Allocator.Error!Done {
     try p.sessions.tick(&p.messages, now);
     try p.sram.tick(now);
+    if (p.controls.takeSaveError()) |err| try p.messages.say(.err, "controls.lua not saved ({s})", .{fs_reason.of(err)});
     const roms = p.roms orelse return .{};
     return p.romsDid(try roms.tick(now));
 }
@@ -167,10 +169,14 @@ pub fn nextDeadline(p: *const Panels, now: i96) ?i96 {
     return time.earliest(own, if (p.roms) |r| r.nextDeadline(now) else null);
 }
 
-fn romsDid(p: *Panels, did: Roms.Did) Allocator.Error!Done {
+pub fn hearRoms(p: *Panels) Allocator.Error!void {
     const browser = &p.roms.?.browser;
     for (browser.news.items) |n| try p.messages.say(n.kind, "{s}", .{n.text});
     browser.dropNews();
+}
+
+fn romsDid(p: *Panels, did: Roms.Did) Allocator.Error!Done {
+    try p.hearRoms();
     if (did.closed) {
         app_log.info("back to the {s}", .{if (p.roms.?.browser.loaded == null) "empty screen" else if (p.was_running) "game, running" else "game, paused"});
         p.uncovered = true;

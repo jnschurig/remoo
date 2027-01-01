@@ -303,6 +303,10 @@ fn showFailure(r: *Roms, rom: []const u8, why: []const u8) Allocator.Error!void 
         if (n > max_reason_lines) break;
         lines[n] = if (std.mem.startsWith(u8, line, "remoo: ")) line["remoo: ".len..] else line;
     }
+    if (n > 1)
+        try r.browser.tell(.err, "{s} ({s})", .{ lines[0], lines[1] })
+    else
+        try r.browser.tell(.err, "{s}", .{lines[0]});
     try r.browser.showError(lines[0..n], &r.fx);
 }
 

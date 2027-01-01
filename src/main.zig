@@ -389,6 +389,7 @@ test {
     _ = @import("gamepad/Ports.zig");
     _ = @import("gamepad/Reader.zig");
     _ = @import("gamepad/VirtualPad.zig");
+    _ = @import("gamepad/Warnings.zig");
     _ = @import("gamepad/mappings.zig");
     _ = @import("gamepad/linux_devices.zig");
     _ = @import("audio/ma.zig");

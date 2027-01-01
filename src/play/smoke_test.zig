@@ -105,6 +105,7 @@ test "play --no-audio opens no device and says so" {
     defer r.deinit(gpa);
     try r.expectExit(0);
     try expectContains(r.log_text, "info(play): audio: off (--no-audio)");
+    try expectContains(r.log_text, "warning(messages): Volume and last ROM won't be remembered: no home directory");
     if (std.mem.find(u8, r.log_text, "(audio):") != null) return error.DeviceOpened;
     const leave = try r.leaveAt();
     try expectBetween(r.out.items, leave, r.out.items.len, "audio: none (turned off with --no-audio)");
@@ -382,7 +383,7 @@ test "play: a configured leader opens the menu and names itself; one that shadow
     {
         var sd: SavesDir = try .init(gpa);
         defer sd.deinit(gpa);
-        var r = try runPlay(gpa, &.{ "--duration", "0.5", "--input.leader", "k", "--saves.dir", sd.path }, &.{});
+        var r = try runPlayEnv(gpa, &.{sd.home}, false, &.{ "--duration", "0.5", "--input.leader", "k", "--saves.dir", sd.path }, &.{});
         defer r.deinit(gpa);
         try r.expectExit(0);
         try expectContains(r.log_text, "warning(messages): Leader k shadows");
@@ -393,16 +394,20 @@ test "play: a configured leader opens the menu and names itself; one that shadow
 const SavesDir = struct {
     tmp: testing.TmpDir,
     path: [:0]u8,
+    home: [:0]u8,
 
     fn init(gpa: std.mem.Allocator) !SavesDir {
         var tmp = testing.tmpDir(.{});
         errdefer tmp.cleanup();
         const p = try tmp.dir.realPathFileAlloc(testing.io, ".", gpa);
         defer gpa.free(p);
-        return .{ .tmp = tmp, .path = try gpa.dupeSentinel(u8, p, 0) };
+        const path = try gpa.dupeSentinel(u8, p, 0);
+        errdefer gpa.free(path);
+        return .{ .tmp = tmp, .path = path, .home = try gpa.printSentinel("HOME={s}", .{p}, 0) };
     }
 
     fn deinit(s: *SavesDir, gpa: std.mem.Allocator) void {
+        gpa.free(s.home);
         gpa.free(s.path);
         s.tmp.cleanup();
     }
@@ -549,7 +554,7 @@ test "play: slots, quick keys and named states survive a restart; Ctrl-C twice q
     }
 
     const loaded = "info(saves): load ";
-    var second = try runPlay(gpa, &.{ "--saves.dir", sd.path }, &.{
+    var second = try runPlayEnv(gpa, &.{sd.home}, false, &.{ "--saves.dir", sd.path }, &.{
         .{ .bytes = " ", .log = loaded ++ "resume: loaded states/other/testcore/resume.state (" },
         .{ .bytes = "l", .log = "info(input): menu opened" },
         .{ .bytes = "3", .log = "info(input): load_menu opened" },

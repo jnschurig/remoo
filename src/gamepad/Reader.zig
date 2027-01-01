@@ -6,10 +6,12 @@ const Analog = @import("Analog.zig");
 const Events = @import("../play/Events.zig");
 const Ports = @import("Ports.zig");
 const VirtualPad = @import("VirtualPad.zig");
+const Warnings = @import("Warnings.zig");
 const input = @import("input.zig");
 const linux_devices = @import("linux_devices.zig");
 const mappings = @import("mappings.zig");
 const sdl = @import("sdl.zig");
+const text = @import("../term/text.zig");
 
 const log = std.log.scoped(.gamepad);
 
@@ -62,6 +64,7 @@ pub const Event = union(enum) {
     disconnected: sdl.Id,
     input: InputEvent,
     first_scan_done,
+    warning: Warnings.Text,
 
     pub const InputEvent = struct {
         pad: sdl.Id,
@@ -191,6 +194,7 @@ const Job = struct {
     mutex: Io.Mutex = .init,
     queue: Queue,
     waker: ?Events.Waker,
+    warnings: Warnings = .{},
 
     fn run(job: *Job) void {
         job.work();
@@ -213,10 +217,13 @@ const Job = struct {
     fn work(job: *Job) void {
         const began = job.now();
         defer sdl.stop();
-        job.startFn(job.hardware) catch return log.warn("no gamepads: SDL can't start: {s}", .{sdl.lastError()});
+        job.startFn(job.hardware) catch {
+            job.warnings.add("Gamepads are off: {s}", .{sdl.lastError()});
+            return job.deliver(null);
+        };
         log.debug("SDL started in {d} us", .{@divFloor(job.now() - began, std.time.ns_per_us)});
         if (job.stopping.load(.acquire)) return;
-        if (job.mappings_path) |p| mappings.load(job.io, job.gpa, p);
+        if (job.mappings_path) |p| mappings.load(job.io, job.gpa, p, &job.warnings);
         var fifo: ?VirtualPad.Fifo = if (job.fifo_path) |p| VirtualPad.Fifo.open(p) catch blk: {
             log.warn("test gamepads: cannot open {s}", .{p});
             break :blk null;
@@ -227,9 +234,9 @@ const Job = struct {
     }
 
     fn poll(job: *Job, fifo: *?VirtualPad.Fifo) void {
-        var pads: Pads = .{ .thresholds = job.thresholds, .settle_ns = job.settle_ns, .reopen_ns = job.reopen_ns, .openFn = job.openFn };
+        var pads: Pads = .{ .thresholds = job.thresholds, .settle_ns = job.settle_ns, .reopen_ns = job.reopen_ns, .openFn = job.openFn, .warnings = &job.warnings };
         defer pads.close();
-        var devices: linux_devices.Watch = .{ .io = job.io };
+        var devices: linux_devices.Watch = .{ .io = job.io, .warnings = &job.warnings };
         var devices_at: i96 = job.now();
         var was_active = false;
         while (!job.stopping.load(.acquire)) {
@@ -265,14 +272,22 @@ const Job = struct {
         }
     }
 
-    fn deliver(job: *Job, pads: *Pads) void {
+    fn deliver(job: *Job, pads: ?*Pads) void {
         job.mutex.lockUncancelable(job.io);
         defer job.mutex.unlock(job.io);
         const before = job.queue.len;
-        pads.deliver(&job.queue) catch |err| switch (err) {
+        job.deliverTo(pads) catch |err| switch (err) {
             error.Full => {},
         };
         if (job.queue.len > before) if (job.waker) |w| w.wake();
+    }
+
+    fn deliverTo(job: *Job, pads: ?*Pads) error{Full}!void {
+        while (job.warnings.first()) |w| {
+            try job.queue.push(.{ .warning = w.* });
+            job.warnings.dropFirst();
+        }
+        if (pads) |p| try p.deliver(&job.queue);
     }
 };
 
@@ -281,6 +296,7 @@ const Pads = struct {
     settle_ns: i96,
     reopen_ns: i96,
     openFn: OpenFn,
+    warnings: *Warnings,
     slots: [max_pads]?Pad = @splat(null),
     first_scan_told: bool = false,
 
@@ -309,7 +325,7 @@ const Pads = struct {
             if (p.has(id)) continue;
             const slot = p.freeSlot() orelse return;
             slot.* = .{ .id = id };
-            p.open(&slot.*.?, t) catch log.warn("cannot open a gamepad, will keep trying: {s}", .{sdl.lastError()});
+            p.open(&slot.*.?, t) catch p.warnings.add("Can't open {f}: {s}", .{ text.escaped(sdl.nameOf(id)), sdl.lastError() });
         }
     }
 
@@ -547,7 +563,10 @@ test "a gamepad that can't be opened at first is tried again" {
     Busy.refusals.store(2, .release);
     const r = try started(.{ .active = true, .reopen = .zero, .openFn = Busy.open });
     defer r.stop();
-    const pad = try connected(r);
+    const pad: VirtualPad = try .connect(.{ .name = "Test Pad" });
+    const warning = (try nextEvent(r, "the warning")).warning;
+    try testing.expectStringStartsWith(warning.message(), "Can't open Test Pad: ");
+    try testing.expectEqual(pad.virtual.id, (try nextEvent(r, "the gamepad to connect")).connected.pad);
     try testing.expectEqual(0, Busy.refusals.load(.acquire));
     try pad.set(.south, true);
     try expectInput(r, .south, .pressed);
@@ -610,7 +629,7 @@ test "events wake the loop, and a stopped reader doesn't touch it" {
     ev.deinit();
 }
 
-test "if SDL can't start, the thread ends without events" {
+test "if SDL can't start, the thread says so and ends" {
     const level = logs.quiet();
     defer logs.restore(level);
     const Broken = struct {
@@ -620,6 +639,7 @@ test "if SDL can't start, the thread ends without events" {
     };
     const r: Reader = try .start(testing.allocator, testing.io, .{ .startFn = Broken.start });
     r.job.ended.waitUncancelable(testing.io);
+    try testing.expectStringStartsWith(r.next().?.warning.message(), "Gamepads are off: ");
     try testing.expectEqual(null, r.next());
     r.stop();
     try testing.expect(!anyOrphaned());

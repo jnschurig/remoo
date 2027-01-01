@@ -528,6 +528,11 @@ pub fn openRoms(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
     try p.panels.openRoms(now);
 }
 
+pub fn hearRoms(p: *Player, now: i96) Allocator.Error!void {
+    try p.panels.hearRoms();
+    p.flashNew(now);
+}
+
 pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     p.sync.start(false);
     if (p.sync.take()) |result| {
@@ -1089,6 +1094,16 @@ test "the framerate menu stays open: speed, pause and step; the audio and video 
     try testing.expectEqual(scale.Change{ .scale = .auto }, (try f.typed(" va")).look.?);
     try testing.expectEqual(scale.Change{ .filter = .nearest }, (try f.typed("n")).look.?);
     try testing.expect(f.p.modes.view().video_menu and !f.p.paused(&f.r));
+}
+
+test "controls that couldn't be saved are told" {
+    var a: Alone = undefined;
+    try a.init();
+    defer a.deinit();
+    a.panels.controls.save_error = error.AccessDenied;
+    for (0..2) |_| _ = try a.p.tick(null, 0);
+    try a.expectShown("controls.lua not saved (permission denied)");
+    try testing.expectEqualStrings("err: controls.lua not saved (permission denied)\n", a.tl.written());
 }
 
 const Alone = struct {

@@ -344,13 +344,14 @@ pub fn listingReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Erro
 pub fn readFailed(b: *Browser, err: anyerror, out: *Effects) Allocator.Error!void {
     const p = b.pending.?;
     if (p.path_enter) return b.pathEnterFailed(err, out);
-    log.warn("cannot read {f}: {s}", .{ text.escaped(p.path), Listing.reason(err) });
     if (p.completion != null) {
+        log.warn("cannot read {f}: {s}", .{ text.escaped(p.path), Listing.reason(err) });
         defer b.dropPending();
         if (b.path_prompt != null) try b.setPromptMsg("Unreadable: {s} ({s})", .{ p.path, Listing.reason(err) });
         out.push(.redraw);
         return;
     }
+    try b.tell(.warning, "Unreadable: {s} ({s})", .{ p.path, Listing.reason(err) });
     b.pending = null;
     b.freeSelect(p.select);
     b.setDir(p.path, b.isCurrentDir(p.path));
@@ -1488,9 +1489,9 @@ test "a failed read shows the directory as unreadable; h still goes up" {
     try h.start("/roms", &.{"locked/"});
     _ = try h.char('l');
     h.out.clear();
-    const lv = logs.quiet();
     try h.b.readFailed(error.AccessDenied, &h.out);
-    logs.restore(lv);
+    try testing.expectEqual(.warning, h.b.news.items[0].kind);
+    try testing.expectEqualStrings("Unreadable: /roms/locked (permission denied)", h.b.news.items[0].text);
     try testing.expectEqualStrings("/roms/locked", h.b.dir.?);
     try testing.expectEqual(@as(anyerror, error.AccessDenied), h.b.content.failed);
     try testing.expectEqual(@as(?Listing.Entry, null), h.b.selected());

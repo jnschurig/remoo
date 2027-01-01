@@ -10,6 +10,7 @@ const Sram = @import("../saves/Sram.zig");
 const Writer = @import("../saves/Writer.zig");
 const States = @import("../saves/States.zig");
 const AutoSave = @import("../saves/AutoSave.zig");
+const fs_reason = @import("../fs/reason.zig");
 const Guard = @import("../saves/Guard.zig");
 
 const GameSaves = @This();
@@ -255,6 +256,7 @@ pub fn start(gs: *GameSaves, now: i96) error{OutOfMemory}!void {
             if (Sram.load(gs.gpa, root, &s.rom)) |sr| {
                 s.sram = sr;
                 if (s.auto != null) s.guard.known.set(.sram, .of(sr.original));
+                if (sr.original) |f| if (f.len != sr.saved.len) gs.notices.say(.warning, "Game save: {d} bytes, {d} expected", .{ f.len, sr.saved.len });
             } else |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => gs.notices.say(.err, "Game save unreadable, saving disabled", .{}),
@@ -266,7 +268,10 @@ pub fn start(gs: *GameSaves, now: i96) error{OutOfMemory}!void {
         s.states = st;
         s.can_state = States.supported();
         if (!s.can_state) log.info("saves: the core doesn't support save states", .{});
-    } else |err| log.warn("saves: no save states: the ROM couldn't be hashed ({t})", .{err});
+    } else |err| {
+        log.warn("saves: no save states: the ROM couldn't be hashed ({t})", .{err});
+        gs.notices.say(.warning, "Save states off: ROM unreadable ({s})", .{fs_reason.of(err)});
+    }
     if (s.sram != null and s.interval_ns > 0) s.next_check = now + s.interval_ns;
     s.next_look = now;
 }
@@ -851,6 +856,24 @@ test "a failed SRAM write shows a notice and is retried at the next check" {
     try h.tmp.dir.deleteFile(testing.io, "d/saves/other");
     h.turn(h.gs.nextCheck().?);
     try testing.expectEqual(1, (try h.sramOnDisk()).?);
+}
+
+test "a game save of another size is told" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    try h.start(.{ .dir = null, .system = .other });
+    try testing.expectEqual(null, h.said());
+    h.gs.close();
+    try h.putSram(7);
+    try h.start(.{ .dir = null, .system = .other });
+    try testing.expectEqual(null, h.said());
+    h.gs.close();
+    try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "d/" ++ test_sram, .data = "abc" });
+    try h.start(.{ .dir = null, .system = .other });
+    try testing.expectEqualStrings(std.fmt.comptimePrint("Game save: 3 bytes, {d} expected", .{testcore.sram_size}), h.said().?);
 }
 
 test "a core without SRAM has no autosave and writes no file" {

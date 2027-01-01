@@ -155,6 +155,26 @@ test "gamepads: without key releases, one connected later only enables game mode
     try pty.expectCount(a.r.log_text, "since a gamepad was found at the start", 0);
 }
 
+test "gamepads: bad lines in gamecontrollerdb.txt are told" {
+    if (is_windows) return error.SkipZigTest;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const pads: TestPads = try .init(&in);
+    defer pads.deinit();
+    try in.tmp.dir.writeFile(testing.io, .{ .sub_path = "config.lua", .data = "return {}\n" });
+    try in.tmp.dir.writeFile(testing.io, .{ .sub_path = "gamecontrollerdb.txt", .data = "nonsense\n" });
+    const config = try testing.allocator.printSentinel("{s}/config.lua", .{Io.Dir.path.dirname(in.path).?}, 0);
+    defer testing.allocator.free(config);
+    var a = try attach(&pads, quiet ++ [_][:0]const u8{ "--config", config }, &([_]pty.Step{
+        .{ .bytes = "", .out = "gamecontrollerdb.txt: 1 bad line" },
+        .{ .bytes = "", .log = Attached.first_picture },
+    } ++ then_quit));
+    defer a.deinit();
+    try a.r.expectExit(0);
+    try pty.expectCount(a.r.log_text, "warning(messages): gamecontrollerdb.txt: 1 bad line", 1);
+}
+
 test "gamepads: turned off, SDL never starts" {
     if (is_windows) return error.SkipZigTest;
     var in: Instances = try .init();

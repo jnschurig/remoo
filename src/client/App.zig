@@ -777,7 +777,9 @@ fn launchOver(a: *App, l: Roms.Launch) !?Closed {
 }
 
 fn launchFailed(a: *App, rom_path: []const u8, why: []const u8) Allocator.Error!void {
-    try a.roms.?.launchFailed(rom_path, why, a.clock.now());
+    const now = a.clock.now();
+    try a.roms.?.launchFailed(rom_path, why, now);
+    try a.player.hearRoms(now);
     a.panels.redrawAll();
 }
 
@@ -829,6 +831,8 @@ fn turn(a: *App) !?Closed {
     if (a.asksAgain()) if (try a.playOrAsk()) |closed| return closed;
     if (a.isStranded()) return .as_asked;
     const now = a.clock.now();
+    a.store.tick(now);
+    if (a.store.takeWarning()) |w| try a.player.say(.warning, "{s}", .{w.message()}, now);
     if (a.shown) |*s| if (try a.follow(s, now)) |closed| return closed;
     while (true) {
         while (a.player.nextEarly(a.remote())) |in| if (try a.key(in, now)) |closed| return closed;
@@ -841,7 +845,6 @@ fn turn(a: *App) !?Closed {
     if (try a.tellGraphics(now)) try a.drawOrSay(now);
     if (a.term.drainPtr()) |d| d.drain(stdio.LogSink{});
     if (a.shown) |*s| a.logStats(s, now);
-    a.store.tick(now);
 
     const wake = try a.wait() orelse return .terminal_gone;
     if (wake.link) if (a.remote()) |r| r.link.service(a.clock.now());
@@ -880,6 +883,7 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
             else => {},
         }
     }
+    if (s.client.sound.takeStopped()) try a.player.say(.warning, "Sound stopped: the audio device is gone", .{}, now);
     introduce(s, now);
     if (try a.durationOver(s, now)) |closed| return closed;
     if (try a.keepWaiting(s, now)) |closed| return closed;
@@ -1073,6 +1077,10 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
                 break :input try a.player.padInput(a.remote(), i.port, i.input, i.change, t);
             },
             .first_scan_done => continue,
+            .warning => |*w| {
+                try a.player.say(.warning, "{s}", .{w.message()}, t);
+                continue;
+            },
         };
         if (try a.act(o, t)) |closed| return closed;
     }

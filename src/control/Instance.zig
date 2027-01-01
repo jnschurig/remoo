@@ -216,7 +216,12 @@ pub fn governSaves(i: *Instance, interrupted: *const fn () bool) void {
         .saves = i.meta.saves orelse return,
         .rom = i.meta.rom,
     };
-    i.saves.govern(i.same_saves.others(), i.same_saves.waitForEnding(ending_patience, interrupted));
+    const around = i.same_saves.waitForEnding(ending_patience, interrupted);
+    if (i.same_saves.left_behind) {
+        log.warn("another session of this game is still ending; going on without its last saves", .{});
+        i.saves.notices.say(.warning, "Earlier session still ending, its last saves are missing", .{});
+    }
+    i.saves.govern(i.same_saves.others(), around);
 }
 
 pub fn beginEnding(i: *Instance) void {
@@ -997,7 +1002,7 @@ const Fixture = struct {
         paused: bool = true,
         frame_limit: ?u64 = null,
         system: layout.System = .snes,
-        saves: enum { off, on, read_only } = .off,
+        saves: enum { off, on, opened, read_only } = .off,
         playable: bool = false,
         core: []const env.Override = &.{},
     };
@@ -1020,7 +1025,7 @@ const Fixture = struct {
             defer testing.allocator.free(dir);
             const core_dir = try f.saves.open(.{ .dir = dir, .system = .snes, .read_only = o.saves == .read_only }, "/r/Game.sfc");
             if (core_dir) |d| testing.allocator.free(d);
-            try f.saves.start(f.fc.t);
+            if (o.saves != .opened) try f.saves.start(f.fc.t);
         }
         f.playable = o.playable;
         try f.begin(o.name);
@@ -1111,6 +1116,33 @@ const Fixture = struct {
         return tmp_mod.countEntries(dir);
     }
 };
+
+test "an earlier session that is still ending when the wait is over is told" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    const always = struct {
+        fn always() bool {
+            return true;
+        }
+    }.always;
+    for ([_]bool{ false, true }) |ending| {
+        var f: Fixture = undefined;
+        try f.init(.{ .saves = .opened, .playable = true });
+        defer f.deinit();
+        var other = try registry.claim(testing.allocator, testing.io, f.i.run.dir, null);
+        defer other.release();
+        var meta = f.i.meta;
+        meta.id = &other.id;
+        meta.ending = ending;
+        try other.publish(testing.allocator, meta);
+        f.i.governSaves(always);
+        const told = f.notices.after(0);
+        if (ending)
+            try testing.expectEqualStrings("Earlier session still ending, its last saves are missing", told.?.text)
+        else
+            try testing.expectEqual(null, told);
+    }
+}
 
 test "registered from start to stop, and hello says as what" {
     var f: Fixture = undefined;

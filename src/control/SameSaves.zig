@@ -15,6 +15,7 @@ id: registry.Id,
 saves: []const u8,
 rom: []const u8,
 warned: bool = false,
+left_behind: bool = false,
 
 const poll: Io.Duration = .fromMilliseconds(10);
 
@@ -40,7 +41,7 @@ pub fn waitForEnding(s: *SameSaves, patience: Io.Duration, interrupted: *const f
             .none => return .alone,
             .live => return .others,
             .ending => if (over) {
-                log.warn("another session of this game is still ending; going on without its last saves", .{});
+                s.left_behind = true;
                 return .others;
             },
         } else if (over) return .busy;
@@ -183,9 +184,11 @@ test "waiting: for one that is ending until it is gone, not for one that goes on
     var m = Fixture.meta(&other, .play, "/s/a.srm", "/r/a.sfc");
     try other.publish(testing.allocator, m);
     try testing.expectEqual(.others, f.s.waitForEnding(.fromSeconds(3600), never));
+    try testing.expect(!f.s.left_behind);
     m.ending = true;
     try other.republish(testing.allocator, m);
     try testing.expectEqual(.others, f.s.waitForEnding(.fromMilliseconds(5), never));
+    try testing.expect(f.s.left_behind);
     try testing.expectEqual(.others, f.s.waitForEnding(.fromSeconds(3600), always));
 
     const Leaving = struct {

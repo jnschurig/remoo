@@ -6,6 +6,7 @@ const atomic = @import("fs/atomic.zig");
 const dirs = @import("fs/dirs.zig");
 const text = @import("term/text.zig");
 const path = @import("fs/path.zig");
+const fs_reason = @import("fs/reason.zig");
 
 const log = std.log.scoped(.state);
 const os = builtin.os.tag;
@@ -40,9 +41,15 @@ pub const Store = struct {
     dir: ?Io.Dir,
     state: State = .{},
     save_at: ?i96 = null,
+    save_failed: bool = false,
+    warning: ?text.Message(256) = null,
 
     pub fn open(gpa: Allocator, io: Io, env: *const std.process.Environ.Map) Store {
-        return .openIn(gpa, io, openDir(gpa, io, env));
+        var why: []const u8 = "";
+        const dir = openDir(gpa, io, env, &why);
+        var s: Store = .openIn(gpa, io, dir);
+        if (dir == null) s.warn(wont_remember, .{why});
+        return s;
     }
 
     pub fn openIn(gpa: Allocator, io: Io, dir: ?Io.Dir) Store {
@@ -55,7 +62,24 @@ pub const Store = struct {
     }
 
     pub fn init(gpa: Allocator, io: Io, dir: ?Io.Dir) Store {
-        return .{ .io = io, .gpa = gpa, .dir = dir, .state = if (dir) |d| load(io, gpa, d) else .{} };
+        var s: Store = .{ .io = io, .gpa = gpa, .dir = dir };
+        const d = dir orelse return s;
+        var why: []const u8 = "";
+        s.state = load(io, gpa, d, &why);
+        if (why.len > 0) s.warn("Volume and last ROM lost: {s} unreadable ({s})", .{ file_name, why });
+        return s;
+    }
+
+    const wont_remember = "Volume and last ROM won't be remembered: {s}";
+
+    fn warn(s: *Store, comptime fmt: []const u8, args: anytype) void {
+        s.warning = .{};
+        s.warning.?.set(fmt, args);
+    }
+
+    pub fn takeWarning(s: *Store) ?text.Message(256) {
+        defer s.warning = null;
+        return s.warning;
     }
 
     pub fn deinit(s: *Store) void {
@@ -107,7 +131,13 @@ pub const Store = struct {
     fn save(s: *Store) void {
         s.save_at = null;
         const d = s.dir orelse return;
-        write(s.io, s.gpa, d, s.state) catch |err| log.warn("cannot save {s}: {t}", .{ file_name, err });
+        write(s.io, s.gpa, d, s.state) catch |err| {
+            log.warn("cannot save {s}: {t}", .{ file_name, err });
+            if (!s.save_failed) s.warn(wont_remember, .{fs_reason.of(err)});
+            s.save_failed = true;
+            return;
+        };
+        s.save_failed = false;
     }
 };
 
@@ -139,43 +169,51 @@ pub fn freeState(gpa: Allocator, st: State) void {
     if (st.last_rom) |r| freeLastRom(gpa, r);
 }
 
-fn openDir(gpa: Allocator, io: Io, env: *const std.process.Environ.Map) ?Io.Dir {
+fn openDir(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, why: *[]const u8) ?Io.Dir {
     const p = dirs.stateDir(gpa, os, dirs.envFromProcess(env)) catch |err| {
         log.warn("no state directory: {t}; nothing will be remembered", .{err});
+        why.* = if (err == error.NoHomeDirectory) "no home directory" else fs_reason.of(err);
         return null;
     };
     defer gpa.free(p);
     Io.Dir.cwd().createDirPath(io, p) catch |err| {
         log.warn("cannot create the state directory {f}: {t}", .{ text.escaped(p), err });
+        why.* = fs_reason.of(err);
         return null;
     };
     return Io.Dir.cwd().openDir(io, p, .{ .iterate = true }) catch |err| {
         log.warn("cannot open the state directory {f}: {t}", .{ text.escaped(p), err });
+        why.* = fs_reason.of(err);
         return null;
     };
 }
 
-pub fn load(io: Io, gpa: Allocator, dir: Io.Dir) State {
-    var st = loadFile(io, gpa, dir, file_name, .state);
+pub fn load(io: Io, gpa: Allocator, dir: Io.Dir, why: *[]const u8) State {
+    var st = loadFile(io, gpa, dir, file_name, .state, why);
     if (st.dir == null) {
-        const legacy = loadFile(io, gpa, dir, legacy_file_name, .legacy);
+        var only_logged: []const u8 = "";
+        const legacy = loadFile(io, gpa, dir, legacy_file_name, .legacy, &only_logged);
         st.dir = legacy.dir;
         if (st.dir) |d| log.info("the launch directory {f} is from {s}", .{ text.escaped(d), legacy_file_name });
     }
     return st;
 }
 
-fn loadFile(io: Io, gpa: Allocator, dir: Io.Dir, name: []const u8, kind: enum { state, legacy }) State {
+const not_json = "not valid JSON";
+
+fn loadFile(io: Io, gpa: Allocator, dir: Io.Dir, name: []const u8, kind: enum { state, legacy }, why: *[]const u8) State {
     const bytes = dir.readFileAlloc(io, name, gpa, .limited(max_bytes)) catch |err| switch (err) {
         error.FileNotFound => return .{},
         else => {
             log.warn("ignoring {s}: cannot read it: {t}", .{ name, err });
+            why.* = fs_reason.of(err);
             return .{};
         },
     };
     defer gpa.free(bytes);
     var parsed = std.json.parseFromSlice(std.json.Value, gpa, bytes, .{}) catch |err| {
         log.warn("ignoring {s}: it doesn't parse: {t}", .{ name, err });
+        why.* = not_json;
         return .{};
     };
     defer parsed.deinit();
@@ -183,12 +221,14 @@ fn loadFile(io: Io, gpa: Allocator, dir: Io.Dir, name: []const u8, kind: enum { 
         .object => |o| o,
         else => {
             log.warn("ignoring {s}: it isn't an object", .{name});
+            why.* = not_json;
             return .{};
         },
     };
     const v = obj.get("version") orelse .null;
     if (v != .integer or v.integer != version) {
         log.warn("ignoring {s}: unknown version", .{name});
+        why.* = "from another remoo version";
         return .{};
     }
     var st: State = .{};
@@ -287,7 +327,13 @@ fn writeFile(dir: Io.Dir, name: []const u8, data: []const u8) !void {
 }
 
 fn loadTest(dir: Io.Dir) State {
-    return load(testing.io, testing.allocator, dir);
+    var why: []const u8 = "";
+    return load(testing.io, testing.allocator, dir, &why);
+}
+
+fn expectWarning(want: ?[]const u8, s: *Store) !void {
+    const got = s.takeWarning();
+    try expectStr(want, if (got) |*w| w.message() else null);
 }
 
 fn expectStr(want: ?[]const u8, got: ?[]const u8) !void {
@@ -347,6 +393,47 @@ test "a missing file loads nothing; garbage loads nothing" {
         const st = loadTest(tmp.dir);
         try testing.expectEqual(State{}, st);
     }
+}
+
+test "a state file or directory that can't be used is told once, and so is a save that fails, again after one that worked" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for ([_]struct { ?[]const u8, ?[]const u8 }{
+        .{ null, null },
+        .{ "{\"version\":1}", null },
+        .{ "not json {", "Volume and last ROM lost: state.json unreadable (not valid JSON)" },
+        .{ "{\"version\":2}", "Volume and last ROM lost: state.json unreadable (from another remoo version)" },
+    }) |c| {
+        if (c[0]) |data| try writeFile(tmp.dir, file_name, data);
+        var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
+        defer s.deinit();
+        try expectWarning(c[1], &s);
+        try expectWarning(null, &s);
+    }
+
+    var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
+    defer s.deinit();
+    _ = s.takeWarning();
+    for (0..2) |_| {
+        try tmp.dir.deleteFile(testing.io, file_name);
+        try tmp.dir.createDir(testing.io, file_name, .default_dir);
+        s.launched(abs, abs_rom, abs_core);
+        const first = s.takeWarning().?;
+        try testing.expectStringStartsWith(first.message(), "Volume and last ROM won't be remembered: ");
+        s.launched(abs, abs_rom, abs_core);
+        try expectWarning(null, &s);
+        try tmp.dir.deleteDir(testing.io, file_name);
+        s.launched(abs, abs_rom, abs_core);
+        try expectWarning(null, &s);
+    }
+
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    var homeless: Store = .open(testing.allocator, testing.io, &env);
+    defer homeless.deinit();
+    try expectWarning("Volume and last ROM won't be remembered: no home directory", &homeless);
 }
 
 test "an unusable field is dropped alone" {

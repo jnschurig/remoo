@@ -22,6 +22,7 @@ extern fn SDL_free(memory: ?*anyopaque) callconv(.c) void;
 extern fn SDL_GetGamepads(count: *c_int) callconv(.c) ?[*]u32;
 extern fn SDL_OpenGamepad(id: u32) callconv(.c) ?*Handle;
 extern fn SDL_CloseGamepad(gamepad: *Handle) callconv(.c) void;
+extern fn SDL_GetGamepadNameForID(id: u32) callconv(.c) ?[*:0]const u8;
 extern fn SDL_GetGamepadName(gamepad: *Handle) callconv(.c) ?[*:0]const u8;
 extern fn SDL_GetGamepadSerial(gamepad: *Handle) callconv(.c) ?[*:0]const u8;
 extern fn SDL_GetGamepadVendor(gamepad: *Handle) callconv(.c) u16;
@@ -138,6 +139,10 @@ pub fn list(buffer: []Id) []Id {
         kept += 1;
     }
     return buffer[0..kept];
+}
+
+pub fn nameOf(id: Id) []const u8 {
+    return std.mem.span(SDL_GetGamepadNameForID(@backingInt(id)) orelse return "gamepad");
 }
 
 pub fn addMapping(line: [:0]const u8) Error!void {

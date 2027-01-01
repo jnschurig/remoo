@@ -40,6 +40,7 @@ fx: Screen.Effects = .{},
 origin: Origin = .browser,
 was_running: bool = false,
 backdrop_stale: bool = true,
+save_error: ?anyerror = null,
 out: Io.Writer.Allocating,
 
 pub fn init(h: *Host, gpa: Allocator, io: Io, store: Store, screen_cfg: Screen.Config, frame: panel.Frame) void {
@@ -146,7 +147,15 @@ fn apply(h: *Host) Outcome {
 
 fn save(h: *Host, sec: map.Section) void {
     log.info("controls.{t} changed", .{sec});
-    h.store.save(h.io, h.gpa) catch h.screen.showError(&.{"controls.lua not saved"}, &h.fx);
+    h.store.save(h.io, h.gpa) catch |err| {
+        h.save_error = err;
+        h.screen.showError(&.{"controls.lua not saved"}, &h.fx);
+    };
+}
+
+pub fn takeSaveError(h: *Host) ?anyerror {
+    defer h.save_error = null;
+    return h.save_error;
 }
 
 fn close(h: *Host) Origin {
@@ -224,6 +233,22 @@ test "a rebind changes the mapping at once, and is saved" {
 
     try testing.expectEqual(Origin.game_mode, f.char(' ').closed.?);
     try testing.expect(!f.h.isOpen());
+}
+
+test "controls that can't be saved show a box, and the error is given once" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var f = try Fixture.create();
+    defer f.destroy();
+    try f.tmp.dir.createDir(testing.io, "controls.lua", .default_dir);
+    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "controls.lua/file", .data = "" });
+    _ = f.h.open(.game_mode, over_game);
+    f.selectRow(.a);
+    _ = f.named(.enter);
+    _ = f.char('m');
+    try testing.expect(f.h.screen.overlay.? == .err);
+    try testing.expect(f.h.takeSaveError() != null);
+    try testing.expectEqual(null, f.h.takeSaveError());
 }
 
 test "over a game it opens at its system, and from the browser at the list; closing says where it came from" {

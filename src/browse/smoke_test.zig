@@ -99,7 +99,8 @@ const Tree = struct {
     fn loadState(t: *Tree, gpa: std.mem.Allocator) !state.State {
         var d = try t.stateDir(gpa);
         defer d.close(testing.io);
-        return state.load(testing.io, gpa, d);
+        var why: []const u8 = "";
+        return state.load(testing.io, gpa, d, &why);
     }
 
     fn run(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {
@@ -644,6 +645,7 @@ test "browser: a session that can't start says why in the browser, and nothing i
     defer r.deinit(gpa);
     try r.expectExit(0);
     try expectContains(r.log_text, "error(app): cannot launch ");
+    try pty.expectCount(r.log_text, "error(messages): Launch failed: mario (", 1);
     try testing.expect(std.mem.find(u8, r.log_text, "info(app): launched ") == null);
     try t.in.expectNone();
 }

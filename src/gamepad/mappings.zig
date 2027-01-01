@@ -1,5 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
+const Warnings = @import("Warnings.zig");
+const fs_reason = @import("../fs/reason.zig");
 const sdl = @import("sdl.zig");
 
 const log = std.log.scoped(.gamepad);
@@ -9,14 +11,15 @@ pub const file_name = "gamecontrollerdb.txt";
 const max_bytes = 8 << 20;
 const max_line = 4096;
 
-pub fn load(io: Io, gpa: std.mem.Allocator, path: []const u8) void {
+pub fn load(io: Io, gpa: std.mem.Allocator, path: []const u8, warnings: *Warnings) void {
     const text = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_bytes)) catch |err| switch (err) {
         error.FileNotFound => return,
-        else => return log.warn("cannot read {s}: {t}", .{ path, err }),
+        else => return warnings.add("Unreadable: {s} ({s})", .{ path, fs_reason.of(err) }),
     };
     defer gpa.free(text);
     const counts = add(text, path);
     log.info("{s}: {d} mappings added, {d} bad lines, {d} for other platforms", .{ path, counts.added, counts.bad, counts.foreign });
+    if (counts.bad > 0) warnings.add("{s}: {d} bad line{s}", .{ file_name, counts.bad, if (counts.bad == 1) "" else "s" });
 }
 
 const Counts = struct {
@@ -64,6 +67,7 @@ fn isForeign(line: []const u8, ours: []const u8) bool {
 
 const testing = std.testing;
 const logs = @import("../testing/logs.zig");
+const tmp_path = @import("../testing/tmp.zig");
 
 test "a line for another platform is foreign, under SDL2's and SDL3's names" {
     try testing.expect(!isForeign("03,Pad,a:b0,platform:macOS,", "macOS"));
@@ -94,5 +98,40 @@ test "a bad mapping line doesn't stop the ones after it" {
 }
 
 test "a file that isn't there is no error" {
-    load(testing.io, testing.allocator, "no/such/" ++ file_name);
+    var warnings: Warnings = .{};
+    load(testing.io, testing.allocator, "no/such/" ++ file_name, &warnings);
+    try testing.expectEqual(null, warnings.first());
+}
+
+fn warnsOnceForAFile() !void {
+    try sdl.start(.virtual_only);
+    defer sdl.stop();
+    const level = logs.quiet();
+    defer logs.restore(level);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: tmp_path.PathBuf = undefined;
+    for ([_]struct { []const u8, ?[]const u8 }{
+        .{ "# nothing\n", null },
+        .{ "nonsense\n", "gamecontrollerdb.txt: 1 bad line" },
+        .{ "nonsense\nmore\n", "gamecontrollerdb.txt: 2 bad lines" },
+    }) |c| {
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = file_name, .data = c[0] });
+        var warnings: Warnings = .{};
+        load(testing.io, testing.allocator, tmp_path.tmpPath(&buf, &tmp, file_name), &warnings);
+        const want = c[1] orelse {
+            try testing.expectEqual(null, warnings.first());
+            continue;
+        };
+        try testing.expectEqual(1, warnings.len);
+        try testing.expectEqualStrings(want, warnings.first().?.message());
+    }
+    try tmp.dir.createDir(testing.io, "dir", .default_dir);
+    var warnings: Warnings = .{};
+    load(testing.io, testing.allocator, tmp_path.tmpPath(&buf, &tmp, "dir"), &warnings);
+    try testing.expectStringStartsWith(warnings.first().?.message(), "Unreadable: ");
+}
+
+test "bad lines and a file that can't be read give one warning" {
+    try sdl.for_tests.onAnotherThread(warnsOnceForAFile);
 }
