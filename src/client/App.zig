@@ -1034,12 +1034,12 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
         const o = switch (news) {
             .connected => |*pad| here: {
                 if (pad.port) |n| a.panels.setGamepad(n, pad.identity);
-                try a.tellGamepad(.{ .pad = pad, .what = .connected, .system = a.system() }, t);
+                try a.tellGamepad(.{ .pad = pad, .what = .connected, .mapping = if (a.system()) |s| a.panels.controls.mapping(s) else null }, t);
                 break :here try a.player.padConnected(a.remote(), !a.gamepads.scanned, t);
             },
             .disconnected => |*pad| gone: {
                 if (pad.port) |n| a.panels.setGamepad(n, null);
-                try a.tellGamepad(.{ .pad = pad, .what = .disconnected, .system = null }, t);
+                try a.tellGamepad(.{ .pad = pad, .what = .disconnected, .mapping = null }, t);
                 break :gone try a.player.padGone(a.remote(), pad.port, a.gamepads.anyConnected(), t);
             },
             .input => |i| input: {

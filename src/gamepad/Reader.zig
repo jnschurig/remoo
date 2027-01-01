@@ -21,6 +21,7 @@ const fast_poll: Io.Duration = .fromMilliseconds(2);
 const slow_poll: Io.Duration = .fromMilliseconds(250);
 const settle_time: Io.Duration = .fromMilliseconds(250);
 const devices_check_ns = std.time.ns_per_s;
+const reopen_time: Io.Duration = .fromSeconds(2);
 pub const max_pads = 16;
 
 var orphans_alive: std.atomic.Value(u32) = .init(0);
@@ -50,7 +51,11 @@ pub const Options = struct {
     queue_len: usize = 256,
     stop_within: Io.Duration = .fromMilliseconds(250),
     startFn: *const fn (sdl.Hardware) sdl.Error!void = sdl.start,
+    reopen: Io.Duration = reopen_time,
+    openFn: OpenFn = sdl.Gamepad.open,
 };
+
+const OpenFn = *const fn (sdl.Id) sdl.Error!sdl.Gamepad;
 
 pub const Event = union(enum) {
     connected: struct { pad: sdl.Id, identity: Ports.Identity },
@@ -91,6 +96,8 @@ pub fn start(thread_safe_gpa: Allocator, io: Io, opts: Options) (Allocator.Error
         .settle_ns = (opts.settle orelse if (opts.source == .hardware) settle_time else Io.Duration.zero).nanoseconds,
         .stop_within = opts.stop_within,
         .startFn = opts.startFn,
+        .reopen_ns = opts.reopen.nanoseconds,
+        .openFn = opts.openFn,
         .active = .init(opts.active),
         .queue = .{ .events = events },
         .waker = opts.waker,
@@ -168,6 +175,8 @@ const Job = struct {
     settle_ns: i96,
     stop_within: Io.Duration,
     startFn: *const fn (sdl.Hardware) sdl.Error!void,
+    reopen_ns: i96,
+    openFn: OpenFn,
     thread: std.Thread = undefined,
 
     active: std.atomic.Value(bool),
@@ -215,7 +224,7 @@ const Job = struct {
     }
 
     fn poll(job: *Job, fifo: *?VirtualPad.Fifo) void {
-        var pads: Pads = .{ .thresholds = job.thresholds, .settle_ns = job.settle_ns };
+        var pads: Pads = .{ .thresholds = job.thresholds, .settle_ns = job.settle_ns, .reopen_ns = job.reopen_ns, .openFn = job.openFn };
         defer pads.close();
         var devices: linux_devices.Watch = .{ .io = job.io };
         var devices_at: i96 = job.now();
@@ -266,6 +275,8 @@ const Job = struct {
 const Pads = struct {
     thresholds: Analog.Thresholds,
     settle_ns: i96,
+    reopen_ns: i96,
+    openFn: OpenFn,
     slots: [max_pads]?Pad = @splat(null),
     first_scan_told: bool = false,
 
@@ -284,13 +295,23 @@ const Pads = struct {
         var buf: [max_pads]sdl.Id = undefined;
         const ids = sdl.list(&buf);
         for (&p.slots) |*slot| if (slot.*) |*pad| {
-            if (std.mem.findScalar(sdl.Id, ids, pad.id) == null) pad.disconnected();
+            if (std.mem.findScalar(sdl.Id, ids, pad.id) == null) {
+                pad.disconnected();
+            } else if (pad.gamepad == null and !pad.gone and t >= pad.reopen_at) {
+                p.open(pad, t) catch log.debug("still cannot open a gamepad: {s}", .{sdl.lastError()});
+            }
         };
         for (ids) |id| {
             if (p.has(id)) continue;
             const slot = p.freeSlot() orelse return;
-            slot.* = .open(id, t + p.settle_ns);
+            slot.* = .{ .id = id };
+            p.open(&slot.*.?, t) catch log.warn("cannot open a gamepad, will keep trying: {s}", .{sdl.lastError()});
         }
+    }
+
+    fn open(p: *const Pads, pad: *Pad, t: i96) sdl.Error!void {
+        pad.reopen_at = t + p.reopen_ns;
+        pad.opened(try p.openFn(pad.id), t + p.settle_ns);
     }
 
     fn has(p: *const Pads, id: sdl.Id) bool {
@@ -325,9 +346,10 @@ const Pads = struct {
 
 const Pad = struct {
     id: sdl.Id,
-    gamepad: ?sdl.Gamepad,
-    identity: Ports.Identity,
-    settled_at: i96,
+    gamepad: ?sdl.Gamepad = null,
+    identity: Ports.Identity = .init(.{ .name = "" }),
+    settled_at: i96 = 0,
+    reopen_at: i96 = 0,
     analog: Analog = .{},
     down: input.Set = .empty,
     held_before: input.Set = .empty,
@@ -336,19 +358,16 @@ const Pad = struct {
     told: bool = false,
     gone: bool = false,
 
-    fn open(id: sdl.Id, settled_at: i96) Pad {
-        const gamepad = sdl.Gamepad.open(id) catch {
-            log.warn("cannot open a gamepad: {s}", .{sdl.lastError()});
-            return .{ .id = id, .gamepad = null, .identity = .init(.{ .name = "" }), .settled_at = settled_at };
-        };
-        const identity: Ports.Identity = .init(.{
+    fn opened(pad: *Pad, gamepad: sdl.Gamepad, settled_at: i96) void {
+        pad.gamepad = gamepad;
+        pad.settled_at = settled_at;
+        pad.identity = .init(.{
             .name = gamepad.name(),
             .vendor = gamepad.vendor(),
             .product = gamepad.product(),
             .serial = gamepad.serial(),
         });
-        log.info("connected: {f}", .{identity});
-        return .{ .id = id, .gamepad = gamepad, .identity = identity, .settled_at = settled_at };
+        log.info("connected: {f}", .{pad.identity});
     }
 
     fn close(pad: *Pad) void {
@@ -507,6 +526,27 @@ test "the reader stops while its queue is full" {
     try waitQueued(r, 1);
     r.stop();
     try testing.expect(!anyOrphaned());
+}
+
+test "a gamepad that can't be opened at first is tried again" {
+    const level = logs.quiet();
+    defer logs.restore(level);
+    const Busy = struct {
+        var refusals: std.atomic.Value(u32) = .init(0);
+
+        fn open(id: sdl.Id) sdl.Error!sdl.Gamepad {
+            if (refusals.load(.acquire) == 0) return .open(id);
+            _ = refusals.fetchSub(1, .acq_rel);
+            return error.Sdl;
+        }
+    };
+    Busy.refusals.store(2, .release);
+    const r = try started(.{ .active = true, .reopen = .zero, .openFn = Busy.open });
+    defer r.stop();
+    const pad = try connected(r);
+    try testing.expectEqual(0, Busy.refusals.load(.acquire));
+    try pad.set(.south, true);
+    try expectInput(r, .south, .pressed);
 }
 
 test "inputs count as held while a gamepad settles after it connects" {

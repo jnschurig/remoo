@@ -86,7 +86,7 @@ pub fn anyConnected(g: *const Gamepads) bool {
 pub const Notice = struct {
     pad: *const Pad,
     what: enum { connected, disconnected },
-    system: ?map.System,
+    mapping: ?*const map.Mapping,
 
     pub fn format(n: Notice, w: *Io.Writer) Io.Writer.Error!void {
         const name = n.pad.identity.name.slice();
@@ -99,8 +99,11 @@ pub const Notice = struct {
             .connected => try w.print(": controller {d}", .{port + 1}),
             .disconnected => return w.print(" disconnected (controller {d})", .{port + 1}),
         }
-        const system = n.system orelse return;
-        if (port >= system.maxCount()) try w.print(", but this system has only {d}", .{system.maxCount()});
+        const m = n.mapping orelse return;
+        if (port < m.len) return;
+        const most = m.system.maxCount();
+        if (port >= most) return w.print(", but this system has only {d}", .{most});
+        try w.writeAll(", which isn't set up: add it in the controls screen");
     }
 };
 
@@ -174,7 +177,10 @@ test "notices name the gamepad and its controller, and say when it can't play" {
     const Case = struct { []const u8, ?u8, @FieldType(Notice, "what"), ?map.System, []const u8 };
     for ([_]Case{
         .{ "DualSense", 0, .connected, .snes, "DualSense: controller 1" },
-        .{ "DualSense", 4, .connected, .snes, "DualSense: controller 5" },
+        .{ "DualSense", 1, .connected, .snes, "DualSense: controller 2" },
+        .{ "DualSense", 4, .connected, .snes, "DualSense: controller 5, which isn't set up: add it in the controls screen" },
+        .{ "DualSense", 5, .connected, .snes, "DualSense: controller 6, but this system has only 5" },
+        .{ "DualSense", 1, .connected, .gb, "DualSense: controller 2, which isn't set up: add it in the controls screen" },
         .{ "DualSense", 2, .connected, .gb, "DualSense: controller 3, but this system has only 2" },
         .{ "DualSense", 2, .connected, null, "DualSense: controller 3" },
         .{ "DualSense", null, .connected, .snes, "DualSense: not used, since 8 gamepads are connected already" },
@@ -183,6 +189,14 @@ test "notices name the gamepad and its controller, and say when it can't play" {
         .{ "", 0, .connected, null, "Gamepad: controller 1" },
     }) |c| {
         const pad: Pad = .{ .identity = .init(.{ .name = c[0] }), .port = c[1] };
-        try testing.expectFmt(c[4], "{f}", .{Notice{ .pad = &pad, .what = c[2], .system = c[3] }});
+        const mapping: ?map.Mapping = if (c[3]) |s| s.defaults() else null;
+        try testing.expectFmt(c[4], "{f}", .{Notice{ .pad = &pad, .what = c[2], .mapping = if (mapping) |*m| m else null }});
     }
+}
+
+test "a controller added in the controls screen needs no caveat" {
+    var m = map.System.gb.defaults();
+    try m.addController();
+    const pad: Pad = .{ .identity = .init(.{ .name = "DualSense" }), .port = 1 };
+    try testing.expectFmt("DualSense: controller 2", "{f}", .{Notice{ .pad = &pad, .what = .connected, .mapping = &m }});
 }
