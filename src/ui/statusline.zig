@@ -115,7 +115,7 @@ const component_sep = "  ";
 
 pub const Range = struct { start: usize, end: usize };
 
-pub const Look = enum { alert, strike, warning, keys_warning };
+pub const Look = enum { alert, strike, warning, caution };
 
 const Spans = std.EnumArray(Look, ?Range);
 
@@ -163,7 +163,7 @@ fn lookOf(st: State, c: Component) ?struct { Look, usize } {
     return switch (c) {
         .flags => switch (st.flag) {
             .game_disabled => .{ .alert, 0 },
-            .no_game_keys => .{ .keys_warning, 0 },
+            .no_game_keys => .{ .caution, 0 },
             .none, .legacy, .gamepad_only => null,
         },
         .saving => if (st.saving == .off) .{ .warning, 0 } else null,
@@ -271,7 +271,8 @@ pub fn draw(w: *std.Io.Writer, at: u32, row: Row, basic_color: bool) std.Io.Writ
         try w.writeAll(switch (look) {
             .alert => sgr.reset ++ sgr.alert_style,
             .strike => sgr.strike,
-            .warning, .keys_warning => if (basic_color) "" else sgr.warning_fg,
+            .warning => if (basic_color) "" else sgr.warning_fg,
+            .caution => if (basic_color) "" else sgr.caution_fg,
         });
         try w.writeAll(line[r.start..r.end]);
         switch (look) {
@@ -280,7 +281,7 @@ pub fn draw(w: *std.Io.Writer, at: u32, row: Row, basic_color: bool) std.Io.Writ
                 try w.writeAll(style);
             },
             .strike => try w.writeAll(sgr.no_strike),
-            .warning, .keys_warning => if (!basic_color) try w.writeAll(style),
+            .warning, .caution => if (!basic_color) try w.writeAll(style),
         }
         pos = r.end;
     }
@@ -444,8 +445,7 @@ test "GAMEPAD ONLY is a flag without the alert color" {
     try testing.expectEqual(null, alertText(row));
 }
 
-test "a keyboard without key releases: a red crossed-out keyboard, or a few words, also beside the red saving item" {
-    const warned = comptime sgr.warning_fg ++ "{s}" ++ boxes.style(false);
+test "a keyboard without key releases: a yellow crossed-out keyboard, or a few words, also beside the red saving item" {
     for ([_]Icons{ .ascii, .nerdfont }, [_][]const u8{ "NO GAME KEYS", no_game_keys_icon }, [_][]const u8{ "no autosave", not_saving_icon }) |icons, item, saving| {
         var buf: [max_len]u8 = undefined;
         const row = format(&buf, .{ .mode = .game, .flag = .no_game_keys, .saving = .off, .icons = icons }, default_layout, 60);
@@ -454,10 +454,12 @@ test "a keyboard without key releases: a red crossed-out keyboard, or a few word
         var out: [2 * max_len]u8 = undefined;
         var w: std.Io.Writer = .fixed(&out);
         try draw(&w, 12, row, false);
-        for ([_][]const u8{ item, saving }) |red| try testing.expect(std.mem.find(u8, w.buffered(), try std.mem.print(&want, warned, .{red})) != null);
+        for ([_][]const u8{ sgr.caution_fg, sgr.warning_fg }, [_][]const u8{ item, saving }) |color, colored| {
+            try testing.expect(std.mem.find(u8, w.buffered(), try std.mem.print(&want, "{s}{s}{s}", .{ color, colored, boxes.style(false) })) != null);
+        }
         w = .fixed(&out);
         try draw(&w, 12, row, true);
-        try testing.expect(std.mem.find(u8, w.buffered(), sgr.warning_fg) == null);
+        for ([_][]const u8{ sgr.caution_fg, sgr.warning_fg }) |color| try testing.expect(std.mem.find(u8, w.buffered(), color) == null);
     }
 }
 
