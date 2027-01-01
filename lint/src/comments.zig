@@ -14,6 +14,7 @@ pub const Language = enum {
     shell,
     yaml,
     toml,
+    python,
     git_config,
     no_comment_syntax,
 
@@ -26,6 +27,7 @@ pub const Language = enum {
         .{ ".yml", .yaml },
         .{ ".yaml", .yaml },
         .{ ".toml", .toml },
+        .{ ".py", .python },
         .{ ".bin", .no_comment_syntax },
         .{ ".jpg", .no_comment_syntax },
         .{ ".json", .no_comment_syntax },
@@ -61,6 +63,7 @@ pub fn check(arena: Allocator, language: Language, source: []const u8) Allocator
         .shell => try @import("comments/shell.zig").scan(&sink),
         .yaml => try @import("comments/yaml.zig").scan(&sink),
         .toml => try @import("comments/toml.zig").scan(&sink),
+        .python => try @import("comments/python.zig").scan(&sink),
         .git_config => try @import("comments/git_config.zig").scan(&sink),
         .no_comment_syntax => {},
     }
@@ -124,7 +127,7 @@ test "a language is found by name, extension or shell shebang" {
     try std.testing.expectEqual(.no_comment_syntax, Language.detect("LICENSE", ""));
     try std.testing.expectEqual(.shell, Language.detect(".githooks/pre-commit", "#!/usr/bin/env bash\necho\n"));
     try std.testing.expectEqual(null, Language.detect("tools/report", "#!/usr/bin/env python3\n"));
-    try std.testing.expectEqual(null, Language.detect("tools/report.py", ""));
+    try std.testing.expectEqual(.python, Language.detect("tools/report.py", ""));
 }
 
 test "only a lone URL is allowed" {

@@ -40,6 +40,7 @@ test {
     _ = @import("comments/shell.zig");
     _ = @import("comments/yaml.zig");
     _ = @import("comments/toml.zig");
+    _ = @import("comments/python.zig");
     _ = @import("comments/git_config.zig");
     _ = @import("run_tool.zig");
 }
