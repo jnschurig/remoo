@@ -107,7 +107,9 @@ pub fn start(thread_safe_gpa: Allocator, io: Io, opts: Options) (Allocator.Error
 }
 
 pub fn setActive(r: Reader, active: bool) void {
-    if (r.job.active.swap(active, .acq_rel) != active) r.job.nudge.set(r.job.io);
+    if (r.job.active.swap(active, .acq_rel) == active) return;
+    if (!active) r.job.paused.store(true, .release);
+    r.job.nudge.set(r.job.io);
 }
 
 pub fn next(r: Reader) ?Event {
@@ -180,6 +182,7 @@ const Job = struct {
     thread: std.Thread = undefined,
 
     active: std.atomic.Value(bool),
+    paused: std.atomic.Value(bool) = .init(false),
     stopping: std.atomic.Value(bool) = .init(false),
     nudge: Io.Event = .unset,
     ended: Io.Event = .unset,
@@ -231,7 +234,8 @@ const Job = struct {
         var was_active = false;
         while (!job.stopping.load(.acquire)) {
             job.nudge.reset();
-            const active = job.active.load(.acquire);
+            const paused = job.paused.swap(false, .acq_rel);
+            const active = !paused and job.active.load(.acquire);
             const becomes_active = active and !was_active;
             if (was_active and !active) log.debug("inactive: inputs are released", .{});
             was_active = active;
@@ -252,7 +256,7 @@ const Job = struct {
                 devices.check(t);
                 devices_at = t + devices_check_ns;
             }
-            if (ran_line or job.stopping.load(.acquire)) continue;
+            if (ran_line or paused or job.stopping.load(.acquire)) continue;
             if (active and pads.anyOpen()) {
                 sdl.delay(fast_poll);
             } else {
@@ -581,6 +585,20 @@ test "inactive gamepads release their inputs, and those down on the way back cou
     try expectInput(r, .south, .released);
     try pad.set(.south, true);
     try expectInput(r, .south, .pressed);
+}
+
+test "a pause too short for a poll still releases the inputs, which then count as held" {
+    const r = try started(.{ .active = true });
+    defer r.stop();
+    const pad = try connected(r);
+    try pad.set(.south, true);
+    try expectInput(r, .south, .pressed);
+    for (0..20) |_| {
+        r.setActive(false);
+        r.setActive(true);
+        try expectInput(r, .south, .released);
+        try expectInput(r, .south, .already_held);
+    }
 }
 
 test "events wake the loop, and a stopped reader doesn't touch it" {
