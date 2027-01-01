@@ -115,7 +115,7 @@ pub const all_items = [_]MenuItem{
     .{ .key = 'p', .label = "pause / resume", .action = .toggle_pause },
     .{ .key = '.', .label = "step one frame", .action = .step },
     .{ .key = 'f', .label = "framerate", .action = .framerate_menu, .direct = false },
-    .{ .key = 'o', .label = "detailed stats", .action = .toggle_stats },
+    .{ .key = 'd', .label = "detailed stats", .action = .toggle_stats },
     .{ .key = 'a', .label = "audio", .action = .audio_menu, .direct = false },
     .{ .key = 'v', .label = "video", .action = .video_menu, .direct = false },
     .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
@@ -123,7 +123,7 @@ pub const all_items = [_]MenuItem{
     .{ .key = 'l', .label = "load state", .action = .load_menu, .direct = false },
     .{ .key = ':', .label = "command", .action = .command },
     .{ .key = 'i', .label = "back to game", .action = .game },
-    .{ .key = 'e', .label = "explore ROMs", .action = .browser },
+    .{ .key = 'o', .label = "open ROM", .action = .browser },
     .{ .key = 'r', .label = "reset", .action = .reset, .direct = false },
     .{ .key = 'q', .label = "quit / sessions", .action = .quit_menu, .direct = false },
 };
@@ -160,7 +160,7 @@ const menu_items_watching = blk: {
     break :blk out[0..n].*;
 };
 pub const empty_items = [_]MenuItem{
-    .{ .key = 'e', .label = "explore ROMs", .action = .browser },
+    .{ .key = 'o', .label = "open ROM", .action = .browser },
     .{ .key = 'c', .label = "controls", .action = .controls, .direct = false },
     .{ .key = ':', .label = "command", .action = .command },
     .{ .key = '?', .label = "help", .action = .help },
@@ -232,12 +232,12 @@ fn stateItems(comptime sram: []const u8) [11]MenuItem {
     return out;
 }
 const quit_item: MenuItem = .{ .key = 'q', .label = "quit remoo", .action = .quit, .direct = false };
-const sessions_item: MenuItem = .{ .key = 'e', .label = "explore sessions", .action = .sessions, .direct = false };
+const sessions_item: MenuItem = .{ .key = 's', .label = "sessions", .action = .sessions, .direct = false };
 pub const quit_items = [_]MenuItem{ quit_item, sessions_item };
 pub const session_items = [_]MenuItem{
     quit_item,
     .{ .key = 'x', .label = "end the session", .action = .end_session, .direct = false },
-    .{ .key = 'd', .label = "detach: it keeps running", .action = .detach, .direct = false },
+    .{ .key = 'd', .label = "detach", .action = .detach, .direct = false },
     sessions_item,
 };
 pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.len, video_items.len, save_items.len, session_items.len);
@@ -1495,7 +1495,7 @@ test "TUI direct keys" {
     try testing.expect(has(h.key(.{ .key = .{ .char = '=' }, .shifted = '+', .mods = .{ .shift = true } }, 7), .{ .engine = .faster }));
     try testing.expect(has(h.key(press('-'), 8), .{ .engine = .slower }));
     try testing.expect(has(h.key(press('0'), 9), .{ .engine = .reset_speed }));
-    try testing.expect(has(h.key(press('o'), 10), .toggle_stats));
+    try testing.expect(has(h.key(press('d'), 10), .toggle_stats));
     try testing.expectEqual(0, h.key(press('q'), 11).len);
     try testing.expectEqual(0, h.key(kind('p', .repeat), 12).len);
     try testing.expectEqual(0, h.key(kind('p', .release), 13).len);
@@ -1627,7 +1627,7 @@ test "disabled: starts in TUI mode; no game key reaches the bindings" {
     try testing.expectEqual(Flag.game_disabled, v.flag);
     try testing.expect(v.box == null);
     try testing.expect(!h.paused);
-    for ("esdfljka;hg") |c| try testing.expectEqual(0, h.key(press(c), 1).len);
+    for ("esfljka;hg") |c| try testing.expectEqual(0, h.key(press(c), 1).len);
     try testing.expectEqual(0, h.key(named(.escape), 2).len);
     try testing.expect(!h.anyDown());
     try testing.expectEqual(Mode.tui, h.m.view().mode);
@@ -1648,7 +1648,7 @@ test "disabled: i, Enter, the chord and the direct key show the notice for 3 s" 
         try testing.expectEqual(game_disabled_text.len, v.box.?.lines.len);
         try testing.expectEqualStrings("If yours has it, try --keyboard kitty.", v.box.?.lines[3]);
         try testing.expectEqual(@as(?i96, 4000 * ms), h.m.nextDeadline());
-        try testing.expect(has(h.key(press('o'), 1500), .toggle_stats));
+        try testing.expect(has(h.key(press('d'), 1500), .toggle_stats));
         try testing.expectEqual(0, h.tickAt(3999).len);
         try testing.expect(has(h.tickAt(4000), .layers_changed));
         try testing.expect(h.m.view().box == null);
@@ -2091,7 +2091,31 @@ fn menuHas(items: []const MenuItem, a: Action) bool {
     return false;
 }
 
-test "menu variants: e only under the browser, i only with game input" {
+test "the keys that the menus used before do nothing" {
+    var h: Harness = .init(.{ .path = .kitty, .browser = true });
+    toTui(&h);
+    for ([_]u21{ 'e', 'o' }, [_]Effect{ .open_browser, .toggle_stats }) |c, before| {
+        try testing.expect(!has(h.key(press(c), 10), before));
+        _ = h.key(press(' '), 20);
+        try testing.expect(!has(h.key(press(c), 30), before));
+        if (h.m.view().menu != null) _ = h.key(named(.escape), 40);
+    }
+    _ = h.key(press(' '), 50);
+    _ = h.key(press('q'), 60);
+    try testing.expectEqual(0, h.key(press('e'), 70).len);
+    try testing.expectEqual(session_items.len, h.m.view().menu.?.len);
+
+    var empty: Harness = .init(.{ .path = .kitty, .browser = true });
+    empty.m.endSession();
+    try testing.expectEqual(0, empty.key(press('e'), 0).len);
+    _ = empty.key(press(' '), 1);
+    try testing.expectEqual(0, empty.key(press('e'), 2).len);
+    _ = empty.key(press('q'), 3);
+    try testing.expectEqual(0, empty.key(press('e'), 4).len);
+    try testing.expectEqual(quit_items.len, empty.m.view().menu.?.len);
+}
+
+test "menu variants: o only under the browser, i only with game input" {
     try testing.expect(!menuHas(&menu_items, .browser));
     try testing.expect(!menuHas(&menu_items_disabled, .browser));
     try testing.expect(menuHas(&menu_items_browser, .browser));
@@ -2182,19 +2206,19 @@ test "reset: a long game name is cut without splitting a character" {
     try testing.expect(std.mem.endsWith(u8, line, "? Unsaved progress is lost."));
 }
 
-test "browser: e opens it only with Config.browser, directly and from the menu" {
+test "browser: o opens it only with Config.browser, directly and from the menu" {
     var p: Harness = .init(.{ .path = .kitty });
     toTui(&p);
-    try testing.expectEqual(0, p.key(press('e'), 10).len);
+    try testing.expectEqual(0, p.key(press('o'), 10).len);
     _ = p.key(press(' '), 20);
-    try testing.expect(!has(p.key(press('e'), 30), .open_browser));
+    try testing.expect(!has(p.key(press('o'), 30), .open_browser));
 
     var h: Harness = .init(.{ .path = .kitty, .browser = true });
     toTui(&h);
-    try testing.expect(has(h.key(press('e'), 10), .open_browser));
+    try testing.expect(has(h.key(press('o'), 10), .open_browser));
     _ = h.key(press(' '), 20);
     try testing.expect(menuHas(h.m.view().menu.?, .browser));
-    try testing.expect(has(h.key(press('e'), 30), .open_browser));
+    try testing.expect(has(h.key(press('o'), 30), .open_browser));
     try testing.expect(h.m.view().menu == null);
 }
 
@@ -2293,7 +2317,7 @@ test "game mode menu: game keys press nothing; the Space release and repeats are
     try testing.expectEqual(0, h.key(kind(' ', .repeat), 20).len);
     try testing.expectEqual(0, h.key(kind(' ', .release), 30).len);
     try testing.expect(h.m.view().menu != null);
-    for ("djkh;g") |c| try testing.expectEqual(0, h.key(press(c), 40).len);
+    for ("jkh;g") |c| try testing.expectEqual(0, h.key(press(c), 40).len);
     try testing.expectEqual(0, h.key(kind('e', .repeat), 50).len);
     try testing.expect(!h.anyDown());
     try testing.expect(h.m.view().menu != null);
@@ -2357,10 +2381,10 @@ test "game mode menu: the mode key chord does nothing; Ctrl-C closes it for the 
     try testing.expect(hasQuit(h.key(ctrl('c'), 40)));
 }
 
-test "game mode menu: p, . and o act, close the menu and stay in game mode" {
+test "game mode menu: p, . and d act, close the menu and stay in game mode" {
     const cases = [_]struct { u21, Effect }{
         .{ 'p', .{ .engine = .pause } },
-        .{ 'o', .toggle_stats },
+        .{ 'd', .toggle_stats },
     };
     for ([_]Path{ .kitty, .legacy }) |path| {
         for (cases) |c| {
@@ -2427,12 +2451,12 @@ test "game mode menu: the quit menu and the reset prompt end in game mode with n
     try testing.expect(hasQuit(h.key(press('q'), 31)));
 }
 
-test "game mode menu over a browser game: e opens the browser and stays in game mode" {
+test "game mode menu over a browser game: o opens the browser and stays in game mode" {
     var h = openInGame(.kitty, true);
     const items = h.m.view().menu.?;
     try testing.expect(menuHas(items, .browser) and !menuHas(items, .game));
     try testing.expectEqual(menu_items_browser_disabled.len, items.len);
-    try testing.expect(has(h.key(press('e'), 20), .open_browser));
+    try testing.expect(has(h.key(press('o'), 20), .open_browser));
     const v = h.m.view();
     try testing.expect(v.menu == null);
     try testing.expectEqual(Mode.game, v.mode);
@@ -2853,8 +2877,8 @@ test "the empty screen: only what needs no game, and Ctrl-C twice" {
     h.m.endSession();
     try testing.expectEqual(null, h.m.view().notice);
     try testing.expect(h.m.view().empty and h.m.view().mode == .tui);
-    for ([_]keys.Event{ press('l'), press('i'), press('p'), press('.'), press('o'), press('+'), press('0'), press('c'), named(.enter), named(.escape), ctrl(']'), ctrl('s'), ctrl('l'), kind('.', .repeat) }) |e| try testing.expectEqual(0, h.key(e, 0).len);
-    try testing.expect(has(h.key(press('e'), 1), .open_browser));
+    for ([_]keys.Event{ press('l'), press('i'), press('p'), press('.'), press('d'), press('e'), press('+'), press('0'), press('c'), named(.enter), named(.escape), ctrl(']'), ctrl('s'), ctrl('l'), kind('.', .repeat) }) |e| try testing.expectEqual(0, h.key(e, 0).len);
+    try testing.expect(has(h.key(press('o'), 1), .open_browser));
     _ = h.key(press(' '), 2);
     try testing.expectEqual(empty_items.len, h.m.view().menu.?.len);
     try testing.expect(has(h.key(press('c'), 3), .open_controls));
@@ -2869,17 +2893,17 @@ test "the empty screen: only what needs no game, and Ctrl-C twice" {
     _ = h.key(press(' '), 9);
     _ = h.key(press('q'), 10);
     try testing.expectEqual(quit_items.len, h.m.view().menu.?.len);
-    try testing.expect(has(h.key(press('e'), 11), .open_sessions));
+    try testing.expect(has(h.key(press('s'), 11), .open_sessions));
     _ = h.key(press(' '), 12);
     _ = h.key(press('q'), 13);
     try testing.expect(hasQuit(h.key(press('q'), 14)));
 
     var none: Harness = .init(.{ .path = .kitty });
     none.m.endSession();
-    try testing.expectEqual(0, none.key(press('e'), 0).len);
+    try testing.expectEqual(0, none.key(press('o'), 0).len);
     _ = none.key(press(' '), 1);
     try testing.expect(!menuHas(none.m.view().menu.?, .browser) and menuHas(none.m.view().menu.?, .command));
-    try testing.expectEqual(0, none.key(press('e'), 2).len);
+    try testing.expectEqual(0, none.key(press('o'), 2).len);
 }
 
 test "the empty screen follows what the terminal says about its keyboard, without a box or a mode" {

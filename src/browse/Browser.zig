@@ -67,7 +67,7 @@ pub const Effect = union(enum) {
 
 pub const Effects = effects.Effects(Effect, 16);
 
-pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"e: explore sessions"};
+pub const quit_text = common.quit_prompt_text ++ [_][]const u8{"s: sessions"};
 
 pub const Action = enum {
     down,
@@ -707,7 +707,7 @@ fn boxKey(b: *Browser, e: keys.Event, out: *Effects) Allocator.Error!void {
         .quit => if (common.confirmsQuit(e)) {
             log.info("quit confirmed", .{});
             out.push(.quit);
-        } else if (!e.mods.chord() and e.produced() == 'e') {
+        } else if (!e.mods.chord() and e.produced() == 's') {
             b.closeBox(out);
             out.push(.open_sessions);
         } else {
@@ -1979,14 +1979,25 @@ test "quit: Space q asks; only Enter or q quits" {
     try testing.expect(has(try h.named(.enter), .quit));
 }
 
-test "quit: e in the quit prompt opens the session explorer" {
+test "quit: s in the quit prompt opens the session explorer" {
+    var h: Harness = .init();
+    defer h.deinit();
+    try h.start("/roms", &ten);
+    _ = try h.char(' ');
+    _ = try h.char('q');
+    const fx = try h.char('s');
+    try testing.expect(has(fx, .open_sessions) and !has(fx, .quit));
+    try testing.expect(h.b.boxView() == null);
+}
+
+test "quit: e in the quit prompt only cancels it" {
     var h: Harness = .init();
     defer h.deinit();
     try h.start("/roms", &ten);
     _ = try h.char(' ');
     _ = try h.char('q');
     const fx = try h.char('e');
-    try testing.expect(has(fx, .open_sessions) and !has(fx, .quit));
+    try testing.expect(!has(fx, .open_sessions) and !has(fx, .quit));
     try testing.expect(h.b.boxView() == null);
 }
 

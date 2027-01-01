@@ -108,7 +108,7 @@ test "palette: attach, detach and kill in bare remoo, also from the message view
     defer b.in.killAll();
     const id = try b.in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "bot" });
     var r = try b.run(&.{
-        .{ .bytes = line("messages"), .out = "e: explore ROMs" },
+        .{ .bytes = line("messages"), .out = "o: open ROM" },
         .{ .bytes = line("attach @bot"), .log = "messages opened" },
         .{ .bytes = overGame("detach"), .log = first_picture },
         .{ .bytes = line("attach @bot"), .out = "it keeps running" },
@@ -131,7 +131,7 @@ test "messages: a line copied right before the view closes still reaches the ter
     defer b.in.deinit();
     defer b.in.killAll();
     var r = try b.run(&.{
-        .{ .bytes = line("ls"), .out = "e: explore ROMs" },
+        .{ .bytes = line("ls"), .out = "o: open ROM" },
         .{ .bytes = line("messages"), .log = succeeded },
         .{ .bytes = comptime Keys.typed('y') ++ Keys.esc, .log = "messages opened" },
         .{ .bytes = ctrl_c, .log = "messages closed" },
@@ -172,12 +172,12 @@ test "palette: `attach` exits once an attach that outlived its session is cancel
     _ = try in.start(&.{ "--speed", "1", "--rom", rom, "--name", "stuck", "--option", testcore.hang_key ++ "=1" });
     var a: Attached = try .run(&in, &first, Attached.quiet_kitty, &.{
         .{ .bytes = comptime overGame("kill") ++ Keys.esc ++ overGame("attach @stuck"), .log = first_picture },
-        .{ .bytes = comptime Keys.esc ++ text("e"), .out = "killed at frame " },
+        .{ .bytes = comptime Keys.esc ++ text("o"), .out = "killed at frame " },
     });
     defer a.deinit();
     try a.expectEnd(0, "");
     try Attached.waitUntilUnlisted(&in, &first);
-    try testing.expect(std.mem.find(u8, a.r.out.items, "explore ROMs") == null);
+    try testing.expect(std.mem.find(u8, a.r.out.items, "open ROM") == null);
 }
 
 test "palette: kill is refused while others show the session, and works with --force" {
@@ -211,7 +211,7 @@ test "palette: a whole session from the prompt alone: spawn, attach, pause, step
     const spawn = try game.typeSpawn("--playable --speed 1 --name bot");
     defer testing.allocator.free(spawn);
     var r = try b.run(&.{
-        .{ .bytes = spawn, .out = "e: explore ROMs" },
+        .{ .bytes = spawn, .out = "o: open ROM" },
         .{ .bytes = line("attach @bot"), .log = succeeded ++ "started session " },
         .{ .bytes = overGame("pause"), .log = first_picture },
         .{ .bytes = overGame("step 5"), .log = succeeded ++ "paused at frame " },
@@ -247,7 +247,7 @@ test "palette: a session that isn't shown is driven with '@', from the empty scr
     watcher.statuses = true;
     try watcher.send("{\"id\":1,\"cmd\":\"join\"}\n");
     var r = try b.run(&.{
-        .{ .bytes = line("step 5"), .out = "e: explore ROMs" },
+        .{ .bytes = line("step 5"), .out = "o: open ROM" },
         .{ .bytes = Keys.esc, .out = "@<session>" },
         .{ .bytes = line("step @bot 5") },
         .{ .bytes = line("attach @shown"), .log = succeeded ++ "frame 5\n" },
@@ -315,7 +315,7 @@ test "palette: a session spawned after `remoo --saves.dir X` saves in X too" {
     const saves = try testing.allocator.printSentinel("{s}/my saves", .{Io.Dir.path.dirname(b.in.path).?}, 0);
     defer testing.allocator.free(saves);
     var r = try b.runWith(&.{ "--saves.dir", saves }, &.{
-        .{ .bytes = spawn, .out = "e: explore ROMs" },
+        .{ .bytes = spawn, .out = "o: open ROM" },
         .{ .bytes = line("save-state @bot one"), .log = succeeded ++ "started session " },
         .{ .bytes = ctrl_c, .log = succeeded ++ "saved frame " },
         .{ .bytes = ctrl_c, .out = quit_asked },
@@ -336,7 +336,7 @@ test "palette: a scale and a filter chosen on the empty screen or over a game la
     for ([_][]const u8{ "one", "two" }) |name| _ = try b.in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", name });
     const ignored = "; no effect: ASCII graphics\n";
     var r = try b.run(&.{
-        .{ .bytes = line("filter smooth"), .out = "e: explore ROMs" },
+        .{ .bytes = line("filter smooth"), .out = "o: open ROM" },
         .{ .bytes = line("attach @one"), .log = succeeded ++ "filter smooth\n" },
         .{ .bytes = overGame("scale 3"), .log = first_picture },
         .{ .bytes = overGame("attach @two"), .log = succeeded ++ "scale 3x" ++ ignored },
@@ -381,7 +381,7 @@ test "palette: quitting doesn't wait for a step under way, which goes on in a se
         var r = if (is_shown)
             try b.runWith(&.{ "attach", "bot" }, &([_]pty.Step{.{ .bytes = overGame("step 1000000"), .log = first_picture, .act = stepping.act() }} ++ quit))
         else
-            try b.run(&([_]pty.Step{.{ .bytes = line("step @bot 1000000"), .out = "e: explore ROMs", .act = stepping.act() }} ++ quit));
+            try b.run(&([_]pty.Step{.{ .bytes = line("step @bot 1000000"), .out = "o: open ROM", .act = stepping.act() }} ++ quit));
         defer r.deinit(testing.allocator);
         try r.expectExit(0);
         try pty.expectContains(r.log_text, ": step ");

@@ -918,7 +918,7 @@ test "without key releases, a gamepad found at the start plays at once, unless a
     const Case = struct { at_start: bool = true, key: ?u8 = null, in_tui: bool = false, want: proto.Mode };
     for ([_]Case{
         .{ .want = .game },
-        .{ .key = 'o', .want = .tui },
+        .{ .key = 'd', .want = .tui },
         .{ .at_start = false, .want = .tui },
         .{ .in_tui = true, .want = .tui },
     }) |c| {
@@ -1482,7 +1482,7 @@ test "the session explorer pauses the game while it is open; sessions appear and
     try f.until("mode", .game);
     f.panels.sessions.list.here = f.entries.entries[0].id;
     f.panels.sessions.lister.timeout = wait.default_timeout;
-    _ = try f.typed(" qe");
+    _ = try f.typed(" qs");
     try testing.expect(f.panels.sessions.isOpen() and f.panels.cover());
     try f.until("paused_by", .panel);
     try f.listed("this session", @as(usize, 1), thisMany);
@@ -1515,7 +1515,7 @@ test "the session explorer pauses the game while it is open; sessions appear and
     try f.settle();
     try f.until("paused", false);
 
-    _ = try f.typed(" qe");
+    _ = try f.typed(" qs");
     try f.until("paused_by", .panel);
     try testing.expectEqual(Leave.detach, (try f.typed("d")).leave.?);
     try f.until("paused", false);
@@ -1536,7 +1536,7 @@ test "p in the session explorer pauses the game shown and resumes it, which show
     f.panels.sessions.lister.timeout = wait.default_timeout;
     f.panels.sessions.lister.answer_timeout = wait.default_timeout;
     for ([_]bool{ true, false }) |want| {
-        _ = try f.typed(" qe");
+        _ = try f.typed(" qs");
         try f.listed("the session, in a menu", !want, stays);
         _ = try f.typed("p");
         try f.listed("the pause to change", want, stays);
@@ -1558,7 +1558,7 @@ test "the session explorer over a run that is only watched doesn't pause it, and
     try testing.expect(f.p.modes.watching);
     try Instances.waitForNextSecond();
     _ = try f.in.start(&.{ "--rom", rom, "--speed", "1", "--option", testcore.hang_key ++ "=1" });
-    _ = try f.typed(" qe");
+    _ = try f.typed(" qs");
     const one_stuck = struct {
         fn ok(_: void, items: []const client.Listed) bool {
             return items.len == 2 and items[0].state == .info and items[1].state == .unresponsive;

@@ -12,7 +12,7 @@ const testcore = @import("testcore_spec");
 const Step = pty.Step;
 const read_done = "info(app): read ";
 const new_game = "info(input): new game: tui mode";
-const open_browser: Step = .{ .bytes = "e", .out = "e: explore ROMs" };
+const open_browser: Step = .{ .bytes = "o", .out = "o: open ROM" };
 const expectContains = pty.expectContains;
 
 const Tree = struct {
@@ -251,7 +251,7 @@ test "browser: without key releases, a game starts in game mode when a gamepad i
 
     var r = try t.runWithCore(gpa, &.{
         .{ .bytes = "", .out = "TUI  GAMEPAD ONLY" },
-        .{ .bytes = "e" },
+        .{ .bytes = "o" },
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
         .{ .bytes = " ", .out = "GAME  GAMEPAD ONLY" },
@@ -310,9 +310,9 @@ test "browser: launches, returns with e, resumes with i, switches games, resets;
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
-        .{ .bytes = "e", .log = new_game },
+        .{ .bytes = "o", .log = new_game },
         .{ .bytes = "i", .log = read_done },
-        .{ .bytes = "e", .log = "info(app): back to the game, running" },
+        .{ .bytes = "o", .log = "info(app): back to the game, running" },
         .{ .bytes = "k", .log = read_done },
         .{ .bytes = "l", .log = "debug(app): input: \"k\"" },
         .{ .bytes = "\r", .log = read_done },
@@ -414,17 +414,17 @@ test "browser: a game is an instance while it is loaded; kill unloads it and lea
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
         .{ .bytes = "", .log = new_game, .act = act(&t, killShown) },
-        .{ .bytes = "e", .log = ending },
+        .{ .bytes = "o", .log = ending },
         .{ .bytes = "", .log = read_done, .act = act(&t, noGame) },
         .{ .bytes = "\r" },
-        .{ .bytes = "e", .log = new_game },
+        .{ .bytes = "o", .log = new_game },
         .{ .bytes = "", .log = read_done, .act = act(&t, killCovered) },
         .{ .bytes = "\r", .log = ending },
         .{ .bytes = " ", .log = new_game },
         .{ .bytes = "c", .log = "info(input): menu opened" },
         .{ .bytes = "", .log = "info(controls): controls opened from tui_mode", .act = act(&t, killCovered) },
         .{ .bytes = " ", .log = ending },
-        .{ .bytes = "e", .log = "info(controls): controls closed: back to " },
+        .{ .bytes = "o", .log = "info(controls): controls closed: back to " },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "q", .log = "info(browse): menu opened" },
         .{ .bytes = "\r", .log = "info(browse): box: quit" },
@@ -468,7 +468,7 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
         .{ .bytes = " ", .log = "info(saves): load resume: loaded states/nes/mario/resume.state (" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "x", .log = "info(input): quit menu opened" },
-        .{ .bytes = "e", .out = "Ended mario" },
+        .{ .bytes = "o", .out = "Ended mario" },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "q", .log = "info(browse): menu opened" },
         .{ .bytes = "\r", .log = "info(browse): box: quit" },
@@ -504,7 +504,7 @@ test "browser: its own leader menu has no save or load items; quitting from it s
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
-        .{ .bytes = "e", .log = new_game },
+        .{ .bytes = "o", .log = new_game },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "sl", .log = "info(browse): menu opened" },
         .{ .bytes = "q", .log = "debug(app): input: \"sl\"" },
@@ -568,7 +568,7 @@ test "empty screen: help, the browser closed again with Esc, controls, and both 
     defer t.deinit(gpa);
 
     var r = try t.run(gpa, &.{
-        .{ .bytes = "?", .out = "e: explore ROMs" },
+        .{ .bytes = "?", .out = "o: open ROM" },
         .{ .bytes = "x", .out = "quit (twice)" },
         open_browser,
         .{ .bytes = "\x1b", .log = read_done },
@@ -584,7 +584,7 @@ test "empty screen: help, the browser closed again with Esc, controls, and both 
     try testing.expect(std.mem.find(u8, r.log_text, "_menu opened") == null);
 
     var again = try t.run(gpa, &.{
-        .{ .bytes = " ", .out = "e: explore ROMs" },
+        .{ .bytes = " ", .out = "o: open ROM" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "q", .log = "info(input): quit menu opened" },
     });
@@ -606,7 +606,7 @@ test "empty screen: after a detach the session keeps running and another game ca
         .{ .bytes = " ", .log = "info(client): first picture" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "d", .log = "info(input): quit menu opened" },
-        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "o", .out = "; it keeps running" },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
         .{ .bytes = " ", .log = "info(client): first picture" },
@@ -666,7 +666,7 @@ test "session explorer: two games started, switched, detached, attached again an
     const opened = "info(browse): session explorer opened";
     const menu: [2]Step = .{
         .{ .bytes = "q", .log = "info(input): menu opened" },
-        .{ .bytes = "e", .log = "info(input): quit menu opened" },
+        .{ .bytes = "s", .log = "info(input): quit menu opened" },
     };
 
     var r = try t.runWithCore(gpa, &([_]Step{
@@ -677,16 +677,16 @@ test "session explorer: two games started, switched, detached, attached again an
     } ++ menu ++ [_]Step{
         .{ .bytes = "d", .log = opened, .out = "here" },
         .{ .bytes = "\x1b", .out = "; it keeps running" },
-        .{ .bytes = "e", .log = "info(browse): session explorer closed", .act = act(&t, nextSecond) },
+        .{ .bytes = "o", .log = "info(browse): session explorer closed", .act = act(&t, nextSecond) },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
         .{ .bytes = " ", .log = picture },
     } ++ menu ++ [_]Step{
         .{ .bytes = "ga", .log = opened, .out = "here" },
-        .{ .bytes = "e", .log = picture },
+        .{ .bytes = "o", .log = picture },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "q", .log = "info(browse): menu opened" },
-        .{ .bytes = "e", .log = "info(browse): box: quit" },
+        .{ .bytes = "s", .log = "info(browse): box: quit" },
         .{ .bytes = "Ga", .log = opened, .out = "here" },
         .{ .bytes = " ", .log = picture },
     } ++ menu ++ [_]Step{
@@ -724,7 +724,7 @@ test "browser: a ROM with running sessions asks: cancel, attach, start another, 
         .{ .bytes = "d", .log = "info(input): quit menu opened" },
     };
     const again: [2]Step = .{
-        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "o", .out = "; it keeps running" },
         .{ .bytes = "\r", .log = read_done },
     };
 
@@ -741,10 +741,10 @@ test "browser: a ROM with running sessions asks: cancel, attach, start another, 
         .{ .bytes = "", .out = "Autosave off: this game has another session", .act = act(&t, nextSecond) },
         .{ .bytes = " " },
     } ++ detach[1..].* ++ [_]Step{
-        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "o", .out = "; it keeps running" },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
-        .{ .bytes = "e", .log = picture },
+        .{ .bytes = "o", .log = picture },
         .{ .bytes = "k", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"k\"" },
         .{ .bytes = "\r", .log = "info(browse): box: switch_game" },

@@ -171,7 +171,7 @@ test "only the status line, with the keys; drawn again only when something chang
     try testing.expect(try s.drawn());
     var buf: [512]u8 = undefined;
     for (1..24) |row| try testing.expectEqualStrings("", std.mem.trim(u8, s.screen.line(&buf, @intCast(row)), " "));
-    try testing.expect(std.mem.find(u8, s.screen.line(&buf, 24), "e: explore ROMs  ?: help  Space: menu") != null);
+    try testing.expect(std.mem.find(u8, s.screen.line(&buf, 24), "o: open ROM  ?: help  Space: menu") != null);
     try testing.expect(!try s.drawn());
     s.m.showNotice("Ended mario", 0);
     try testing.expect(try s.drawn());
@@ -184,17 +184,17 @@ test "the menu, and help that names every key" {
     var s: Shown = .init(80, 24);
     defer s.e.deinit();
     try testing.expect(try s.key(' '));
-    try testing.expect(s.has("e  explore ROMs") and s.has(":  command") and s.has("q  quit"));
+    try testing.expect(s.has("o  open ROM") and s.has(":  command") and s.has("q  quit"));
     try testing.expect(try s.key('?'));
-    for ([_][]const u8{ "e        explore ROMs", "Space c  controls", "Space    menu", "Ctrl-C   quit (twice)" }) |want| try testing.expect(s.has(want));
+    for ([_][]const u8{ "o        open ROM", "Space c  controls", "Space    menu", "Ctrl-C   quit (twice)" }) |want| try testing.expect(s.has(want));
     try testing.expect(try s.key('x'));
     try testing.expect(!s.has("Space c"));
 
     s.e.cfg.browser = false;
     try testing.expect(try s.drawn());
-    try testing.expect(s.has("?: help  Space: menu") and !s.has("explore ROMs"));
+    try testing.expect(s.has("?: help  Space: menu") and !s.has("open ROM"));
     try testing.expect(try s.key('?'));
-    try testing.expect(s.has("Space c  controls") and !s.has("explore ROMs"));
+    try testing.expect(s.has("Space c  controls") and !s.has("open ROM"));
 }
 
 test "the prompt lies over it, or on the status line of a small window" {
@@ -207,12 +207,12 @@ test "the prompt lies over it, or on the status line of a small window" {
     var v = s.m.view();
     v.palette = &p;
     try s.screen.feed((try s.e.draw(v)).?);
-    try testing.expect(s.has("spawn  ") and s.has("│ :spa ") and s.has("e: explore ROMs"));
+    try testing.expect(s.has("spawn  ") and s.has("│ :spa ") and s.has("o: open ROM"));
     try testing.expectEqual(null, try s.e.draw(v));
     s.e.resize(.{ .cols = 60, .rows = 3, .px_w = 0, .px_h = 0 });
     s.screen = .init(60, 3);
     try s.screen.feed((try s.e.draw(v)).?);
-    try testing.expect(s.has(" :spa ") and !s.has("explore ROMs"));
+    try testing.expect(s.has(" :spa ") and !s.has("open ROM"));
     for ([_][2]u16{ .{ 60, 1 }, .{ 1, 1 }, .{ 0, 0 } }) |size| {
         s.e.resize(.{ .cols = size[0], .rows = size[1], .px_w = 0, .px_h = 0 });
         _ = try s.e.draw(v);
@@ -223,7 +223,7 @@ test "windows too small for a box, or for anything" {
     var s: Shown = .init(60, 3);
     defer s.e.deinit();
     try testing.expect(try s.key('?'));
-    try testing.expect(s.has("Help needs a bigger window") or s.has("explore ROMs"));
+    try testing.expect(s.has("Help needs a bigger window") or s.has("open ROM"));
     for ([_][2]u16{ .{ 60, 1 }, .{ 1, 1 }, .{ 0, 0 } }) |size| {
         s.e.resize(.{ .cols = size[0], .rows = size[1], .px_w = 0, .px_h = 0 });
         _ = try s.e.draw(s.m.view());

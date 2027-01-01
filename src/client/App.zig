@@ -1425,7 +1425,7 @@ test "attach: a paused session shows its picture, and closing the client leaves 
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{
         .{ .bytes = "\x1b[32u", .log = first_picture ++ "5, " },
         .{ .bytes = "\x1b[113u", .out = "quit / sessions" },
-        .{ .bytes = "\x1b[100u", .out = "detach: it keeps running" },
+        .{ .bytes = "\x1b[100u", .out = "end the session" },
     });
     defer a.deinit();
     try a.expectEnd(0, "it keeps running");
@@ -1856,7 +1856,7 @@ test "attach: another session from the session explorer; the first runs on, and 
     const first = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "first" });
     try Instances.waitForNextSecond();
     const second = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "second" });
-    var a: Attached = try .run(&in, &first, quiet_kitty, &(sessionMenuThen(Keys.typed('e')) ++ [_]pty.Step{
+    var a: Attached = try .run(&in, &first, quiet_kitty, &(sessionMenuThen(Keys.typed('s')) ++ [_]pty.Step{
         .{ .bytes = comptime Keys.typed('G') ++ Keys.typed('a'), .out = "second" },
         .{ .bytes = Keys.space, .log = first_picture },
         .{ .bytes = Keys.typed('q'), .out = menu_shown },

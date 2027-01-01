@@ -501,7 +501,7 @@ test "boxes: menu, quit, an error with an escaped name, and help that scrolls" {
     try h.key(.char('q'));
     try h.render();
     try testing.expect(h.lineHas(5, "Quit? Enter or q to confirm"));
-    try testing.expect(h.lineHas(6, "e: explore sessions"));
+    try testing.expect(h.lineHas(6, "s: sessions"));
     try h.key(.char('x'));
 
     try h.b.showError(&.{ "Launch failed", "cannot load a\x1bb.gb" }, &h.out);
