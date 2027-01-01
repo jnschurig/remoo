@@ -286,7 +286,7 @@ test "browser: an on-screen keyboard, which sends plain characters in the kitty 
         .{ .bytes = " ", .log = "info(input): reset cancelled" },
         .{ .bytes = ":", .log = "info(input): menu opened" },
         .{ .bytes = "messages" ++ enter, .log = "command prompt opened" },
-        .{ .bytes = " ", .out = "releases not reported" },
+        .{ .bytes = " ", .out = "No game keys" },
         .{ .bytes = " ", .out = "NO GAME KEYS" },
         .{ .bytes = "c", .log = "info(input): menu opened" },
         .{ .bytes = " ", .log = "info(controls): controls opened from tui_mode" },

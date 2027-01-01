@@ -393,11 +393,6 @@ const Harness = struct {
         return std.mem.find(u8, h.line(row), needle) != null;
     }
 
-    fn rowOf(h: *Harness, needle: []const u8) ?u32 {
-        for (1..h.term.rows + 1) |r| if (h.lineHas(@intCast(r), needle)) return @intCast(r);
-        return null;
-    }
-
     fn rowSelected(h: *const Harness, row: u32, from: u32, to: u32) bool {
         for (from..to + 1) |c| if (!h.term.at(row, @intCast(c)).bg) return false;
         return true;
@@ -534,17 +529,16 @@ test "the prompt box: the question, a refusal under it, and the move question" {
     h.openAt(.snes);
     h.named(.enter);
     try h.render();
-    try testing.expect(h.lineHas(h.rowOf("Press a key or gamepad button").? + 1, "for controller 1 Up · Esc cancels"));
+    try h.term.expectReads("Press a key or gamepad button for controller 1 Up · Esc cancels");
 
     h.char(' ');
     try h.render();
-    const refusal = h.rowOf("Space key reserved as leader").?;
-    try testing.expect(h.lineHas(refusal - 1, "for controller 1 Up"));
+    try h.term.expectReads("for controller 1 Up · Esc cancels Space key reserved as leader");
     try testing.expect(!h.lineHas(16, "reserved as"));
 
     h.char('k');
     try h.render();
-    try testing.expect(h.lineHas(h.rowOf("\"k\" is controller 1 B.").? + 1, "Enter: move it here · Esc: cancel"));
+    try h.term.expectReads("\"k\" is controller 1 B. Enter: move it here · Esc: cancel");
 }
 
 test "confirmation, error and help boxes; a message on the status line" {
@@ -553,17 +547,15 @@ test "confirmation, error and help boxes; a message on the status line" {
     h.openAt(.snes);
     h.char('R');
     try h.render();
-    const q = h.rowOf("Reset SNES to defaults?").?;
-    try testing.expect(h.lineHas(q + 1, common.confirm_hint));
+    try h.term.expectReads("Reset SNES to defaults? " ++ common.confirm_hint);
     h.named(.enter);
     try h.render();
-    try testing.expectEqual(null, h.rowOf("Reset SNES"));
+    try testing.expect(!h.term.reads("Reset SNES"));
 
     h.ctl.out.clear();
     h.ctl.screen.showError(&.{ "could not save controls.lua: AccessDenied", "kept until remoo quits" }, &h.ctl.out);
     try h.render();
-    const e = h.rowOf("could not save controls.lua: AccessDenied").?;
-    try testing.expect(h.lineHas(e + 1, "kept until remoo quits"));
+    try h.term.expectReads("could not save controls.lua: AccessDenied kept until remoo quits");
     h.char('x');
 
     h.char('?');
@@ -718,6 +710,5 @@ test "every key and gamepad label is readable in 40 columns" {
     h.named(.enter);
     _ = h.ctl.pad(.r3);
     try h.render();
-    const row = h.rowOf("R3 reserved as Normal speed (Global)").?;
-    try testing.expect(h.lineHas(row - 1, "for controller 1 Left"));
+    try h.term.expectReads("for controller 1 Left · Esc cancels R3 reserved as Normal speed (Global)");
 }

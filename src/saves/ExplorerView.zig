@@ -244,11 +244,6 @@ const Harness = struct {
         return std.mem.find(u8, h.line(row), needle) != null;
     }
 
-    fn rowOf(h: *Harness, needle: []const u8) ?u32 {
-        for (1..h.term.rows + 1) |r| if (h.lineHas(@intCast(r), needle)) return @intCast(r);
-        return null;
-    }
-
     fn rowSelected(h: *const Harness, row: u32, from: u32, to: u32) bool {
         for (from..to + 1) |c| if (!h.term.at(row, @intCast(c)).bg) return false;
         return true;
@@ -357,14 +352,13 @@ test "confirmation and help boxes; a notice on the status line" {
     try h.open(.load, &.{ "boss", "alpha" }, false);
     try h.char('d');
     try h.render();
-    const q = h.rowOf("Delete 'boss'?").?;
-    try testing.expect(h.lineHas(q + 1, common.confirm_hint));
+    try h.term.expectReads("Delete 'boss'? " ++ common.confirm_hint);
     try h.char('x');
 
     try h.char('?');
     try h.render();
-    try testing.expect(h.rowOf("Named states") != null);
-    try testing.expect(h.rowOf(panel.more_below) != null);
+    try h.term.expectReads("Named states");
+    try h.term.expectReads(panel.more_below);
     try h.named(.escape);
 
     h.view.notice = "Quick saved";

@@ -138,10 +138,8 @@ const Harness = struct {
         return std.mem.trimEnd(u8, h.term.line(&h.line_buf, r), " ");
     }
 
-    fn expectSomewhere(h: *Harness, needle: []const u8) !void {
-        for (1..h.term.rows + 1) |r| if (std.mem.find(u8, h.row(@intCast(r)), needle) != null) return;
-        std.debug.print("not on the screen: {s}\n", .{needle});
-        return error.TestExpectedText;
+    fn expectSomewhere(h: *const Harness, needle: []const u8) !void {
+        try h.term.expectReads(needle);
     }
 };
 

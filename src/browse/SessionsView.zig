@@ -241,9 +241,8 @@ const Harness = struct {
         try testing.expectEqualStrings(want, std.mem.trimEnd(u8, h.screen.line(&h.line_buf, at), " "));
     }
 
-    fn has(h: *Harness, want: []const u8) bool {
-        for (1..h.screen.rows + 1) |r| if (std.mem.find(u8, h.screen.line(&h.line_buf, @intCast(r)), want) != null) return true;
-        return false;
+    fn has(h: *const Harness, want: []const u8) bool {
+        return h.screen.reads(want);
     }
 };
 
