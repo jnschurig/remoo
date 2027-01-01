@@ -60,7 +60,7 @@ pub fn exportFailedReason(err: ExportError) []const u8 {
         error.NoSram => no_sram_text,
         error.Exists => "it exists already",
         error.IsDirectory => "it is a directory",
-        error.NoDirectory => "its directory can't be opened",
+        error.NoDirectory => "directory unreadable",
     };
 }
 
@@ -70,7 +70,7 @@ pub fn importFailedReason(err: ImportError) []const u8 {
     return switch (err) {
         error.OutOfMemory => "out of memory",
         error.NoSram => no_sram_text,
-        error.NoFile => "there is no such file",
+        error.NoFile => "file not found",
         error.EmptyFile => "the file is empty",
         error.TooBig => std.fmt.comptimePrint("over {d} MiB: not an SRAM file", .{Sram.max_file >> 20}),
         error.ReadFailed => "unreadable",
@@ -290,7 +290,7 @@ pub fn writeSram(gs: *GameSaves) void {
     const sr = if (s.sram) |*x| x else return;
     _ = sr.writeIfChanged(&s.writer) catch |err| {
         log.warn("saves: could not queue the SRAM write: {t}", .{err});
-        gs.notices.say(.err, "Couldn't save SRAM ({t})", .{err});
+        gs.notices.say(.err, "SRAM not saved ({t})", .{err});
     };
 }
 
@@ -331,8 +331,8 @@ fn takeIn(gs: *GameSaves, s: *Saving) void {
                 }
                 if (r.tag.kind == .state and r.written()) gs.savedByHand(s);
             },
-            .sram => if (r.err) |err| gs.notices.say(.err, "Couldn't save SRAM ({t}); retrying", .{err}),
-            .sram_bak => if (r.err) |err| gs.notices.say(.warning, "Couldn't keep the old SRAM as .srm.bak ({t})", .{err}),
+            .sram => if (r.err) |err| gs.notices.say(.err, "SRAM not saved ({t}), retrying", .{err}),
+            .sram_bak => if (r.err) |err| gs.notices.say(.warning, "Old SRAM not kept as .srm.bak ({t})", .{err}),
             .sram_by_hand, .sram_export => {
                 gs.exported(&r);
                 if (r.written()) gs.savedByHand(s);
@@ -431,17 +431,17 @@ pub fn loadStartState(gs: *GameSaves, st: StartState, diag: *host.Diagnostic) er
     gs.notices.say(.info, "{s}", .{States.loadedText(&nb, st.arg, &l)});
 }
 
-fn statesOrNotice(gs: *GameSaves, verb: []const u8) ?*States {
+fn statesOrNotice(gs: *GameSaves) ?*States {
     if (gs.saving) |*s| if (s.states) |*st| return st;
-    gs.sayNowhere(verb, error.SavingOff);
+    gs.sayNowhere(error.SavingOff);
     return null;
 }
 
-pub fn sayNowhere(gs: *GameSaves, verb: []const u8, err: error{ NoSaveDir, SavingOff }) void {
-    switch (err) {
-        error.NoSaveDir => gs.notices.sayResult(.err, "Can't {s}: this run has no save directory", .{verb}),
-        error.SavingOff => gs.notices.sayResult(.err, "Saving disabled", .{}),
-    }
+pub fn sayNowhere(gs: *GameSaves, err: error{ NoSaveDir, SavingOff }) void {
+    gs.notices.sayResult(.err, "{s}", .{switch (err) {
+        error.NoSaveDir => "No save directory",
+        error.SavingOff => "Saving disabled",
+    }});
 }
 
 pub fn save(gs: *GameSaves, which: layout.Which) void {
@@ -449,9 +449,9 @@ pub fn save(gs: *GameSaves, which: layout.Which) void {
 }
 
 pub fn saveTo(gs: *GameSaves, target: layout.StateArg, token: ?Token) SaveError!void {
-    const st = gs.statesOrNotice("save") orelse return error.SavingOff;
+    const st = gs.statesOrNotice() orelse return error.SavingOff;
     if (target == .which and st.root == null) {
-        gs.sayNowhere("save", error.NoSaveDir);
+        gs.sayNowhere(error.NoSaveDir);
         return error.NoSaveDir;
     }
     try gs.makeRoomForResult();
@@ -553,7 +553,7 @@ fn exported(gs: *GameSaves, r: *const Writer.Result) void {
     if (e.token) |t| gs.results.appendAssumeCapacity(.{ .token = t, .err = r.err });
     const name = e.name.message();
     if (r.err) |err| {
-        gs.notices.sayResult(.err, "Couldn't export SRAM to {s} ({t})", .{ name, err });
+        gs.notices.sayResult(.err, "SRAM not exported: {s} ({t})", .{ name, err });
     } else if (e.own) {
         gs.notices.sayResult(.info, "Saved SRAM", .{});
     } else gs.notices.sayResult(.info, "Exported SRAM to {s}", .{name});
@@ -619,11 +619,11 @@ pub fn load(gs: *GameSaves, which: layout.Which, engine: *Engine) void {
 }
 
 pub fn loadFrom(gs: *GameSaves, target: layout.StateArg, engine: *Engine) LoadError!void {
-    const st = gs.statesOrNotice("load") orelse return error.SavingOff;
+    const st = gs.statesOrNotice() orelse return error.SavingOff;
     var nb: States.Notice = undefined;
     var l = gs.readState(st, target) catch |err| {
         switch (err) {
-            error.NoSaveDir => |e| gs.sayNowhere("load", e),
+            error.NoSaveDir => |e| gs.sayNowhere(e),
             else => |e| gs.notices.sayResult(if (e == error.Empty) .warning else .err, "{s}", .{States.loadFailedText(&nb, target, e)}),
         }
         return err;
@@ -847,7 +847,7 @@ test "a failed SRAM write shows a notice and is retried at the next check" {
     try h.tmp.dir.deleteTree(testing.io, "d/saves/other");
     try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "d/saves/other", .data = "" });
     h.turn(h.gs.nextCheck().?);
-    try testing.expectStringStartsWith(h.said().?, "Couldn't save SRAM");
+    try testing.expectStringStartsWith(h.said().?, "SRAM not saved");
     try h.tmp.dir.deleteFile(testing.io, "d/saves/other");
     h.turn(h.gs.nextCheck().?);
     try testing.expectEqual(1, (try h.sramOnDisk()).?);

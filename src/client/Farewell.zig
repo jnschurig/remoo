@@ -58,7 +58,7 @@ pub fn nextDeadline(f: *const Farewell) ?i96 {
 }
 
 pub fn text(f: *const Farewell) []const u8 {
-    if (f.stopped) return "The session doesn't answer; stopping it…";
+    if (f.stopped) return "Session unresponsive, stopping…";
     return if (f.answered) "Saving… (Ctrl-C: don't wait)" else "Waiting for the session… (Ctrl-C: don't wait)";
 }
 
@@ -86,6 +86,6 @@ test "one without an answer is stopped once its patience is over, and says so" {
     try testing.expectEqual(.stop, f.due(patience_ns + retry_ns));
     f.stop();
     try testing.expectEqual(.show, f.due(patience_ns + retry_ns));
-    try testing.expect(std.mem.find(u8, f.text(), "stopping it") != null);
+    try testing.expect(std.mem.find(u8, f.text(), "stopping") != null);
     try testing.expectEqual(null, f.nextDeadline());
 }

@@ -538,9 +538,9 @@ test "the prompt box: the question, a refusal under it, and the move question" {
 
     h.char(' ');
     try h.render();
-    const refusal = h.rowOf("Space can't be bound: it is the leader").?;
+    const refusal = h.rowOf("Space key reserved as leader").?;
     try testing.expect(h.lineHas(refusal - 1, "for controller 1 Up"));
-    try testing.expect(!h.lineHas(16, "can't be bound"));
+    try testing.expect(!h.lineHas(16, "reserved as"));
 
     h.char('k');
     try h.render();
@@ -718,7 +718,6 @@ test "every key and gamepad label is readable in 40 columns" {
     h.named(.enter);
     _ = h.ctl.pad(.r3);
     try h.render();
-    const row = h.rowOf("R3 can't be bound").?;
+    const row = h.rowOf("R3 reserved as Normal speed (Global)").?;
     try testing.expect(h.lineHas(row - 1, "for controller 1 Left"));
-    try testing.expect(h.lineHas(row + 1, "Normal speed"));
 }

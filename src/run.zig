@@ -515,7 +515,7 @@ test "run --state: a missing or refused state fails with the reason" {
     var cap: Captured = .{};
     for ([_]struct { []const u8, []const u8 }{
         .{ "other.state", "other.state: wrong ROM" },
-        .{ "gone.state", "gone.state: not found" },
+        .{ "gone.state", "gone.state: file not found" },
     }) |c| {
         const file = try std.Io.Dir.path.join(testing.allocator, &.{ dir, c[0] });
         defer testing.allocator.free(file);

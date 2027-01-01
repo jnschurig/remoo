@@ -132,7 +132,7 @@ pub fn setListing(s: *Sessions, listing: client.Listing, out: *Effects) void {
     s.cursor.clamp(s.items().len);
     if (s.overlay) |o| if (o == .confirm and s.indexOf(o.confirm.id) == null) {
         s.overlay = null;
-        s.msg.set("That session has ended", .{});
+        s.msg.set("Session ended", .{});
     };
     out.push(.redraw);
 }
@@ -157,7 +157,7 @@ pub fn ended(s: *Sessions, e: Lister.Ended, out: *Effects) ?News {
             return null;
         },
         .refused => |why| {
-            s.news.set("Can't end {s}: {s}", .{ e.id, why.message() });
+            s.news.set("{s}: not ended, {s}", .{ e.id, why.message() });
             return .{ .level = .err, .text = s.news.message() };
         },
         .no_answer => {
@@ -172,11 +172,11 @@ pub fn toggled(s: *Sessions, t: Lister.Toggled, out: *Effects) ?News {
     switch (t.outcome) {
         .paused, .resumed => return null,
         .gone => {
-            s.news.set("That session has ended", .{});
+            s.news.set("Session ended", .{});
             return .{ .level = .info, .text = s.news.message() };
         },
         .refused => |why| {
-            s.news.set("Can't pause or resume {s}: {s}", .{ t.id, why.message() });
+            s.news.set("{s}: pause failed, {s}", .{ t.id, why.message() });
             return .{ .level = .err, .text = s.news.message() };
         },
         .no_answer => {
@@ -583,7 +583,7 @@ test "what became of an end: asked again when someone shows it by now; a session
     try h.expectConfirm("End mario (session aaaaaa)?|Clients: 1");
     try h.list(&.{.{ .id = "bbbbbb" }});
     try testing.expectEqual(null, h.s.overlay);
-    try h.expectMessage("That session has ended");
+    try h.expectMessage("Session ended");
     h.out.clear();
     try testing.expectEqual(null, h.s.ended(.{ .id = "aaaaaa".*, .outcome = .{ .in_use = 1 } }, &h.out));
     try testing.expectEqual(null, h.s.overlay);

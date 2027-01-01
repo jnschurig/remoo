@@ -549,8 +549,8 @@ const Run = struct {
     fn connect(r: *Run) !client.Conn {
         const what = Which{ .meta = r.meta };
         return client.Conn.open(r.arena, r.meta, timeout) catch |err| switch (err) {
-            error.WrongProtocol => r.fail("instance {f} (remoo {f}) speaks protocol {d}; this remoo speaks {d}", .{ what, text.escaped(r.meta.remoo), r.meta.protocol, proto.version }),
-            error.Busy => r.fail("instance {f} has as many clients as it takes", .{what}),
+            error.WrongProtocol => r.fail("instance {f}: unavailable, remoo {f}", .{ what, text.escaped(r.meta.remoo) }),
+            error.Busy => r.fail("instance {f}: unavailable, full", .{what}),
             else => r.lost(err),
         };
     }
@@ -665,10 +665,10 @@ const Run = struct {
         const what = Which{ .meta = r.meta };
         return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
-            error.Timeout => r.fail("instance {f} didn't answer within {d} s", .{ what, timeout_s }),
+            error.Timeout => r.fail("instance {f}: unresponsive", .{what}),
             error.Disconnected, error.ConnectionRefused, error.FileNotFound => r.fail("instance {f} has ended, or closed the connection", .{what}),
-            error.BadMessage => r.fail("instance {f} sent something that isn't the protocol", .{what}),
-            else => r.fail("can't reach instance {f}: {s}", .{ what, reason.of(err) }),
+            error.BadMessage => r.fail("instance {f}: unavailable, bad reply", .{what}),
+            else => r.fail("instance {f}: unavailable, {s}", .{ what, reason.of(err) }),
         };
     }
 
@@ -1320,7 +1320,7 @@ test "commands: states, reset, and SRAM out and in" {
         defer deleted.deinit();
         try testing.expectStringStartsWith(deleted.stdout, "deleted, and kept as .bak: ");
     }
-    try in.expectRun(&.{ "delete-state", "bot", "boss" }, 1, "", "boss.state: not found\n");
+    try in.expectRun(&.{ "delete-state", "bot", "boss" }, 1, "", "boss.state: file not found\n");
 
     const exported = try testing.allocator.print("exported SRAM of frame 5: {s}\n", .{file});
     defer testing.allocator.free(exported);

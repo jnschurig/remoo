@@ -278,7 +278,7 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
         const name = if (p.states.selected()) |s| s.name else "";
         switch (reply.result) {
             .ok => try p.messages.sayResult(.info, "Deleted '{s}'", .{name}),
-            .failed => |f| try p.messages.sayResult(.err, "Couldn't delete '{s}' ({s})", .{ name, f.message }),
+            .failed => |f| try p.messages.sayResult(.err, "'{s}': not deleted ({s})", .{ name, f.message }),
         }
         return .{};
     }

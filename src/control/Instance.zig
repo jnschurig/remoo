@@ -695,7 +695,7 @@ fn step(i: *Instance, from: Server.Ref, n: u64) Server.Answer {
 fn saveState(i: *Instance, arena: Allocator, from: Server.Ref, target: layout.StateArg) Allocator.Error!Server.Answer {
     const file = i.saves.statePath(arena, target) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        error.NoSaveDir, error.SavingOff => |e| i.nowhere("save", e),
+        error.NoSaveDir, error.SavingOff => |e| i.nowhere(e),
     };
     const shown_path = try utf8(i.gpa, file);
     var kept = false;
@@ -794,7 +794,7 @@ fn importSram(i: *Instance, arena: Allocator, path: []const u8) Allocator.Error!
 fn loadState(i: *Instance, arena: Allocator, target: layout.StateArg) Allocator.Error!Server.Answer {
     const file = i.saves.statePath(arena, target) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        error.NoSaveDir, error.SavingOff => |e| i.nowhere("load", e),
+        error.NoSaveDir, error.SavingOff => |e| i.nowhere(e),
     };
     const shown_path = try utf8(arena, file);
     i.saves.loadFrom(target, i.engine) catch |err| return switch (err) {
@@ -806,8 +806,8 @@ fn loadState(i: *Instance, arena: Allocator, target: layout.StateArg) Allocator.
     return .{ .ok = .{ .load_state = .{ .path = shown_path, .frame = i.engine.frame_number } } };
 }
 
-fn nowhere(i: *Instance, verb: []const u8, err: error{ NoSaveDir, SavingOff }) Server.Answer {
-    i.saves.sayNowhere(verb, err);
+fn nowhere(i: *Instance, err: error{ NoSaveDir, SavingOff }) Server.Answer {
+    i.saves.sayNowhere(err);
     return nowhereAnswer(err);
 }
 
@@ -2095,10 +2095,10 @@ test "states that can't be saved or loaded" {
         defer f.deinit();
         var c = try f.client();
         defer c.close();
-        try f.askf(&c, "{{\"id\":1,\"cmd\":\"load_state\",\"slot\":\"quick\"}}", .{}, "quick.state: not found\"");
+        try f.askf(&c, "{{\"id\":1,\"cmd\":\"load_state\",\"slot\":\"quick\"}}", .{}, "quick.state: file not found\"");
         const nowhere_path = try f.jsonPath("no/x.state");
         defer testing.allocator.free(nowhere_path);
-        try f.askf(&c, "{{\"id\":2,\"cmd\":\"save_state\",\"path\":{s}}}", .{nowhere_path}, "its directory can't be opened");
+        try f.askf(&c, "{{\"id\":2,\"cmd\":\"save_state\",\"path\":{s}}}", .{nowhere_path}, "directory unreadable");
         const not_state = try f.jsonPath("bad.state");
         defer testing.allocator.free(not_state);
         try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "bad.state", .data = "no" });
@@ -2266,9 +2266,9 @@ test "export_sram and import_sram: what they refuse, and a file of another size"
     try f.tmp.dir.createDirPath(testing.io, "dir");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "empty", .data = "" });
     for ([_][3][]const u8{
-        .{ "export_sram", "no/a.srm", "its directory can't be opened" },
+        .{ "export_sram", "no/a.srm", "directory unreadable" },
         .{ "export_sram", "dir", "it is a directory" },
-        .{ "import_sram", "none", "there is no such file" },
+        .{ "import_sram", "none", "file not found" },
         .{ "import_sram", "empty", "the file is empty" },
         .{ "import_sram", "dir", "unreadable" },
     }) |case| {

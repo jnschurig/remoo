@@ -476,7 +476,7 @@ fn uncover(p: *Player, r: ?*Remote) Allocator.Error!void {
 }
 
 fn openStates(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.Error!void {
-    if (!r.has(.list_states)) return p.say(.err, "This session can't list its named states", .{}, now);
+    if (!r.has(.list_states)) return p.say(.err, "States unsupported by session", .{}, now);
     try p.cover(r);
     try p.panels.openStates(r, dir, p.modes.config.game_name);
 }
@@ -1406,7 +1406,7 @@ test "SRAM is exported and imported by path; Esc at each prompt changes nothing"
     _ = try f.key(.named(.enter));
     _ = try f.key(.named(.enter));
     try f.settle();
-    try testing.expect(std.mem.endsWith(u8, prompt.prompt.msg.?, "none: there is no such file"));
+    try testing.expect(std.mem.endsWith(u8, prompt.prompt.msg.?, "none: file not found"));
     _ = try f.key(ctrl_w);
     _ = try f.typed("my");
     _ = try f.key(.named(.tab));

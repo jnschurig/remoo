@@ -1039,7 +1039,7 @@ fn setMode(m: *Modes, mode: Mode, out: *Effects) void {
 
 fn openResetPrompt(m: *Modes, out: *Effects) void {
     const name = if (m.config.game_name.len > 0) m.config.game_name else "the game";
-    const suffix = "? Unsaved progress is lost.";
+    const suffix = "?";
     const room = m.prompt_buf.len - "Reset ".len - suffix.len;
     var w: std.Io.Writer = .fixed(&m.prompt_buf);
     w.print("Reset {s}{s}", .{ term_text.utf8Cut(name, room), suffix }) catch unreachable;
@@ -2152,7 +2152,7 @@ test "reset: r alone does nothing; Space r asks; Enter resets a running game" {
     _ = h.key(press('r'), 30);
     const box = h.m.view().box.?;
     try testing.expect(box.modal);
-    try testing.expectEqualStrings("Reset Super Metroid? Unsaved progress is lost.", box.lines[0]);
+    try testing.expectEqualStrings("Reset Super Metroid?", box.lines[0]);
     try testing.expectEqualStrings(common.confirm_hint, box.lines[1]);
     try testing.expect(h.m.view().menu == null);
     const fx = h.key(named(.enter), 40);
@@ -2169,7 +2169,7 @@ test "reset: only Enter confirms" {
     toTui(&h);
     _ = h.key(press(' '), 10);
     _ = h.key(press('r'), 20);
-    try testing.expectEqualStrings("Reset the game? Unsaved progress is lost.", h.m.view().box.?.lines[0]);
+    try testing.expectEqualStrings("Reset the game?", h.m.view().box.?.lines[0]);
     for ([_]keys.Event{ press('y'), named(.escape), press(' ') }, 0..) |e, i| {
         if (i > 0) {
             _ = h.key(press(' '), 30);
@@ -2218,7 +2218,7 @@ test "reset: a long game name is cut without splitting a character" {
     _ = h.key(press('r'), 20);
     const line = h.m.view().box.?.lines[0];
     try testing.expect(std.unicode.utf8ValidateSlice(line));
-    try testing.expect(std.mem.endsWith(u8, line, "? Unsaved progress is lost."));
+    try testing.expect(std.mem.endsWith(u8, line, "?"));
 }
 
 test "browser: o opens it only with Config.browser, directly and from the menu" {

@@ -16,10 +16,10 @@ const Screen = @This();
 
 pub const Config = keyname.Reserved;
 
-pub const not_saved_text = "--no-config: remaps here last only until remoo quits";
-pub const not_required_text = "config.lua doesn't require \"controls\": remaps here last only until remoo quits";
+pub const not_saved_text = "Remaps not saved: --no-config";
+pub const not_required_text = "Remaps not saved: \"controls\" not in config.lua";
 pub const overridden_text = "config.lua overrides controls.lua";
-const chord_text = "chords can't be bound: press the key alone";
+const chord_text = "Single keys only";
 
 pub const Effect = union(enum) {
     redraw,
@@ -402,7 +402,7 @@ pub fn padPressed(s: *Screen, i: Input, out: *Effects) void {
     s.msg.clear();
     const from: Target = switch (p.target) {
         .button => |sl| from: {
-            if (s.global().find(i)) |f| return s.msg.set("{s} can't be bound: Global uses it for {s}", .{ i.label(), functionLabel(f) });
+            if (s.global().find(i)) |f| return s.msg.set("{s} reserved as {s} (Global)", .{ i.label(), functionLabel(f) });
             break :from .{ .button = .{ .port = sl.port, .button = s.mapping().findPad(sl.port, i) orelse return s.bindPad(p.target, i, out) } };
         },
         .function => .{ .function = s.global().find(i) orelse return s.bindPad(p.target, i, out) },
@@ -646,7 +646,7 @@ fn add(s: *Screen, out: *Effects) void {
 fn remove(s: *Screen, out: *Effects) void {
     const m = s.mapping();
     if (m.len <= 1) {
-        s.msg.set("controller 1 can't be removed", .{});
+        s.msg.set("Controller 1 required", .{});
         out.push(.redraw);
         return;
     }
@@ -710,8 +710,10 @@ fn capture(s: *Screen, e: keys.Event, out: *Effects) void {
     const modifier = e.isModifierKey();
     if (e.mods.chord() and !modifier) return s.msg.set(chord_text, .{});
     if (keyname.bindable(k)) |why| return s.msg.set("{f}: {s}", .{ quoted(k), why });
-    if (keyname.reservedWhy(k, s.config)) |why|
-        return s.msg.set("{f} can't be bound: it is {s}", .{ quoted(k), why });
+    if (keyname.reservedWhy(k, s.config)) |why| {
+        const role = std.mem.cutPrefix(u8, why, "the ") orelse std.mem.cutPrefix(u8, why, "a ") orelse why;
+        return s.msg.set("{f} key reserved as {s}", .{ quoted(k), role });
+    }
     if (s.mapping().find(k)) |at| {
         if (std.meta.eql(at, sl)) {
             s.overlay = null;
@@ -987,7 +989,7 @@ test "prompt: Esc cancels; the leader and ? are keys like any other" {
     _ = h.named(.enter);
     _ = h.char(' ');
     try testing.expect(h.screen.is_open);
-    try testing.expectEqualStrings("Space can't be bound: it is the leader", h.msg());
+    try testing.expectEqualStrings("Space key reserved as leader", h.msg());
     _ = h.char('?');
     try testing.expectEqual(null, h.screen.overlay);
     try testing.expect(h.get(0, .a).?.eql(.{ .char = '?' }));
@@ -1000,11 +1002,11 @@ test "prompt: refusals keep it waiting and say why" {
     h.selectRow(.a);
     _ = h.named(.enter);
     const cases = [_]struct { keys.Event, []const u8 }{
-        .{ keys.Event.char(','), "\",\" can't be bound: it is the leader" },
+        .{ keys.Event.char(','), "\",\" key reserved as leader" },
         .{ keys.Event.named(.escape), "" },
-        .{ keys.Event.char('+'), "\"+\" can't be bound: it is a speed key" },
-        .{ keys.Event.char('0'), "\"0\" can't be bound: it is a speed key" },
-        .{ keys.Event.named(.tab), "Tab can't be bound: it is the mode key, as it arrives without the kitty keyboard protocol" },
+        .{ keys.Event.char('+'), "\"+\" key reserved as speed key" },
+        .{ keys.Event.char('0'), "\"0\" key reserved as speed key" },
+        .{ keys.Event.named(.tab), "Tab key reserved as mode key, as it arrives without the kitty keyboard protocol" },
         .{ .{ .key = .{ .char = 'x' }, .mods = .{ .ctrl = true } }, chord_text },
         .{ .{ .key = .{ .char = 'x' }, .mods = .{ .alt = true } }, chord_text },
         .{ .{ .key = .{ .char = 'x' }, .mods = .{ .super = true } }, chord_text },
@@ -1025,9 +1027,9 @@ test "prompt: refusals keep it waiting and say why" {
     q.selectRow(.a);
     _ = q.named(.enter);
     _ = q.named(.f5);
-    try testing.expectEqualStrings("F5 can't be bound: it is the quick-save key", q.msg());
+    try testing.expectEqualStrings("F5 key reserved as quick-save key", q.msg());
     _ = q.named(.backspace);
-    try testing.expectEqualStrings("Backspace can't be bound: it is the quick-load key, as it arrives without the kitty keyboard protocol", q.msg());
+    try testing.expectEqualStrings("Backspace key reserved as quick-load key, as it arrives without the kitty keyboard protocol", q.msg());
 
     _ = h.char(' ');
     try testing.expectEqual(null, h.screen.overlay);
@@ -1104,7 +1106,7 @@ test "d removes the last controller: at once when unbound, after a confirmation 
     try testing.expectEqual(1, h.screen.mapping().len);
     try testing.expectEqual(0, h.screen.tab);
     try testing.expect(!has(h.char('d'), .{ .changed = .snes }));
-    try testing.expectEqualStrings("controller 1 can't be removed", h.msg());
+    try testing.expectEqualStrings("Controller 1 required", h.msg());
 
     _ = h.char('a');
     _ = h.named(.enter);
@@ -1294,7 +1296,7 @@ test "prompt: a gamepad button of Global is refused, naming its function" {
     h.openAt(.snes);
     _ = h.named(.enter);
     try testing.expect(!has(h.pad(.r3), .{ .changed = .snes }));
-    try testing.expectEqualStrings("R3 can't be bound: Global uses it for Normal speed", h.msg());
+    try testing.expectEqualStrings("R3 reserved as Normal speed (Global)", h.msg());
     try testing.expect(h.screen.overlay.? == .prompt);
     try testing.expect(has(h.pad(.l3), .{ .changed = .snes }));
     try testing.expectEqual(null, h.screen.message());

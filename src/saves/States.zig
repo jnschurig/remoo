@@ -165,7 +165,7 @@ pub fn onResult(s: *States, r: *const Writer.Result, out: *Notice) ?Saved {
     var w: Io.Writer = .fixed(out);
     if (r.found != .clear) return .{ .token = p.token, .notice = null };
     if (r.err) |err| {
-        w.print("Couldn't save {f} ({t})", .{ l, err }) catch {};
+        w.print("{f}: not saved ({t})", .{ Subject{ .t = p.what() }, err }) catch {};
     } else switch (p.kind) {
         .@"resume" => return .{ .token = p.token, .notice = null },
         .quick => w.writeAll("Quick saved") catch {},
@@ -177,7 +177,7 @@ pub fn onResult(s: *States, r: *const Writer.Result, out: *Notice) ?Saved {
 pub fn saveFailedText(out: *Notice, target: layout.StateArg, err: SaveError) []const u8 {
     if (err == error.Unsupported) return "States unsupported by core";
     var w: Io.Writer = .fixed(out);
-    w.print("Can't save {f}: {s}", .{ Label{ .t = target }, saveFailedReason(err) }) catch {};
+    w.print("{f}: not saved ({s})", .{ Subject{ .t = target }, saveFailedReason(err) }) catch {};
     return w.buffered();
 }
 
@@ -185,7 +185,7 @@ pub fn saveFailedReason(err: SaveError) []const u8 {
     return switch (err) {
         error.Unsupported => "states unsupported by core",
         error.SerializeFailed => "the core couldn't save its state",
-        error.NoDirectory => "its directory can't be opened",
+        error.NoDirectory => "directory unreadable",
         error.OutOfMemory => "out of memory",
     };
 }
@@ -309,22 +309,13 @@ pub fn loadFailedText(out: *Notice, target: layout.StateArg, err: LoadError) []c
         error.Unsupported => return "States unsupported by core",
         else => {},
     }
-    const why = loadFailedReason(err);
-    switch (target) {
-        .path => |p| w.print("{s}: {s}", .{ Io.Dir.path.basename(p), why }) catch {},
-        .which => |which| switch (which) {
-            .slot => |n| w.print("Slot {d}: {s}", .{ n, why }) catch {},
-            .quick => w.print("Quick save: {s}", .{why}) catch {},
-            .@"resume" => w.print("Resume state: {s}", .{why}) catch {},
-            .named => w.print("{f}: {s}", .{ which, why }) catch {},
-        },
-    }
+    w.print("{f}: {s}", .{ Subject{ .t = target }, loadFailedReason(err) }) catch {};
     return w.buffered();
 }
 
 pub fn loadFailedReason(err: LoadError) []const u8 {
     return switch (err) {
-        error.Empty => "not found",
+        error.Empty => "file not found",
         error.Unsupported => "states unsupported by core",
         error.BadHeader => "invalid state",
         error.Truncated => "truncated",
@@ -335,6 +326,22 @@ pub fn loadFailedReason(err: LoadError) []const u8 {
         error.OutOfMemory => "out of memory",
     };
 }
+
+const Subject = struct {
+    t: layout.StateArg,
+
+    pub fn format(s: Subject, out: *Io.Writer) Io.Writer.Error!void {
+        switch (s.t) {
+            .path => |p| try out.writeAll(Io.Dir.path.basename(p)),
+            .which => |w| switch (w) {
+                .slot => |n| try out.print("Slot {d}", .{n}),
+                .quick => try out.writeAll("Quick save"),
+                .@"resume" => try out.writeAll("Resume state"),
+                .named => try w.format(out),
+            },
+        }
+    }
+};
 
 const Label = struct {
     t: layout.StateArg,
@@ -648,7 +655,7 @@ test "a failed write's notice names the state" {
     try f.tmp.dir.createDirPath(testing.io, "states/other");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "states/other/Game", .data = "" });
     try f.s.save(.{ .slot = 1 }, null);
-    try testing.expectStringStartsWith(f.settle().?, "Couldn't save slot 1 (");
+    try testing.expectStringStartsWith(f.settle().?, "Slot 1: not saved (");
 }
 
 test "an overwrite keeps the old state as .bak" {

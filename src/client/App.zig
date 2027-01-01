@@ -1320,7 +1320,7 @@ const Ending = struct {
             .unresponsive => try w.print("{f}: unresponsive", .{which}),
             .refused => try w.print("{f}: unavailable, ending", .{which}),
             .cant_connect => |err| switch (err) {
-                error.FileNotFound, error.ConnectionRefused => try w.print("{f} has ended", .{which}),
+                error.FileNotFound, error.ConnectionRefused => try w.print("{f}: ended", .{which}),
                 else => try w.print("{f}: unavailable, {s}", .{ which, reason.of(err) }),
             },
         }
@@ -1361,7 +1361,7 @@ test "how a session's end is told, and the exit code" {
         .{ .other_protocol, 1, "mario (session bot): unavailable, remoo 9.1" },
         .{ .unresponsive, 1, "mario (session bot): unresponsive" },
         .{ .refused, 1, "mario (session bot): unavailable, ending" },
-        .{ .{ .cant_connect = error.ConnectionRefused }, 1, "mario (session bot) has ended" },
+        .{ .{ .cant_connect = error.ConnectionRefused }, 1, "mario (session bot): ended" },
         .{ .{ .cant_connect = error.AccessDenied }, 1, "mario (session bot): unavailable, permission denied" },
     };
     for (cases) |c| {
