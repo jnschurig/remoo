@@ -33,13 +33,13 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 | 13 | [Attach / detach viewer](roadmap/13-attach-detach-viewer.md) | next | 09, 12 | ☑ 2026-12-28 |
 | 14 | [Command palette](roadmap/14-sessions-and-command-palette.md) | next | 08, 12, 13 | ☑ 2026-12-29 |
 | 30 | [Rex plugin](roadmap/30-rex-plugin.md) | next | 12, 13 | ☐ |
-| 15 | [Gamepad](roadmap/15-gamepad.md) | next | 11 | ☐ |
+| 15 | [Gamepad](roadmap/15-gamepad.md) | next | 11 | ☑ 2026-12-31 |
 | 16 | [Release pipeline](roadmap/16-release-pipeline.md) | next | 01 | ☐ |
 | 17 | [Sixel renderer](roadmap/17-sixel-renderer.md) | later | 04 | ☐ |
 | 18 | [Python client](roadmap/18-python-client.md) | later | 12, 29 | ☐ |
 | 19 | [libremoo embed](roadmap/19-libremoo-embed.md) | later | 12 | ☐ |
 | 20 | [Packaging](roadmap/20-packaging.md) | later | 16 | ☐ |
-| 21 | [More systems](roadmap/21-more-systems.md) | later | 03, 07, 11 | ☐ |
+| 21 | [More systems](roadmap/21-more-systems.md) | later | 03, 07, 11, 15 | ☐ |
 | 22 | [Multi-instance input broadcast](roadmap/22-multi-instance-input-broadcast.md) | later | 12, 13, 14 | ☐ |
 | 23 | [Zipped ROMs](roadmap/23-zipped-roms.md) | later | 08 | ☐ |
 | 24 | [Crisp scaling](roadmap/24-crisp-scaling.md) | next | 04 | ☑ 2026-12-29 |

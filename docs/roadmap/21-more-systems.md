@@ -13,7 +13,8 @@ Support GBA, Genesis and software-rendered PS1, including BIOS file handling.
 - Choose cores per system and check buildbot availability on every target (e.g. mGBA, Genesis Plus GX, a software PS1 core).
 - Extend the system→core map and ROM-extension detection.
 - BIOS handling: where users put BIOS files, validating hashes, clear errors when missing.
-- Default control mappings for each new system (item 11's system).
+- Default control mappings for each new system (item 11's system), keys and gamepad.
+- Analog sticks, for PS1: since 15 sticks act only as buttons. Send their values to the session and on to the core (D6, D9), with settings for dead zone and sensitivity. Decide how `input.gamepad.stick_threshold` and an unbound left stick acting as the d-pad fit in.
 
 ## Out of scope
 - Hardware-rendered cores (project-wide out of scope).
@@ -27,6 +28,7 @@ Support GBA, Genesis and software-rendered PS1, including BIOS file handling.
 - [03](./03-libretro-host-and-test-core.md) — core host.
 - [07](./07-core-acquisition.md) — core acquisition.
 - [11](./11-game-control-mapping.md) — control mapping.
+- [15](./15-gamepad.md) — gamepads, for the analog sticks.
 
 ## Open questions for the cycle's interview
 - Which cores, given license, accuracy, and buildbot availability on aarch64?
