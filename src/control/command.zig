@@ -631,6 +631,8 @@ const Run = struct {
     }
 
     fn find(r: *Run, entries: []const registry.Entry) !*const registry.Entry {
+        if (r.details != null and try registry.resolve(r.arena, entries, r.command.session) == .none)
+            return r.fail("Session unknown: {f}", .{text.escaped(r.command.session)});
         return try pick.one(r.arena, entries, r.command.session, "instance", r.stderr) orelse error.Failed;
     }
 
@@ -1318,7 +1320,7 @@ test "commands: states, reset, and SRAM out and in" {
         defer deleted.deinit();
         try testing.expectStringStartsWith(deleted.stdout, "deleted, and kept as .bak: ");
     }
-    try in.expectRun(&.{ "delete-state", "bot", "boss" }, 1, "", "boss.state: there is no such file\n");
+    try in.expectRun(&.{ "delete-state", "bot", "boss" }, 1, "", "boss.state: not found\n");
 
     const exported = try testing.allocator.print("exported SRAM of frame 5: {s}\n", .{file});
     defer testing.allocator.free(exported);

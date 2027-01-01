@@ -12,6 +12,26 @@ pub const Which = struct {
     }
 };
 
+pub const Title = struct {
+    meta: *const registry.Metadata,
+
+    pub fn format(t: Title, out: *Io.Writer) Io.Writer.Error!void {
+        try out.print("{f} (session {f})", .{ Game{ .rom = t.meta.rom }, text.escaped(t.meta.name orelse t.meta.id) });
+    }
+};
+
+pub const Game = struct {
+    rom: []const u8,
+
+    const max_len = 32;
+
+    pub fn format(g: Game, out: *Io.Writer) Io.Writer.Error!void {
+        const stem = Io.Dir.path.stem(g.rom);
+        const cut = text.utf8Cut(stem, max_len);
+        try out.print("{f}{s}", .{ text.escaped(cut), if (cut.len < stem.len) "…" else "" });
+    }
+};
+
 pub const Named = struct {
     id: []const u8,
     name: ?[]const u8,
@@ -39,6 +59,15 @@ pub fn one(arena: Allocator, entries: []const registry.Entry, ref: []const u8, w
     }
     try stderr.writeByte('\n');
     return null;
+}
+
+test "a title names the game, then the session by its name or id; a long game is cut" {
+    const testing = std.testing;
+    var meta: registry.Metadata = .{ .id = "abcdef", .pid = 1, .kind = .run, .protocol = 1, .remoo = "", .rom = "/roms/mario.nes", .core = "", .started = 0, .socket = "" };
+    try testing.expectFmt("mario (session abcdef)", "{f}", .{Title{ .meta = &meta }});
+    meta.name = "bot";
+    meta.rom = "/roms/a game with a name that is much too long.nes";
+    try testing.expectFmt("a game with a name that is much … (session bot)", "{f}", .{Title{ .meta = &meta }});
 }
 
 test "one: found, unknown and ambiguous" {

@@ -175,7 +175,7 @@ pub fn onResult(s: *States, r: *const Writer.Result, out: *Notice) ?Saved {
 }
 
 pub fn saveFailedText(out: *Notice, target: layout.StateArg, err: SaveError) []const u8 {
-    if (err == error.Unsupported) return "Can't save: this core doesn't support save states";
+    if (err == error.Unsupported) return "States unsupported by core";
     var w: Io.Writer = .fixed(out);
     w.print("Can't save {f}: {s}", .{ Label{ .t = target }, saveFailedReason(err) }) catch {};
     return w.buffered();
@@ -183,7 +183,7 @@ pub fn saveFailedText(out: *Notice, target: layout.StateArg, err: SaveError) []c
 
 pub fn saveFailedReason(err: SaveError) []const u8 {
     return switch (err) {
-        error.Unsupported => "this core doesn't support save states",
+        error.Unsupported => "states unsupported by core",
         error.SerializeFailed => "the core couldn't save its state",
         error.NoDirectory => "its directory can't be opened",
         error.OutOfMemory => "out of memory",
@@ -304,34 +304,34 @@ pub fn loadedText(out: *Notice, target: layout.StateArg, l: *const Loaded) []con
 
 pub fn loadFailedText(out: *Notice, target: layout.StateArg, err: LoadError) []const u8 {
     var w: Io.Writer = .fixed(out);
-    const l: Label = .{ .t = target };
     switch (err) {
-        error.Empty => if (target == .which) {
-            switch (target.which) {
-                .slot => w.print("{f} is empty", .{l}) catch {},
-                .quick => w.writeAll("no quick save") catch {},
-                .@"resume" => w.writeAll("no resume state") catch {},
-                .named => w.print("no state named {f}", .{l}) catch {},
-            }
-            return w.buffered();
-        },
-        error.Unsupported => return "Can't load: this core doesn't support save states",
+        error.Empty => return "State not found",
+        error.Unsupported => return "States unsupported by core",
         else => {},
     }
-    w.print("Can't load {f}: {s}", .{ l, loadFailedReason(err) }) catch {};
+    const why = loadFailedReason(err);
+    switch (target) {
+        .path => |p| w.print("{s}: {s}", .{ Io.Dir.path.basename(p), why }) catch {},
+        .which => |which| switch (which) {
+            .slot => |n| w.print("Slot {d}: {s}", .{ n, why }) catch {},
+            .quick => w.print("Quick save: {s}", .{why}) catch {},
+            .@"resume" => w.print("Resume state: {s}", .{why}) catch {},
+            .named => w.print("{f}: {s}", .{ which, why }) catch {},
+        },
+    }
     return w.buffered();
 }
 
 pub fn loadFailedReason(err: LoadError) []const u8 {
     return switch (err) {
-        error.Empty => "there is no such file",
-        error.Unsupported => "this core doesn't support save states",
-        error.BadHeader => "not a remoo save state",
-        error.Truncated => "the file is cut short",
-        error.OtherRom => "from a different ROM",
-        error.OtherCore => "from a different core",
+        error.Empty => "not found",
+        error.Unsupported => "states unsupported by core",
+        error.BadHeader => "invalid state",
+        error.Truncated => "truncated",
+        error.OtherRom => "wrong ROM",
+        error.OtherCore => "wrong core",
         error.UnserializeFailed => "the core couldn't load it",
-        error.ReadFailed => "couldn't read the file (see the log)",
+        error.ReadFailed => "unreadable",
         error.OutOfMemory => "out of memory",
     };
 }
@@ -632,11 +632,11 @@ test "the notices for saves and loads" {
     try testing.expectEqualStrings("Loaded 'boss' (saved by another version of the core)", loadedText(&buf, .{ .which = .{ .named = "boss" } }, &l));
     l.deinit();
 
-    try testing.expectEqualStrings("slot 4 is empty", loadFailedText(&buf, .{ .which = .{ .slot = 4 } }, error.Empty));
-    try testing.expectEqualStrings("no quick save", loadFailedText(&buf, .{ .which = .quick }, error.Empty));
-    try testing.expectEqualStrings("Can't load the quick save: from a different ROM", loadFailedText(&buf, .{ .which = .quick }, error.OtherRom));
-    try testing.expectEqualStrings("Can't load slot 2: not a remoo save state", loadFailedText(&buf, .{ .which = .{ .slot = 2 } }, error.BadHeader));
-    try testing.expectEqualStrings("Can't save: this core doesn't support save states", saveFailedText(&buf, .{ .which = .quick }, error.Unsupported));
+    try testing.expectEqualStrings("State not found", loadFailedText(&buf, .{ .which = .{ .slot = 4 } }, error.Empty));
+    try testing.expectEqualStrings("State not found", loadFailedText(&buf, .{ .which = .quick }, error.Empty));
+    try testing.expectEqualStrings("Quick save: wrong ROM", loadFailedText(&buf, .{ .which = .quick }, error.OtherRom));
+    try testing.expectEqualStrings("Slot 2: invalid state", loadFailedText(&buf, .{ .which = .{ .slot = 2 } }, error.BadHeader));
+    try testing.expectEqualStrings("States unsupported by core", saveFailedText(&buf, .{ .which = .quick }, error.Unsupported));
 }
 
 test "a failed write's notice names the state" {

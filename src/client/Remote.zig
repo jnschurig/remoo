@@ -82,6 +82,7 @@ pub fn next(r: *Remote) Allocator.Error!?Event {
                 r.status = s;
                 r.status.?.notice = null;
                 r.status.?.notice_level = null;
+                r.status.?.notice_result = false;
                 return .{ .status = s };
             },
             .frame => |f| return .{ .frame = f },
@@ -254,21 +255,23 @@ test "a session that takes no clients is only watched; one that is ending says s
     }
 }
 
-test "a notice is passed on once, with a missing or unknown level as info, and the kept status has none" {
+test "a notice is passed on once, with a missing or unknown level as info and a missing result as none, and the kept status has none" {
     var p: Peer = undefined;
     try p.init();
     defer p.deinit();
     var r: Remote = try .open(testing.allocator, &p.meta(), true, wait.default_timeout, 0);
     defer r.deinit();
     try p.accept(&r.link);
-    const levels = [_]struct { []const u8, Level }{
-        .{ "", .info },
-        .{ "\"notice_level\":null,", .info },
-        .{ "\"notice_level\":\"info\",", .info },
-        .{ "\"notice_level\":\"warning\",", .warning },
-        .{ "\"notice_level\":\"error\",", .err },
-        .{ "\"notice_level\":\"later\",", .info },
-        .{ "\"notice_level\":[3],", .info },
+    const levels = [_]struct { []const u8, Level, bool }{
+        .{ "", .info, false },
+        .{ "\"notice_result\":true,", .info, true },
+        .{ "\"notice_level\":\"info\",\"notice_result\":false,", .info, false },
+        .{ "\"notice_level\":null,", .info, false },
+        .{ "\"notice_level\":\"info\",", .info, false },
+        .{ "\"notice_level\":\"warning\",", .warning, false },
+        .{ "\"notice_level\":\"error\",", .err, false },
+        .{ "\"notice_level\":\"later\",", .info, false },
+        .{ "\"notice_level\":[3],", .info, false },
     };
     for (levels) |l| {
         const line = try testing.allocator.print("{{\"event\":\"status\",\"mode\":\"tui\",\"paused\":true,\"paused_by\":\"mode\",\"speed\":\"max\",\"aspect_ratio\":1.5,\"core_fps\":60,\"clients\":2,\"panel_elsewhere\":true,\"sound\":\"elsewhere\",\"saving\":{{\"sram\":null,\"state\":true,\"off\":null}},\"notice\":\"Saved slot 3\",{s}\"stats\":{{\"frame\":9,\"fps\":60,\"rebases\":0}},\"later\":[1]}}\n", .{l[0]});
@@ -277,8 +280,10 @@ test "a notice is passed on once, with a missing or unknown level as info, and t
         const s = (try r.next()).?.status;
         try testing.expectEqualStrings("Saved slot 3", s.notice.?);
         try testing.expectEqual(l[1], s.level());
+        try testing.expectEqual(l[2], s.notice_result);
         try testing.expectEqual(null, r.status.?.notice);
         try testing.expectEqual(null, r.status.?.notice_level);
+        try testing.expect(!r.status.?.notice_result);
     }
     try testing.expectEqual(proto.Status.SoundPlace.elsewhere, r.status.?.sound.?);
 }

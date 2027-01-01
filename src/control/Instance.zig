@@ -303,6 +303,7 @@ fn tellClients(i: *Instance, now: i96) void {
                 t.heard = n.number;
                 new.notice = n.text;
                 new.notice_level = .of(n.level);
+                new.notice_result = n.result;
             }
             i.server.sendStatus(t.from, new);
             if (notice == null) break;
@@ -570,6 +571,7 @@ fn handle(ctx: *anyopaque, arena: Allocator, from: Server.Ref, args: proto.Args)
         .reset => {
             i.saves.writeSram();
             e.apply(.reset, i.now);
+            if (i.players.count() > 0) i.saves.notices.sayResult(.info, "Reset", .{});
             return .{ .ok = .{ .reset = i.at() } };
         },
         .export_sram => |a| return i.exportSram(arena, from, a.path, a.replace),
@@ -1558,7 +1560,7 @@ test "panel: covers the game until it closes or its client is gone" {
 }
 
 const event_start = "{\"event\":\"status\",";
-const told_paused = event_start ++ "\"mode\":\"game\",\"paused\":true,\"paused_by\":\"pause\",\"speed\":1,\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":false,\"state\":false,\"off\":null},\"notice\":null,\"notice_level\":null,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}";
+const told_paused = event_start ++ "\"mode\":\"game\",\"paused\":true,\"paused_by\":\"pause\",\"speed\":1,\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":false,\"state\":false,\"off\":null},\"notice\":null,\"notice_level\":null,\"notice_result\":false,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}";
 
 test "status: sent to a client that joins, and then on every change, to clients only" {
     var f: Fixture = undefined;
@@ -1612,18 +1614,18 @@ test "status: each notice reaches every client once, in order; only the first cl
     defer a.close();
     a.statuses = true;
     try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Saving is off\",\"notice_level\":\"warning\"") != null);
-    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Resumed\",\"notice_level\":\"info\"") != null);
+    try testing.expect(std.mem.find(u8, (try a.line()).?, "\"notice\":\"Resumed\",\"notice_level\":\"info\",\"notice_result\":false") != null);
     var b = try joined(&f);
     defer b.close();
     b.statuses = true;
     try testing.expect(std.mem.find(u8, (try b.line()).?, "\"clients\":2,\"panel_elsewhere\":false,\"sound\":null,\"saving\":{\"sram\":true,\"state\":true,\"off\":null},\"notice\":null,\"notice_level\":null") != null);
     try a.expect("\"clients\":2");
 
-    f.notices.say(.info, "a\xffb", .{});
+    f.notices.sayResult(.info, "a\xffb", .{});
     f.notices.say(.err, "Can't save", .{});
     for ([_]*Client{ &a, &b }) |c| {
-        try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"a\u{FFFD}b\",\"notice_level\":\"info\"") != null);
-        try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"Can't save\",\"notice_level\":\"error\"") != null);
+        try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"a\u{FFFD}b\",\"notice_level\":\"info\",\"notice_result\":true") != null);
+        try testing.expect(std.mem.find(u8, (try c.line()).?, "\"notice\":\"Can't save\",\"notice_level\":\"error\",\"notice_result\":false") != null);
     }
     var late = try joined(&f);
     defer late.close();
@@ -1632,6 +1634,24 @@ test "status: each notice reaches every client once, in order; only the first cl
         const line = (try c.line()).?;
         try testing.expect(std.mem.find(u8, line, "\"clients\":3") != null and std.mem.find(u8, line, "\"notice\":null") != null);
     }
+}
+
+test "status: a reset by anyone is told to every client, and not when there is none" {
+    var f: Fixture = undefined;
+    try f.init(.{ .playable = true, .saves = .on });
+    defer f.deinit();
+    var script = try f.client();
+    defer script.close();
+    try script.send("{\"id\":1,\"cmd\":\"reset\"}\n");
+    try script.expect("\"ok\":true");
+    try testing.expectEqual(0, f.notices.last);
+    var a = try joined(&f);
+    defer a.close();
+    a.statuses = true;
+    try a.expect("\"notice\":null");
+    try script.send("{\"id\":2,\"cmd\":\"reset\"}\n");
+    try script.expect("\"ok\":true");
+    try a.expect("\"notice\":\"Reset\",\"notice_level\":\"info\",\"notice_result\":true");
 }
 
 test "status: a client that attaches again hears that autosave is off, but not what it missed" {
@@ -2075,7 +2095,7 @@ test "states that can't be saved or loaded" {
         defer f.deinit();
         var c = try f.client();
         defer c.close();
-        try f.askf(&c, "{{\"id\":1,\"cmd\":\"load_state\",\"slot\":\"quick\"}}", .{}, "quick.state: there is no such file\"");
+        try f.askf(&c, "{{\"id\":1,\"cmd\":\"load_state\",\"slot\":\"quick\"}}", .{}, "quick.state: not found\"");
         const nowhere_path = try f.jsonPath("no/x.state");
         defer testing.allocator.free(nowhere_path);
         try f.askf(&c, "{{\"id\":2,\"cmd\":\"save_state\",\"path\":{s}}}", .{nowhere_path}, "its directory can't be opened");
@@ -2250,7 +2270,7 @@ test "export_sram and import_sram: what they refuse, and a file of another size"
         .{ "export_sram", "dir", "it is a directory" },
         .{ "import_sram", "none", "there is no such file" },
         .{ "import_sram", "empty", "the file is empty" },
-        .{ "import_sram", "dir", "couldn't read the file" },
+        .{ "import_sram", "dir", "unreadable" },
     }) |case| {
         const file = try f.jsonPath(case[1]);
         defer testing.allocator.free(file);

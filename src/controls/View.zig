@@ -20,7 +20,7 @@ const unbound_text = "unbound";
 
 const no_gamepad = "Gamepad: none";
 const covered_mark = "*";
-const covered_text = "* Global uses this gamepad button, so the game never gets it";
+const covered_text = "* used by Global, not by the game";
 
 const systems_cols = 10;
 const pad_cols = 1 + gamepad.longest_label + covered_mark.len;
@@ -553,11 +553,11 @@ test "confirmation, error and help boxes; a message on the status line" {
     h.openAt(.snes);
     h.char('R');
     try h.render();
-    const q = h.rowOf("Reset SNES to the built-in controls, taking it out of controls.lua?").?;
+    const q = h.rowOf("Reset SNES to defaults?").?;
     try testing.expect(h.lineHas(q + 1, common.confirm_hint));
     h.named(.enter);
     try h.render();
-    try testing.expect(h.lineHas(14, "SNES: back to the built-in controls"));
+    try testing.expectEqual(null, h.rowOf("Reset SNES"));
 
     h.ctl.out.clear();
     h.ctl.screen.showError(&.{ "could not save controls.lua: AccessDenied", "kept until remoo quits" }, &h.ctl.out);
@@ -658,7 +658,7 @@ test "the gamepad column names the controller's gamepad, and marks what Global c
     h.ctl.store.global.mapping.pad.set(.mute, .south);
     h.openAt(.snes);
     try h.render();
-    try testing.expect(std.mem.startsWith(u8, h.line(2), " * Global uses this gamepad button"));
+    try testing.expect(std.mem.startsWith(u8, h.line(2), " * used by Global, not by the game"));
     try testing.expectEqualStrings(" Global   │         Key          Gamepad: DualSense", h.trimmed(5));
     try testing.expectEqualStrings("          │ B       k            South*", h.trimmed(11));
     try testing.expect(h.term.at(11, 34).dim and !h.term.at(10, 34).dim);

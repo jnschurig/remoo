@@ -312,10 +312,10 @@ test "before the first list, without sessions, the question and help" {
     try h.expectLine(2, " " ++ Sessions.none_text);
     try h.list(several[0..1]);
     try h.key(.char('x'));
-    try testing.expect(h.has("End Super Mario World (aaaaaa)?") and h.has("2 clients show it.") and h.has(common.confirm_hint));
+    try testing.expect(h.has("End Super Mario World (session aaaaaa)?") and h.has("Clients: 2") and h.has(common.confirm_hint));
     try h.key(.char('n'));
     try h.key(.char('?'));
-    try testing.expect(h.has("attach: show it here") and h.has(panel.more_below));
+    try testing.expect(h.has("attach") and h.has(panel.more_below));
     try h.key(.named(.escape));
     h.v.notice = "Ended mario";
     try h.render();

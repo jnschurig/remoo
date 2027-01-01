@@ -134,7 +134,7 @@ test "clients: another's mode switch and panel are told, and once it is killed t
         var a: Attached = try .run(&in, &id, quiet_kitty, &.{
             .{ .bytes = "", .log = first_picture, .act = second.start() },
             .{ .bytes = "", .out = "2 clients" },
-            .{ .bytes = "", .out = if (by == .mode) "Another client switched to TUI mode" else "Another client opened a panel", .act = second.waitForEnd() },
+            .{ .bytes = "", .out = if (by == .mode) "Other client: TUI mode" else "Other client: panel open", .act = second.waitForEnd() },
             .{ .bytes = if (by == .mode) Keys.typed('i') else "" },
             .{ .bytes = "", .out = "GAME", .act = runs_on.act() },
             .{ .bytes = Keys.space },
@@ -180,7 +180,7 @@ test "clients: two hold different buttons; a killed one lets go of its own only"
         .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
     });
     defer a.deinit();
-    try a.expectEnd(0, "it keeps running");
+    try a.expectEnd(0, "remoo: Detached from testcore (session ");
     try expectSignal(try second.finish(), .KILL);
     try Attached.expectRunsOn(&in, &id);
 }
@@ -267,11 +267,11 @@ test "clients: ending a session for everyone asks first, and closes the other's 
         .{ .bytes = Keys.space, .out = "2 clients" },
         .{ .bytes = Keys.typed('q'), .out = menu_shown },
         .{ .bytes = Keys.typed('x'), .out = session_menu_shown },
-        .{ .bytes = "\x1b[13u", .out = "1 other client shows this session" },
+        .{ .bytes = "\x1b[13u", .out = "Other clients: 1. End for all?" },
     });
     defer a.deinit();
     try a.r.expectExit(0);
-    try (try second.finish()).expectEnd(0, ": it was killed");
+    try (try second.finish()).expectEnd(0, ": killed @ ");
     try in.waitForNone();
     try in.waitForNoFiles();
 }
@@ -303,8 +303,8 @@ test "clients: one whose terminal reports no key releases stays in TUI mode and 
     defer a.deinit();
     try a.r.expectExit(0);
     const left = try second.finish();
-    try left.expectEnd(0, "it keeps running");
+    try left.expectEnd(0, "remoo: Detached from testcore (session ");
     try testing.expect(std.mem.find(u8, left.r.out.items, " GAME ") == null);
-    try testing.expect(std.mem.find(u8, a.r.out.items, "Another client") == null);
+    try testing.expect(std.mem.find(u8, a.r.out.items, "Other client") == null);
     try in.expectNone();
 }

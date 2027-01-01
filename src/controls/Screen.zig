@@ -60,7 +60,7 @@ pub const HelpSection = Keys.HelpSection;
 pub const actionFor = Keys.actionFor;
 
 pub const common_keys = [_]Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice, or Enter at the prompt)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
 };
 
 pub const list_keys = [_]Binding{
@@ -77,20 +77,20 @@ pub const view_keys = [_]Binding{
     .{ .keys = &.{ .{ .char = 'k' }, .{ .named = .up } }, .label = "up", .action = .up },
     .{ .keys = &.{ .{ .char = 'H' }, .{ .shift_named = .tab } }, .label = "previous controller", .action = .prev_tab },
     .{ .keys = &.{ .{ .char = 'L' }, .{ .named = .tab } }, .label = "next controller", .action = .next_tab },
-    .{ .keys = &.{.{ .named = .enter }}, .label = "bind to the next key or gamepad button pressed", .action = .bind },
-    .{ .keys = &.{ .{ .named = .backspace }, .{ .named = .delete } }, .label = "unbind the selected key or gamepad button", .action = .clear },
+    .{ .keys = &.{.{ .named = .enter }}, .label = "bind", .action = .bind },
+    .{ .keys = &.{ .{ .named = .backspace }, .{ .named = .delete } }, .label = "unbind", .action = .clear },
     .{ .keys = &.{.{ .char = 'a' }}, .label = "add a controller", .action = .add },
     .{ .keys = &.{.{ .char = 'd' }}, .label = "remove the last controller", .action = .remove },
-    .{ .keys = &.{.{ .char = 'R' }}, .label = "reset to the built-in controls", .action = .reset },
+    .{ .keys = &.{.{ .char = 'R' }}, .label = "reset to defaults", .action = .reset },
     .{ .keys = &.{ .{ .char = 'l' }, .{ .named = .right } }, .label = "the gamepad column", .action = .right },
-    .{ .keys = &.{ .{ .char = 'h' }, .{ .named = .left } }, .label = "the key column, then the system list", .action = .left },
+    .{ .keys = &.{ .{ .char = 'h' }, .{ .named = .left } }, .label = "key column, then systems", .action = .left },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
     .{ .keys = &.{.leader}, .label = "close", .action = .close },
     .{ .keys = &.{.{ .named = .escape }}, .label = "the system list", .action = .back },
 };
 
 pub const prompt_keys = [_]Binding{
-    .{ .keys = &.{.{ .named = .enter }}, .label = "move a key or gamepad button bound elsewhere here (when asked)", .action = .accept },
+    .{ .keys = &.{.{ .named = .enter }}, .label = "move it here (when asked)", .action = .accept },
     .{ .keys = &.{.{ .named = .escape }}, .label = "cancel", .action = .back },
 };
 
@@ -107,7 +107,7 @@ pub const help_keys = [_]Binding{
 pub const help_sections = [_]HelpSection{
     .{ .title = "Systems", .bindings = &(list_keys ++ common_keys) },
     .{ .title = "Controllers and Global", .bindings = &view_keys },
-    .{ .title = "Binding prompt (Enter): press the key or gamepad button to bind", .bindings = &prompt_keys },
+    .{ .title = "Binding", .bindings = &prompt_keys },
     .{ .title = "Help (?)", .bindings = &help_keys },
 };
 
@@ -273,7 +273,7 @@ pub fn writePrompt(s: *const Screen, w: *Writer) Writer.Error!void {
 pub fn writeConfirm(s: *const Screen, w: *Writer) Writer.Error!void {
     switch (s.overlay.?.confirm) {
         .remove => try w.print("Remove controller {d} and its bindings?", .{s.mapping().len}),
-        .reset => try w.print("Reset {s} to the built-in controls, taking it out of controls.lua?", .{sectionLabel(s.section)}),
+        .reset => try w.print("Reset {s} to defaults?", .{sectionLabel(s.section)}),
     }
 }
 
@@ -673,7 +673,7 @@ fn resetNow(s: *Screen, out: *Effects) void {
     if (config_sets)
         s.msg.set("config.lua sets {s} itself: its value applies from the next start", .{sectionLabel(s.section)})
     else
-        s.msg.set("{s}: back to the built-in controls", .{sectionLabel(s.section)});
+        s.msg.clear();
     s.changed(out);
 }
 
@@ -1140,7 +1140,7 @@ test "R resets after a confirmation, and says when config.lua sets the system" {
     const def = map.System.snes.defaults();
     try testing.expect(h.screen.mapping().eql(&def));
     try testing.expectEqual(null, h.store.get(.snes).saved);
-    try testing.expectEqualStrings("SNES: back to the built-in controls", h.msg());
+    try testing.expectEqualStrings("", h.msg());
 
     h.store.systems.getPtr(.nes).config_sets = true;
     _ = h.named(.escape);
@@ -1341,7 +1341,7 @@ test "Global: only gamepad buttons bind; one a game uses says so; moving, cleari
     try testing.expect(has(h.named(.enter), .{ .changed = .global }));
     try testing.expect(h.screen.global().eql(&.{}));
     try testing.expectEqual(null, h.store.global.saved);
-    try testing.expectEqualStrings("Global: back to the built-in controls", h.msg());
+    try testing.expectEqualStrings("", h.msg());
     _ = h.char('h');
     try testing.expectEqual(Layer.list, h.screen.layer);
 }

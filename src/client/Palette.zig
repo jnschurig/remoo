@@ -23,18 +23,18 @@ const Palette = @This();
 const max_body = 8;
 const max_history = 1000;
 const slider_text = "▐";
-const running_text = "Running… (Esc: don't wait for it)";
+const running_text = "Running… (Esc: don't wait)";
 
 pub const Own = enum { spawn, ls, attach, detach, messages, scale, filter };
 
 const own: std.EnumArray(Own, command.About) = .init(.{
-    .spawn = .{ .text = "Load a rom in the background, detached", .usage = "--rom <path> [--playable] [run options]" },
+    .spawn = .{ .text = "Start a ROM in the background", .usage = "--rom <path> [--playable] [run options]" },
     .ls = .{ .text = "List running sessions" },
-    .attach = .{ .text = "Attach to a session, rendering it here", .usage = "@<session>" },
-    .detach = .{ .text = "Stop rendering a session without stopping it" },
-    .messages = .{ .text = "Show log information" },
-    .scale = .{ .text = "Set the picture's size here, or say what it is", .usage = "[fill|auto|1x..9x]", .args = &.{.scale} },
-    .filter = .{ .text = "Set how the picture is enlarged here, or say how it is", .usage = "[sharp|nearest|smooth]", .args = &.{.filter} },
+    .attach = .{ .text = "Show a session here", .usage = "@<session>" },
+    .detach = .{ .text = "Stop showing the session" },
+    .messages = .{ .text = "Open messages" },
+    .scale = .{ .text = "Picture size", .usage = "[fill|auto|1x..9x]", .args = &.{.scale} },
+    .filter = .{ .text = "Picture filter", .usage = "[sharp|nearest|smooth]", .args = &.{.filter} },
 });
 
 pub const Name = union(enum) {
@@ -99,7 +99,7 @@ const Action = enum { type, backspace, delete_word, clear, complete, complete_ba
 const Keys = keytable.KeyTable(Action);
 
 const prompt_keys = [_]Keys.Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
     .{ .keys = &.{.printable}, .label = "type", .action = .type },
     .{ .keys = &.{.{ .named = .backspace }}, .label = "delete a character", .action = .backspace },
     .{ .keys = &.{.{ .ctrl = 'w' }}, .label = "delete a word", .action = .delete_word },
@@ -826,7 +826,7 @@ test "drawn: the matching commands above the line, then the usage of the one typ
         try h.expectSlider(20, &.{});
         try testing.expectEqual(5, rect.rows);
         try testing.expectEqualStrings("speed         Set emulation speed. integer, max, +, -", h.row(20));
-        try testing.expectEqualStrings("spawn         Load a rom in the background, detached", h.row(21));
+        try testing.expectEqualStrings("spawn         Start a ROM in the background", h.row(21));
         try testing.expectEqualStrings(":sp", h.row(22));
 
         try h.typeText("eed 2");

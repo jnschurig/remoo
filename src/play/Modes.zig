@@ -249,8 +249,8 @@ const game_disabled_text = [_][]const u8{
     "or a gamepad.",
     "If yours has it, try --keyboard kitty.",
 };
-pub const releases_lost_text = "The terminal stopped reporting key releases: only gamepads play now";
-pub const no_releases_text = "This keyboard can't control games: it doesn't send key release events. Use one that does, or a gamepad.";
+pub const releases_lost_text = "Key releases lost: gamepads only";
+pub const no_releases_text = "No game keys: key releases not reported";
 const input_lost_text = [_][]const u8{
     "The terminal stopped reporting key releases,",
     "so game input is off.",
@@ -527,7 +527,7 @@ pub fn showsProblem(m: *const Modes) bool {
 
 pub fn askEndForAll(m: *Modes, others: u32, out: *Effects) void {
     var w: std.Io.Writer = .fixed(&m.prompt_buf);
-    w.print("{d} other client{s} this session. End it for everyone?", .{ others, if (others == 1) " shows" else "s show" }) catch unreachable;
+    w.print("Other clients: {d}. End for all?", .{others}) catch unreachable;
     m.prompt_lines[0..2].* = .{ w.buffered(), common.confirm_hint };
     m.openModal(.end_prompt, out);
 }
@@ -2846,13 +2846,13 @@ test "the prompt before ending a session that others show: only Enter ends it" {
         h.out.clear();
         h.m.askEndForAll(2, &h.out);
         const box = h.m.view().box.?;
-        try testing.expectEqualStrings("2 other clients show this session. End it for everyone?", box.lines[0]);
+        try testing.expectEqualStrings("Other clients: 2. End for all?", box.lines[0]);
         try testing.expect(box.modal);
         try testing.expectEqual(c[1], has(h.key(c[0], 0), .end_for_all));
         try testing.expect(h.m.view().box == null and h.m.view().mode == .game);
     }
     h.m.askEndForAll(1, &h.out);
-    try testing.expectEqualStrings("1 other client shows this session. End it for everyone?", h.m.view().box.?.lines[0]);
+    try testing.expectEqualStrings("Other clients: 1. End for all?", h.m.view().box.?.lines[0]);
     _ = h.key(ctrl('c'), 1);
     try testing.expectEqualStrings(common.ctrl_c_text[0], h.m.view().box.?.lines[0]);
 }
@@ -2959,7 +2959,7 @@ test "a ROM that is running already: attach, start another, or cancel, also with
     }
     h.m.askRunning("mario", 2, &h.out);
     try testing.expectEqualStrings("mario is already running in 2 sessions", h.m.view().box.?.lines[0]);
-    try testing.expectEqualStrings("a  choose one to attach to", h.m.view().box.?.lines[1]);
+    try testing.expectEqualStrings("a  choose one", h.m.view().box.?.lines[1]);
 }
 
 test "the prompt: ':' in TUI mode, watching and on the empty screen, and in every menu; in game mode ':' is the game's" {

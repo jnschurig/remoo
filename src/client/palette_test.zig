@@ -106,22 +106,26 @@ test "palette: attach, detach and kill in bare remoo, also from the message view
     var b: Bare = .{ .in = try .init() };
     defer b.in.deinit();
     defer b.in.killAll();
-    const id = try b.in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "bot" });
+    _ = try b.in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "bot" });
     var r = try b.run(&.{
         .{ .bytes = line("messages"), .out = "o: open ROM" },
         .{ .bytes = line("attach @bot"), .log = "messages opened" },
         .{ .bytes = overGame("detach"), .log = first_picture },
-        .{ .bytes = line("attach @bot"), .out = "it keeps running" },
+        .{ .bytes = line("attach @bot"), .out = "Detached from testcore (session " },
         .{ .bytes = overGame("kill"), .log = first_picture },
-        .{ .bytes = ctrl_c, .out = "killed at frame " },
+        .{ .bytes = ctrl_c, .out = "Ended testcore (session " },
         .{ .bytes = ctrl_c, .out = quit_asked },
     });
     defer r.deinit(testing.allocator);
     try r.expectExit(0);
-    try pty.expectCount(r.log_text, &("info(app): attached to ".* ++ id), 2);
+    try pty.expectCount(r.log_text, "succeeded: Attached to testcore (session bot)\n", 2);
     try pty.expectCount(r.log_text, "messages closed", 1);
-    try pty.expectContains(r.log_text, &("succeeded: detached from session ".* ++ id));
-    try pty.expectContains(r.log_text, "succeeded: killed at frame ");
+    try pty.expectContains(r.log_text, "succeeded: Detached from testcore (session bot)\n");
+    try pty.expectContains(r.log_text, "succeeded: Ended testcore (session bot)\n");
+    for ([_][]const u8{ "Attached", "Detached", "Ended" }) |event| {
+        var buf: [32]u8 = undefined;
+        try pty.expectCount(r.log_text, try std.mem.print(&buf, "(messages): {s}", .{event}), 0);
+    }
     try b.in.expectNone();
 }
 
@@ -157,7 +161,7 @@ test "palette: kill, then Esc and an attach elsewhere before it answers: the fir
             .{ .bytes = typed, .log = first_picture },
         } ++ Attached.sessionMenuThen(Keys.typed('d'))));
         defer a.deinit();
-        try a.expectEnd(0, "(second); it keeps running");
+        try a.expectEnd(0, "(session second)");
         try Attached.waitUntilUnlisted(&in, &first);
         try Attached.expectRunsOn(&in, &second);
     }
@@ -172,7 +176,7 @@ test "palette: `attach` exits once an attach that outlived its session is cancel
     _ = try in.start(&.{ "--speed", "1", "--rom", rom, "--name", "stuck", "--option", testcore.hang_key ++ "=1" });
     var a: Attached = try .run(&in, &first, Attached.quiet_kitty, &.{
         .{ .bytes = comptime overGame("kill") ++ Keys.esc ++ overGame("attach @stuck"), .log = first_picture },
-        .{ .bytes = comptime Keys.esc ++ text("o"), .out = "killed at frame " },
+        .{ .bytes = comptime Keys.esc ++ text("o"), .out = "Ended testcore (session " },
     });
     defer a.deinit();
     try a.expectEnd(0, "");
@@ -197,7 +201,7 @@ test "palette: kill is refused while others show the session, and works with --f
     });
     defer a.deinit();
     try a.r.expectExit(0);
-    try testing.expect(std.mem.find(u8, a.r.out.items, "End it for everyone?") == null);
+    try testing.expect(std.mem.find(u8, a.r.out.items, "End for all?") == null);
     try in.waitForNone();
 }
 
@@ -217,7 +221,7 @@ test "palette: a whole session from the prompt alone: spawn, attach, pause, step
         .{ .bytes = overGame("step 5"), .log = succeeded ++ "paused at frame " },
         .{ .bytes = overGame("save-state \"before the boss\""), .log = succeeded ++ "frame " },
         .{ .bytes = overGame("kill"), .log = succeeded ++ "saved frame " },
-        .{ .bytes = ctrl_c, .log = succeeded ++ "killed at frame " },
+        .{ .bytes = ctrl_c, .log = succeeded ++ "Ended testcore (session " },
         .{ .bytes = ctrl_c, .out = quit_asked },
     });
     defer r.deinit(testing.allocator);
@@ -254,14 +258,14 @@ test "palette: a session that isn't shown is driven with '@', from the empty scr
         .{ .bytes = overGame("step @bot 5"), .log = first_picture },
         .{ .bytes = overGame("kill @bot"), .log = succeeded ++ "frame 10\n" },
         .{ .bytes = comptime text(" --force") ++ enter, .log = " failed: 1 other client is watching " },
-        .{ .bytes = overGame("detach"), .log = succeeded ++ "killed at frame 10\n" },
-        .{ .bytes = ctrl_c, .out = "it keeps running" },
+        .{ .bytes = overGame("detach"), .log = succeeded ++ "Ended testcore (session bot): killed @ 10\n" },
+        .{ .bytes = ctrl_c, .out = "Detached from testcore (session " },
         .{ .bytes = ctrl_c, .out = quit_asked },
     });
     defer r.deinit(testing.allocator);
     try r.expectExit(0);
-    try pty.expectCount(r.log_text, "info(app): attached to ", 1);
-    try pty.expectContains(r.log_text, &("info(app): attached to ".* ++ shown));
+    try pty.expectCount(r.log_text, "Attached to testcore (session ", 1);
+    try pty.expectContains(r.log_text, succeeded ++ "Attached to testcore (session shown)\n");
     while (try watcher.line()) |l| try testing.expect(std.mem.find(u8, l, "\"clients\":2") == null);
     try Attached.waitUntilUnlisted(&b.in, &bot);
     try Attached.expectRunsOn(&b.in, &shown);
@@ -291,7 +295,7 @@ test "palette: `play` and `attach` exit on detach and kill as they do from the q
         defer r.deinit(testing.allocator);
         try r.expectExit(0);
         const told = r.out.items[try r.leaveAt()..];
-        try testing.expectEqual(!way.ends, std.mem.find(u8, told, "it keeps running") != null);
+        try testing.expectEqual(!way.ends, std.mem.find(u8, told, "Detached from testcore (session ") != null);
         if (way.ends) {
             try b.in.waitForNone();
         } else {
@@ -343,7 +347,7 @@ test "palette: a scale and a filter chosen on the empty screen or over a game la
         .{ .bytes = overGame("scale"), .log = first_picture },
         .{ .bytes = overGame("filter"), .log = succeeded ++ "scale 3x" ++ ignored },
         .{ .bytes = overGame("detach"), .log = succeeded ++ "filter smooth" ++ ignored },
-        .{ .bytes = line("scale"), .out = "it keeps running" },
+        .{ .bytes = line("scale"), .out = "Detached from testcore (session " },
         .{ .bytes = ctrl_c, .log = succeeded ++ "scale 3x\n" },
         .{ .bytes = ctrl_c, .out = quit_asked },
     });

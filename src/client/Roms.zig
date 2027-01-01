@@ -88,17 +88,17 @@ pub fn openLast(arena: Allocator, io: Io, saved: ?state.LastRom, core_flag: bool
     var l: OpenLast = .{ .dir = try arena.dupe(u8, dir), .rom = try arena.dupe(u8, lr.path), .core = try arena.dupe(u8, lr.core), .launch = false };
     const name = Io.Dir.path.basename(lr.path);
     if (try missing(arena, io, lr.path)) |why| {
-        l.notice = try arena.print("Last ROM {s} {s}; showing its directory", .{ name, why });
+        l.notice = try arena.print("Last ROM {s}: {s}", .{ why, name });
     } else if (if (core_flag) null else try missing(arena, io, lr.core)) |why| {
-        l.notice = try arena.print("Last ROM {s}: its core {s} {s}; showing its directory", .{ name, Io.Dir.path.basename(lr.core), why });
+        l.notice = try arena.print("Last ROM's core {s}: {s}", .{ why, Io.Dir.path.basename(lr.core) });
     } else l.launch = true;
     return l;
 }
 
 fn missing(arena: Allocator, io: Io, p: []const u8) Allocator.Error!?[]const u8 {
     const st = Io.Dir.cwd().statFile(io, p, .{}) catch |err| return switch (err) {
-        error.FileNotFound => "is missing",
-        else => try arena.print("can't be opened ({s})", .{fs_reason.of(err)}),
+        error.FileNotFound => "missing",
+        else => try arena.print("unreadable ({s})", .{fs_reason.of(err)}),
     };
     return if (st.kind == .directory) "is a directory" else null;
 }
@@ -286,26 +286,22 @@ pub fn unloaded(r: *Roms) Allocator.Error!void {
     r.dirty = true;
 }
 
-pub fn launchFailed(r: *Roms, rom: []const u8, why: []const u8, stopped: bool, now: i96) Allocator.Error!void {
+pub fn launchFailed(r: *Roms, rom: []const u8, why: []const u8, now: i96) Allocator.Error!void {
     try r.reveal(rom, now);
-    try r.showFailure(rom, why, stopped);
+    try r.showFailure(rom, why);
 }
 
-fn showFailure(r: *Roms, rom: []const u8, why: []const u8, stopped: bool) Allocator.Error!void {
+fn showFailure(r: *Roms, rom: []const u8, why: []const u8) Allocator.Error!void {
     log.err("cannot launch {f}: {f}", .{ text.escaped(rom), text.escaped(why) });
     var first: text.Message(256) = .{};
-    first.set("Cannot launch {s}", .{Io.Dir.path.stem(rom)});
-    var lines: [max_reason_lines + 2][]const u8 = undefined;
+    first.set("Launch failed: {s}", .{Io.Dir.path.stem(rom)});
+    var lines: [max_reason_lines + 1][]const u8 = undefined;
     lines[0] = first.message();
     var n: usize = 1;
     var it = std.mem.tokenizeScalar(u8, why, '\n');
     while (it.next()) |line| : (n += 1) {
         if (n > max_reason_lines) break;
         lines[n] = if (std.mem.startsWith(u8, line, "remoo: ")) line["remoo: ".len..] else line;
-    }
-    if (stopped) {
-        lines[n] = "No game is loaded.";
-        n += 1;
     }
     try r.browser.showError(lines[0..n], &r.fx);
 }
@@ -366,10 +362,10 @@ fn launch(r: *Roms, rom_in: []const u8) Allocator.Error!void {
     var why: resolve.Reason = .{};
     const outcome = r.resolveCore(rom, &why) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.Reported => return r.showFailure(rom, why.message(), false),
+        error.Reported => return r.showFailure(rom, why.message()),
         else => {
             log.err("checking the installed cores for {f}: {t}", .{ text.escaped(rom), e });
-            return r.showFailure(rom, @errorName(e), false);
+            return r.showFailure(rom, @errorName(e));
         },
     };
     switch (outcome) {
@@ -379,7 +375,7 @@ fn launch(r: *Roms, rom_in: []const u8) Allocator.Error!void {
         },
         .not_installed => |ni| {
             const platform: catalog.Platform = .native();
-            if (platform.buildbotDir() == null) return r.showFailure(rom, commands.windows_aarch64_msg, false);
+            if (platform.buildbotDir() == null) return r.showFailure(rom, commands.windows_aarch64_msg);
             log.info("{f}: {s} isn't installed; asking to install it", .{ text.escaped(rom), ni.core });
             owned = false;
             r.dropPendingLaunch();
@@ -406,13 +402,13 @@ fn startInstall(r: *Roms) Allocator.Error!void {
     var why: text.Message(256) = .{};
     const inst = r.getInstaller(&why) orelse {
         defer r.dropPendingLaunch();
-        return r.showFailure(pl.rom, why.message(), false);
+        return r.showFailure(pl.rom, why.message());
     };
     const started = inst.start(pl.core, pl.system) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
         log.err("cannot start the install of {s}: {t}", .{ pl.core, e });
         defer r.dropPendingLaunch();
-        return r.showFailure(pl.rom, @errorName(e), false);
+        return r.showFailure(pl.rom, @errorName(e));
     };
     switch (started) {
         .started => {
@@ -421,12 +417,12 @@ fn startInstall(r: *Roms) Allocator.Error!void {
         },
         .refused => |msg| {
             defer r.dropPendingLaunch();
-            try r.showFailure(pl.rom, msg, false);
+            try r.showFailure(pl.rom, msg);
         },
         .busy => {
             log.info("install of {s} not started: a cancelled one is still ending", .{pl.core});
             r.dropPendingLaunch();
-            try r.browser.tell(.warning, "A cancelled install is still ending; try again in a moment", .{});
+            try r.browser.tell(.warning, "A cancelled install is still ending", .{});
             r.dirty = true;
         },
     }
@@ -474,13 +470,13 @@ fn pollInstaller(r: *Roms) Allocator.Error!void {
             const outcome = r.resolveCore(pl.rom, &why) catch |e| {
                 defer r.gpa.free(pl.rom);
                 if (e == error.OutOfMemory) return error.OutOfMemory;
-                return r.showFailure(pl.rom, if (e == error.Reported) why.message() else @errorName(e), false);
+                return r.showFailure(pl.rom, if (e == error.Reported) why.message() else @errorName(e));
             };
             switch (outcome) {
                 .path => |core| r.setReady(pl.rom, core),
                 .not_installed => {
                     defer r.gpa.free(pl.rom);
-                    try r.showFailure(pl.rom, "the core was installed but can't be found", false);
+                    try r.showFailure(pl.rom, "the core was installed but can't be found");
                 },
             }
         },
@@ -489,7 +485,7 @@ fn pollInstaller(r: *Roms) Allocator.Error!void {
             r.browser.installEnded(&r.fx);
             defer r.dropPendingLaunch();
             log.err("install of {s} failed: {s}", .{ pl.core, msg });
-            try r.showFailure(pl.rom, msg, false);
+            try r.showFailure(pl.rom, msg);
         },
         .canceled => log.info("a cancelled install ended", .{}),
     }
@@ -545,15 +541,15 @@ fn startupEvent(r: *Roms, ev: Startup.Event, t: i96) Allocator.Error!bool {
                 .slow => {
                     r.reader.abandon();
                     r.browser.dropRead(&r.fx);
-                    try r.browser.tell(.warning, "{s}{s} didn't answer within 3 s; showing the working directory", .{ what, dir });
+                    try r.browser.tell(.warning, "Unresponsive: {s}{s}", .{ what, dir });
                 },
                 .failed => {
                     r.browser.dropRead(&r.fx);
                     const reason = Listing.reason(r.startup_err);
-                    try r.browser.tell(.warning, "Cannot read {s}{s}: {s}; showing the working directory", .{ what, dir, reason });
+                    try r.browser.tell(.warning, "Unreadable: {s}{s} ({s})", .{ what, dir, reason });
                 },
                 .abandoned => {
-                    try r.browser.tell(.warning, "Stopped reading {s}{s}; showing the working directory", .{ what, dir });
+                    try r.browser.tell(.warning, "Stopped reading {s}{s}", .{ what, dir });
                 },
             }
             try r.browser.open(r.cfg.cwd, .first, t, &r.fx);
@@ -710,16 +706,16 @@ test "openLast: nothing played; the ROM or its core missing; --core skips the co
     const no_rom = (try openLast(arena, testing.io, .{ .path = gone, .core = core }, false)).?;
     try testing.expect(!no_rom.launch);
     try testing.expectEqualStrings(root, no_rom.dir);
-    try testing.expectEqualStrings("Last ROM gone.sfc is missing; showing its directory", no_rom.notice);
+    try testing.expectEqualStrings("Last ROM missing: gone.sfc", no_rom.notice);
 
     const no_core = (try openLast(arena, testing.io, .{ .path = rom, .core = gone }, false)).?;
     try testing.expect(!no_core.launch);
-    try testing.expectEqualStrings("Last ROM game.sfc: its core gone.sfc is missing; showing its directory", no_core.notice);
+    try testing.expectEqualStrings("Last ROM's core missing: gone.sfc", no_core.notice);
     try testing.expect((try openLast(arena, testing.io, .{ .path = rom, .core = gone }, true)).?.launch);
 
     const dir = (try openLast(arena, testing.io, .{ .path = root, .core = core }, false)).?;
     try testing.expect(!dir.launch);
-    try testing.expect(std.mem.endsWith(u8, dir.notice, " is a directory; showing its directory"));
+    try testing.expect(std.mem.startsWith(u8, dir.notice, "Last ROM is a directory: "));
 }
 
 test "joinNotices: the open-last notice first" {

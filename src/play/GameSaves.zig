@@ -73,7 +73,7 @@ pub fn importFailedReason(err: ImportError) []const u8 {
         error.NoFile => "there is no such file",
         error.EmptyFile => "the file is empty",
         error.TooBig => std.fmt.comptimePrint("over {d} MiB: not an SRAM file", .{Sram.max_file >> 20}),
-        error.ReadFailed => "couldn't read the file (see the log)",
+        error.ReadFailed => "unreadable",
     };
 }
 
@@ -178,7 +178,7 @@ pub fn open(gs: *GameSaves, sc: Config, rom_path: []const u8) error{OutOfMemory}
 
 fn off(gs: *GameSaves, comptime fmt: []const u8, args: anytype) void {
     log.warn("saves: off: " ++ fmt, args);
-    gs.notices.say(.warning, "Saving is off: the save directory can't be used (see the log)", .{});
+    gs.notices.say(.warning, "Saving disabled: can't use the save directory", .{});
 }
 
 pub fn coreSaveDir(explicit: ?[]const u8, opened: ?[]const u8, rom_path: []const u8) []const u8 {
@@ -257,7 +257,7 @@ pub fn start(gs: *GameSaves, now: i96) error{OutOfMemory}!void {
                 if (s.auto != null) s.guard.known.set(.sram, .of(sr.original));
             } else |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                else => gs.notices.say(.err, "The game's save couldn't be read ({t}); it won't be saved", .{err}),
+                else => gs.notices.say(.err, "Game save unreadable, saving disabled", .{}),
             }
         } else log.info("saves: the core has no SRAM", .{});
     }
@@ -326,7 +326,7 @@ fn takeIn(gs: *GameSaves, s: *Saving) void {
             .state, .@"resume" => if (s.states) |*st| {
                 var nb: States.Notice = undefined;
                 if (st.onResult(&r, &nb)) |done| {
-                    if (done.notice) |n| gs.notices.say(if (r.err == null) .info else .err, "{s}", .{n});
+                    if (done.notice) |n| gs.notices.sayResult(if (r.err == null) .info else .err, "{s}", .{n});
                     if (done.token) |t| gs.results.appendAssumeCapacity(.{ .token = t, .err = r.err });
                 }
                 if (r.tag.kind == .state and r.written()) gs.savedByHand(s);
@@ -408,7 +408,7 @@ pub fn loadResume(gs: *GameSaves) void {
     var nb: States.Notice = undefined;
     var l = gs.saving.?.states.?.load(.@"resume") catch |err| switch (err) {
         error.Empty => return,
-        else => return gs.notices.say(.err, "{s}; starting fresh", .{States.loadFailedText(&nb, resume_target, err)}),
+        else => return gs.notices.say(.err, "Can't resume: {s}", .{States.loadFailedReason(err)}),
     };
     defer l.deinit();
     gs.notices.say(.info, "{s}", .{States.loadedText(&nb, resume_target, &l)});
@@ -438,10 +438,10 @@ fn statesOrNotice(gs: *GameSaves, verb: []const u8) ?*States {
 }
 
 pub fn sayNowhere(gs: *GameSaves, verb: []const u8, err: error{ NoSaveDir, SavingOff }) void {
-    gs.notices.say(.err, "Can't {s}: {s}", .{ verb, switch (err) {
-        error.NoSaveDir => "this run has no save directory",
-        error.SavingOff => "saving is off (see the log)",
-    } });
+    switch (err) {
+        error.NoSaveDir => gs.notices.sayResult(.err, "Can't {s}: this run has no save directory", .{verb}),
+        error.SavingOff => gs.notices.sayResult(.err, "Saving disabled", .{}),
+    }
 }
 
 pub fn save(gs: *GameSaves, which: layout.Which) void {
@@ -461,7 +461,7 @@ pub fn saveTo(gs: *GameSaves, target: layout.StateArg, token: ?Token) SaveError!
     };
     res catch |err| {
         var nb: States.Notice = undefined;
-        gs.notices.say(.err, "{s}", .{States.saveFailedText(&nb, target, err)});
+        gs.notices.sayResult(.err, "{s}", .{States.saveFailedText(&nb, target, err)});
         return err;
     };
 }
@@ -553,10 +553,10 @@ fn exported(gs: *GameSaves, r: *const Writer.Result) void {
     if (e.token) |t| gs.results.appendAssumeCapacity(.{ .token = t, .err = r.err });
     const name = e.name.message();
     if (r.err) |err| {
-        gs.notices.say(.err, "Couldn't export SRAM to {s} ({t})", .{ name, err });
+        gs.notices.sayResult(.err, "Couldn't export SRAM to {s} ({t})", .{ name, err });
     } else if (e.own) {
-        gs.notices.say(.info, "Saved SRAM", .{});
-    } else gs.notices.say(.info, "Exported SRAM to {s}", .{name});
+        gs.notices.sayResult(.info, "Saved SRAM", .{});
+    } else gs.notices.sayResult(.info, "Exported SRAM to {s}", .{name});
 }
 
 fn isOwnSram(gs: *const GameSaves, path: []const u8) error{OutOfMemory}!bool {
@@ -601,10 +601,10 @@ pub fn importSram(gs: *GameSaves, path: []const u8, engine: *Engine, now: i96) I
     const name = std.Io.Dir.path.basename(path);
     if (bytes.len != mem.len) {
         log.warn("imported SRAM from {s}: {d} bytes, but the core's SRAM is {d}; copied {d}", .{ path, bytes.len, mem.len, n });
-        gs.notices.say(.warning, "Imported SRAM and reset, but the file has {d} bytes, not {d}: {s}", .{ bytes.len, mem.len, name });
+        gs.notices.sayResult(.warning, "Imported SRAM and reset, but the file has {d} bytes, not {d}: {s}", .{ bytes.len, mem.len, name });
     } else {
         log.info("imported SRAM from {s} ({d} bytes)", .{ path, bytes.len });
-        gs.notices.say(.info, "Imported SRAM from {s} and reset", .{name});
+        gs.notices.sayResult(.info, "Imported SRAM from {s} and reset", .{name});
     }
     return .{ .file_size = bytes.len, .sram_size = mem.len };
 }
@@ -624,7 +624,7 @@ pub fn loadFrom(gs: *GameSaves, target: layout.StateArg, engine: *Engine) LoadEr
     var l = gs.readState(st, target) catch |err| {
         switch (err) {
             error.NoSaveDir => |e| gs.sayNowhere("load", e),
-            else => |e| gs.notices.say(if (e == error.Empty) .warning else .err, "{s}", .{States.loadFailedText(&nb, target, e)}),
+            else => |e| gs.notices.sayResult(if (e == error.Empty) .warning else .err, "{s}", .{States.loadFailedText(&nb, target, e)}),
         }
         return err;
     };
@@ -632,11 +632,11 @@ pub fn loadFrom(gs: *GameSaves, target: layout.StateArg, engine: *Engine) LoadEr
     if (engine.paused()) {
         engine.preview() catch |err| log.warn("saves: could not draw the loaded state: {t}", .{err});
         l.reapply() catch |err| {
-            gs.notices.say(.err, "{s}", .{States.loadFailedText(&nb, target, err)});
+            gs.notices.sayResult(.err, "{s}", .{States.loadFailedText(&nb, target, err)});
             return err;
         };
     }
-    gs.notices.say(.info, "{s}", .{States.loadedText(&nb, target, &l)});
+    gs.notices.sayResult(.info, "{s}", .{States.loadedText(&nb, target, &l)});
 }
 
 fn readState(gs: *GameSaves, st: *States, target: layout.StateArg) (States.LoadError || error{NoSaveDir})!States.Loaded {
@@ -874,7 +874,7 @@ test "an unusable save directory turns saving off with a notice" {
     try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "d", .data = "" });
     try h.start(plays);
     try testing.expect(h.gs.saving == null);
-    try testing.expectStringStartsWith(h.said().?, "Saving is off");
+    try testing.expectStringStartsWith(h.said().?, "Saving disabled");
 }
 
 test "a load while paused shows the state and leaves it exact" {
@@ -929,7 +929,7 @@ test "a resume state that fails its checks is left as it is, and the game starts
     try h.start(plays);
     h.gs.loadResume();
     try testing.expectEqual(0, counter());
-    try testing.expectEqualStrings("Can't load the resume state: not a remoo save state; starting fresh", h.said().?);
+    try testing.expectEqualStrings("Can't resume: invalid state", h.said().?);
     const left = try h.resumeState("");
     defer testing.allocator.free(left);
     try testing.expectEqualStrings("not a state", left);

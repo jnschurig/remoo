@@ -36,6 +36,7 @@ pub const Log = struct {
 pub const Entry = struct {
     id: Id,
     level: ?Level = null,
+    result: bool = false,
     head: []u8,
     at: i96 = 0,
     times: u32 = 1,
@@ -95,16 +96,25 @@ pub fn deinit(m: *Messages) void {
 }
 
 pub fn say(m: *Messages, level: Level, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+    return m.addSaid(level, false, fmt, args);
+}
+
+pub fn sayResult(m: *Messages, level: Level, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+    return m.addSaid(level, true, fmt, args);
+}
+
+fn addSaid(m: *Messages, level: Level, result: bool, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
     const head = try m.gpa.print(fmt, args);
     if (m.lastIf(level, head)) |last| {
         m.gpa.free(head);
         last.times += 1;
         last.at = m.clock.now();
+        last.result = result;
         last.said = m.said + 1;
         m.version += 1;
     } else {
         errdefer m.gpa.free(head);
-        _ = try m.add(.{ .id = undefined, .level = level, .head = head, .said = m.said + 1 });
+        _ = try m.add(.{ .id = undefined, .level = level, .result = result, .head = head, .said = m.said + 1 });
     }
     m.said += 1;
     m.to_log.writeFn(m.to_log.ctx, level, m.entries.items[m.entries.items.len - 1].head);

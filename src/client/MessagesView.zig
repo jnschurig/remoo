@@ -42,7 +42,7 @@ const list_keys = [_]Keys.Binding{
 };
 
 const common_keys = [_]Keys.Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
 };
 
 const help_keys = [_]Keys.Binding{

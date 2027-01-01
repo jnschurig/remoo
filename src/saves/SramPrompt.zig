@@ -41,7 +41,7 @@ const Action = enum { type, backspace, delete_word, clear, complete, complete_ba
 const Keys = keytable.KeyTable(Action);
 
 const prompt_keys = [_]Keys.Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
     .{ .keys = &.{.printable}, .label = "type", .action = .type },
     .{ .keys = &.{.{ .named = .backspace }}, .label = "delete a character", .action = .backspace },
     .{ .keys = &.{.{ .ctrl = 'w' }}, .label = "delete a path component", .action = .delete_word },

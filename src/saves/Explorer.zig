@@ -74,7 +74,7 @@ pub const HelpSection = Keys.HelpSection;
 pub const actionFor = Keys.actionFor;
 
 pub const common_keys = [_]Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice, or Enter at the prompt)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
 };
 
 const load_keys = [_]Binding{

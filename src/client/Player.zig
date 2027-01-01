@@ -186,6 +186,16 @@ pub fn say(p: *Player, level: common.Level, comptime fmt: []const u8, args: anyt
     p.flashNew(now);
 }
 
+pub fn sayResult(p: *Player, level: common.Level, comptime fmt: []const u8, args: anytype, now: i96) Allocator.Error!void {
+    try p.panels.messages.sayResult(level, fmt, args);
+    p.flashNew(now);
+}
+
+pub fn relay(p: *Player, st: *const proto.Status, now: i96) Allocator.Error!void {
+    const said = st.notice orelse return;
+    if (st.notice_result) try p.sayResult(st.level(), "{s}", .{said}, now) else try p.say(st.level(), "{s}", .{said}, now);
+}
+
 pub fn sayAndHold(p: *Player, level: common.Level, said: []const u8, now: i96) Allocator.Error!void {
     try p.say(level, "{s}", .{said}, now);
     p.modes.holdNotice(level, p.keepShown(said));
@@ -197,7 +207,7 @@ fn flashNew(p: *Player, now: i96) void {
     var new = m.after(p.flashed);
     p.flashed = m.said;
     while (new.next()) |e| {
-        if (e.level.? == .info and p.modes.showsProblem()) continue;
+        if (e.level.? == .info and !e.result and p.modes.showsProblem()) continue;
         p.flash(e.level.?, e.head, now);
     }
 }
@@ -220,9 +230,9 @@ const News = enum { none, game_mode, tui_mode, panel };
 fn tell(p: *Player, news: News, now: i96) Allocator.Error!void {
     const said = switch (news) {
         .none => return,
-        .game_mode => "Another client switched to game mode",
-        .tui_mode => "Another client switched to TUI mode",
-        .panel => "Another client opened a panel",
+        .game_mode => "Other client: game mode",
+        .tui_mode => "Other client: TUI mode",
+        .panel => "Other client: panel open",
     };
     try p.say(.info, "{s}", .{said}, now);
 }
@@ -390,13 +400,11 @@ pub fn nextOrder(p: *Player, r: ?*Remote, shown: ?registry.Id, now: i96) Allocat
         .attach => |*t| {
             if (!is_shown) return order;
             defer t.deinit();
-            var buf: [max_notice]u8 = undefined;
-            const said = std.mem.print(&buf, "already showing {f}", .{pick.Which{ .meta = &t.meta }}) catch "already showing it";
-            try p.conclude(r, true, said, &t.meta, now);
+            try p.conclude(r, true, "Already shown", &t.meta, now);
         },
         .detach => {
             if (is_shown) return order;
-            try p.conclude(r, true, "that session isn't shown any longer", null, now);
+            try p.conclude(r, true, "Session not shown", null, now);
         },
         .kill => |k| {
             if (is_shown) return order;
@@ -474,7 +482,7 @@ fn openStates(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.
 }
 
 fn openSram(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.Error!void {
-    if (!r.has(if (dir == .save) .export_sram else .import_sram)) return p.say(.err, "This session can't move SRAM in or out", .{}, now);
+    if (!r.has(if (dir == .save) .export_sram else .import_sram)) return p.say(.err, "SRAM unsupported by session", .{}, now);
     const gpa = p.panels.gpa;
     const file = if (r.session.saves) |own| try gpa.dupe(u8, own) else file: {
         const in = if (fs_path.parent(r.session.rom, os)) |at| at.dir else "";
@@ -528,7 +536,7 @@ pub fn openRoms(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
 pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     p.sync.start(false);
     if (p.sync.take()) |result| {
-        try p.say(if (result.failed > 0 or result.alone) .warning else .info, "{f}", .{result}, now);
+        try p.sayResult(if (result.failed > 0 or result.alone) .warning else .info, "{f}", .{result}, now);
     }
     const done = try p.panels.tick(now);
     p.flashNew(now);
@@ -697,7 +705,7 @@ const Rig = struct {
 
     fn took(f: *Rig, e: Remote.Event) !void {
         try f.p.take(&f.r, e, 0);
-        if (e == .status) if (e.status.notice) |n| try f.p.say(e.status.level(), "{s}", .{n}, 0);
+        if (e == .status) try f.p.relay(&e.status, 0);
         while (f.p.nextEarly(&f.r)) |in| _ = try f.p.handle(&f.r, in, 0);
     }
 
@@ -997,7 +1005,7 @@ test "the save and load menus: a slot restores its exact frame, and the menus kn
     _ = try f.stepOnce();
     try testing.expectEqual(saved + 1, try f.counter());
     _ = try f.typed(" l4");
-    try f.untilNotice("slot 4 is empty");
+    try f.untilNotice("State not found");
 }
 
 test "the quick keys: nothing saved yet, then saved and loaded" {
@@ -1009,7 +1017,7 @@ test "the quick keys: nothing saved yet, then saved and loaded" {
     const ctrl_s: keys.Event = .{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true } };
     const ctrl_l: keys.Event = .{ .key = .{ .char = 'l' }, .mods = .{ .ctrl = true } };
     _ = try f.key(ctrl_l);
-    try f.untilNotice("no quick save");
+    try f.untilNotice("State not found");
     const saved = try f.counter();
     _ = try f.key(ctrl_s);
     try f.untilNotice("Quick saved");
@@ -1021,8 +1029,8 @@ test "the quick keys: nothing saved yet, then saved and loaded" {
 
 test "a core without save states, and saving that is off, say so" {
     const cases = [_]struct { dir: []const u8, option: []const u8, why: []const u8 }{
-        .{ .dir = "saves", .option = testcore.serialize_key ++ "=off", .why = "this core doesn't support save states" },
-        .{ .dir = "file/saves", .option = testcore.serialize_key ++ "=on", .why = "saving is off (see the log)" },
+        .{ .dir = "saves", .option = testcore.serialize_key ++ "=off", .why = "States unsupported by core" },
+        .{ .dir = "file/saves", .option = testcore.serialize_key ++ "=on", .why = "Saving disabled" },
     };
     for (cases) |c| {
         var tmp = testing.tmpDir(.{});
@@ -1031,10 +1039,9 @@ test "a core without save states, and saving that is off, say so" {
         var f: Rig = undefined;
         try f.startPaused(&tmp, c.dir, &.{ "--option", c.option });
         defer f.deinit();
-        for ([_][]const u8{ "save", "load" }) |verb| {
-            var buf: [96]u8 = undefined;
-            _ = try f.typed(if (verb[0] == 's') " s1" else " l1");
-            try f.untilNotice(try std.mem.print(&buf, "Can't {s}: {s}", .{ verb, c.why }));
+        for ([_][]const u8{ " s1", " l1" }) |typed| {
+            _ = try f.typed(typed);
+            try f.untilNotice(c.why);
         }
     }
 }
@@ -1127,7 +1134,7 @@ const Alone = struct {
     }
 };
 
-test "every message is listed and logged; the status line keeps a problem over news, and a held one over all" {
+test "every message is listed and logged; the status line keeps a problem over news but not over results, and a held one over all" {
     var a: Alone = undefined;
     try a.init();
     defer a.deinit();
@@ -1136,8 +1143,10 @@ test "every message is listed and logged; the status line keeps a problem over n
     try a.expectShown("Saved slot 1");
     try p.say(.warning, "Saving is off", .{}, 0);
     try a.expectShown("Saving is off");
-    try p.say(.info, "Saved slot 2", .{}, 0);
+    try p.say(.info, "Resumed", .{}, 0);
     try a.expectShown("Saving is off");
+    try p.sayResult(.info, "Saved slot 2", .{}, 0);
+    try a.expectShown("Saved slot 2");
     try p.say(.err, "Can't load", .{}, 0);
     try p.say(.warning, "Sound stopped", .{}, 0);
     try a.expectShown("Sound stopped");
@@ -1148,22 +1157,52 @@ test "every message is listed and logged; the status line keeps a problem over n
     try a.expectShown("Saved slot 3");
 
     try p.sayAndHold(.info, "Saving…", 0);
-    try p.say(.err, "Can't pause", .{}, 0);
+    try p.sayResult(.err, "Can't pause", .{}, 0);
+    try p.sayResult(.info, "Reset", .{}, 0);
     p.flash(.info, "frame 60", 0);
     _ = try p.tick(null, 10 * Modes.status_notice_ns);
     try a.expectShown("Saving…");
-    try a.expectListed(&.{ "Saved slot 1", "Saving is off", "Saved slot 2", "Can't load", "Sound stopped", "Saved slot 3", "Saving…", "Can't pause" });
+    try a.expectListed(&.{ "Saved slot 1", "Saving is off", "Resumed", "Saved slot 2", "Can't load", "Sound stopped", "Saved slot 3", "Saving…", "Can't pause", "Reset" });
     try testing.expectEqualStrings(
         \\info: Saved slot 1
         \\warning: Saving is off
+        \\info: Resumed
         \\info: Saved slot 2
         \\err: Can't load
         \\warning: Sound stopped
         \\info: Saved slot 3
         \\info: Saving…
         \\err: Can't pause
+        \\info: Reset
         \\
     , a.tl.written());
+}
+
+test "a quick save shows over the warning that autosave is off, in every client; the warning stays listed" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var f: Rig = undefined;
+    try f.startPaused(&tmp, "saves", &.{});
+    defer f.deinit();
+    var other: ControlClient = try .remote(f.entries.entries[0].meta.socket);
+    defer other.close();
+    try other.send("{\"id\":1,\"cmd\":\"join\"}\n");
+    try f.until("clients", 2);
+    const root = try tmp.dir.realPathFileAlloc(testing.io, "saves", testing.allocator);
+    defer testing.allocator.free(root);
+    _ = try f.in.start(&.{ "--playable", "--paused", "--rom", rom, "--saves.dir", root });
+    const off = "Autosave off: this game has another session";
+    const d: wait.Deadline = .start(testing.io, off);
+    while (!std.mem.eql(u8, f.p.modes.view().notice orelse "", off)) : (try d.tick()) try f.pump();
+
+    _ = try f.key(.{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true } });
+    try f.untilNotice("Quick saved");
+    try other.expect("\"ok\":true");
+    other.statuses = true;
+    while (std.mem.find(u8, (try other.line()).?, "\"notice\":\"Quick saved\",\"notice_level\":\"info\",\"notice_result\":true") == null) {}
+    const all = f.panels.messages.entries.items;
+    try testing.expectEqualStrings(off, all[all.len - 2].head);
+    try testing.expectEqualStrings("Quick saved", all[all.len - 1].head);
 }
 
 test "a repeated message is shown again, and a long one is cut between characters" {
@@ -1298,7 +1337,7 @@ test "named states that can't be opened leave the game running, with a notice" {
     _ = try f.typed(" p");
     try f.until("paused", false);
     _ = try f.typed(" se");
-    try f.untilNotice("Can't save: this core doesn't support save states");
+    try f.untilNotice("States unsupported by core");
     try testing.expect(!f.panels.isOpen());
     try f.until("paused", false);
 }
@@ -1468,13 +1507,13 @@ test "another client's switches and panels are told, this one's own and those be
     try testing.expectEqual(null, f.p.modes.view().notice);
 
     try other.send("{\"id\":3,\"cmd\":\"set_mode\",\"mode\":\"tui\"}\n");
-    try f.untilNotice("Another client switched to TUI mode");
+    try f.untilNotice("Other client: TUI mode");
     try testing.expectEqual(proto.Mode.tui, f.p.modes.view().mode);
     try other.send("{\"id\":4,\"cmd\":\"set_mode\",\"mode\":\"game\"}\n");
-    try f.untilNotice("Another client switched to game mode");
+    try f.untilNotice("Other client: game mode");
     try testing.expect(!f.p.paused(&f.r));
     try other.send("{\"id\":5,\"cmd\":\"panel\",\"open\":true}\n");
-    try f.untilNotice("Another client opened a panel");
+    try f.untilNotice("Other client: panel open");
     try other.send("{\"id\":6,\"cmd\":\"panel\",\"open\":false}\n");
     try f.until("panel_elsewhere", false);
     try testing.expectEqual(null, f.p.modes.view().notice);
@@ -1530,7 +1569,7 @@ test "the message view leaves the game running, with its buttons released, and i
     try testing.expect(!f.p.paused(&f.r) and f.r.status.?.panel_elsewhere == false);
 
     try f.in.expectCommand(&.{ "save-state", "3" }, 1, "saving is off");
-    const said = "Can't save: saving is off (see the log)";
+    const said = "Saving disabled";
     try f.untilNotice(said);
     const all = f.panels.messages.entries.items;
     const e = all[all.len - 1];
@@ -1548,7 +1587,7 @@ test "the sync menu drives this session as one among the others" {
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
     try f.until("mode", .game);
-    try f.untilNotice("Saving is off: the save directory can't be used (see the log)");
+    try f.untilNotice("Saving disabled: can't use the save directory");
     _ = try f.in.start(&.{ "--rom", rom, "--speed", "1", "--name", "other" });
     _ = try f.typed(" fs=");
     try f.synced("Sync: faster on 2 instances");
@@ -1798,7 +1837,7 @@ test "commands from the prompt: an answer is a notice or opens the view, and a m
     try f.expectRefused("speed 2\\ ", "must be");
     try f.expectRefused("step x", "<n> must be 1 to ");
     try f.expectRefused("save-state 1", "saving is off");
-    try f.expectRefused("info @gone", "no instance 'gone'; running: ");
+    try f.expectRefused("info @gone", "Session unknown: gone");
     try f.expectRefused("pause bot", "write 'pause @bot'");
     try f.expectRefused("ls @bot", "'ls' takes no session");
     try f.expectRefused("messages @bot", "'messages' takes no session");
@@ -1843,7 +1882,7 @@ test "after Esc a command goes on: its answer is a notice, and a long one is in 
     try f.init(&.{ "--playable", "--paused", "--rom", rom });
     defer f.deinit();
     try f.until("paused", true);
-    for ([_][2][]const u8{ .{ "step 3", "frame 3" }, .{ "info", "info is done; its answer is in :messages" } }) |c| {
+    for ([_][2][]const u8{ .{ "step 3", "frame 3" }, .{ "info", "info: answer in :messages" } }) |c| {
         f.p.modes.notice = null;
         try f.enter(c[0]);
         _ = try f.key(.named(.escape));
@@ -2000,7 +2039,7 @@ test "attach, detach and kill of the session shown are handed over, and a sessio
     try f.expectRefused("attach bot", "write 'attach @bot'");
     try f.expectRefused("attach @", "@<session> must be an id");
     try f.expectRefused("attach @bot x", "unexpected argument 'x'");
-    try f.expectRefused("attach @gone", "no instance 'gone'");
+    try f.expectRefused("attach @gone", "Session unknown: gone");
     try f.expectRefused("detach @bot", "'detach' takes no session");
     try f.expectRefused("detach x", "unexpected argument 'x'");
 
@@ -2008,7 +2047,7 @@ test "attach, detach and kill of the session shown are handed over, and a sessio
     try f.untilOrder();
     try testing.expectEqual(null, try f.p.nextOrder(&f.r, id, 0));
     try testing.expect(!f.p.palette.is_open);
-    try testing.expectStringStartsWith(f.p.modes.view().notice.?, "already showing ");
+    try testing.expectStringStartsWith(f.p.modes.view().notice.?, "Already shown");
 
     try f.enter("attach @bot");
     _ = try f.key(.named(.escape));
@@ -2028,6 +2067,6 @@ test "attach, detach and kill of the session shown are handed over, and a sessio
     try testing.expectEqual(null, try f.p.nextOrder(&f.r, null, 0));
     const d: wait.Deadline = .start(testing.io, "the kill");
     while (f.p.palette.running) : (try d.tick()) _ = try f.p.tick(null, Io.Clock.awake.now(testing.io).nanoseconds);
-    try testing.expectStringEndsWith(f.p.modes.view().notice.?, " (bot): killed at frame 0");
+    try testing.expectEqualStrings("Ended testcore (session bot): killed @ 0", f.p.modes.view().notice.?);
     try f.in.waitForNone();
 }

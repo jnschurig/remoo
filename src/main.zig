@@ -323,7 +323,7 @@ fn resolveState(init: std.process.Init, env: dirs.Env, arg: layout.StateArg, rom
                     var nb: States.Notice = undefined;
                     try stderr.print("remoo: {s} (no {s})\n", .{ States.loadFailedText(&nb, .{ .which = w }, error.Empty), file });
                 },
-                .path => try stderr.print("remoo: cannot load the state {s}: there is no such file\n", .{file}),
+                .path => try stderr.print("remoo: cannot load the state {s}: not found\n", .{file}),
             },
             else => try stderr.print("remoo: cannot load the state {s}: {s}\n", .{ file, fs_reason.of(err) }),
         }

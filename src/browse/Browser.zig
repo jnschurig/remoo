@@ -24,9 +24,9 @@ const Browser = @This();
 
 pub const reading_notice_ns: i96 = 250 * std.time.ns_per_ms;
 
-const busy_text = "Still reading another directory; try again in a moment";
+const busy_text = "Still reading another directory";
 const truncated_text = std.fmt.comptimePrint(
-    "This directory has too many entries; only the first {d} were read",
+    "Only the first {d} entries are shown",
     .{(Listing.Options{}).max_entries},
 );
 pub const no_matches_text = PathPrompt.no_matches_text;
@@ -105,7 +105,7 @@ const actionFor = Keys.actionFor;
 pub const bindingFor = Keys.bindingFor;
 
 const common_keys = [_]Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice, or Enter at the prompt)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
 };
 
 pub const browse_keys = [_]Binding{
@@ -347,7 +347,7 @@ pub fn readFailed(b: *Browser, err: anyerror, out: *Effects) Allocator.Error!voi
     log.warn("cannot read {f}: {s}", .{ text.escaped(p.path), Listing.reason(err) });
     if (p.completion != null) {
         defer b.dropPending();
-        if (b.path_prompt != null) try b.setPromptMsg("cannot read {s}: {s}", .{ p.path, Listing.reason(err) });
+        if (b.path_prompt != null) try b.setPromptMsg("Unreadable: {s} ({s})", .{ p.path, Listing.reason(err) });
         out.push(.redraw);
         return;
     }
@@ -398,7 +398,7 @@ fn pathEnterFailed(b: *Browser, err: anyerror, out: *Effects) Allocator.Error!vo
             log.info("path prompt: ROM {f}", .{text.escaped(entered)});
             b.dropPathPrompt();
             owned = false;
-            try b.launchOrSwitch(entered, romStem(entered, b.config.os), out);
+            try b.launchOrSwitch(entered, out);
         },
         error.FileNotFound => try b.setPromptMsg("no such file or directory: {s}", .{entered}),
         else => {
@@ -809,10 +809,10 @@ fn enterSelected(b: *Browser, launch_roms: bool, now: i96, out: *Effects) Alloca
         return b.requestRead(try path.join(b.gpa, dir, e.name, b.config.os), .first, now, out);
     }
     if (!launch_roms) return;
-    try b.launchOrSwitch(try path.join(b.gpa, dir, e.name, b.config.os), e.stem(), out);
+    try b.launchOrSwitch(try path.join(b.gpa, dir, e.name, b.config.os), out);
 }
 
-fn launchOrSwitch(b: *Browser, rom: []u8, stem: []const u8, out: *Effects) Allocator.Error!void {
+fn launchOrSwitch(b: *Browser, rom: []u8, out: *Effects) Allocator.Error!void {
     if (b.loaded) |l| {
         if (std.mem.eql(u8, l.path, rom)) {
             b.gpa.free(rom);
@@ -820,7 +820,7 @@ fn launchOrSwitch(b: *Browser, rom: []u8, stem: []const u8, out: *Effects) Alloc
             out.push(.close);
             return;
         }
-        return b.openSwitchConfirm(rom, stem, out);
+        return b.openSwitchConfirm(rom, out);
     }
     b.emitLaunch(rom, out);
 }
@@ -866,9 +866,9 @@ fn emitLaunch(b: *Browser, rom: []u8, out: *Effects) void {
     out.push(.{ .launch = rom });
 }
 
-fn openSwitchConfirm(b: *Browser, rom: []u8, other: []const u8, out: *Effects) Allocator.Error!void {
+fn openSwitchConfirm(b: *Browser, rom: []u8, out: *Effects) Allocator.Error!void {
     errdefer b.gpa.free(rom);
-    const buf = try b.gpa.print("Stop {s} and launch {s}? Unsaved progress is lost.", .{ b.loaded.?.name, other });
+    const buf = try b.gpa.print("End {s}?", .{b.loaded.?.name});
     b.openBox(.{ .switch_game = rom }, &.{ buf, common.confirm_hint }, buf, out);
 }
 
@@ -1187,11 +1187,6 @@ fn freeSelect(b: *Browser, s: Select) void {
     }
 }
 
-fn romStem(rom: []const u8, os: Os) []const u8 {
-    const name = if (path.parent(rom, os)) |p| p.child_name else rom;
-    return name[0 .. name.len - std.Io.Dir.path.extension(name).len];
-}
-
 const testing = std.testing;
 const logs = @import("../testing/logs.zig");
 const ms = std.time.ns_per_ms;
@@ -1423,7 +1418,7 @@ test "Enter on the loaded ROM resumes it; on another it asks first" {
     const ask = try h.named(.enter);
     try testing.expectEqual(@as(?[]const u8, null), launched(ask));
     const lines = h.b.boxView().?.lines;
-    try testing.expectEqualStrings("Stop Mario and launch Tetris? Unsaved progress is lost.", lines[0]);
+    try testing.expectEqualStrings("End Mario?", lines[0]);
     try testing.expectEqualStrings(common.confirm_hint, lines[1]);
 
     try testing.expect(!has(try h.char('j'), .launch));
@@ -1801,7 +1796,7 @@ test "path prompt: a completion read that fails, is stale, or is cancelled with 
     const lv = logs.quiet();
     try h.b.readFailed(error.AccessDenied, &h.out);
     logs.restore(lv);
-    try testing.expectEqualStrings("cannot read /locked: permission denied", h.b.promptMessage().?);
+    try testing.expectEqualStrings("Unreadable: /locked (permission denied)", h.b.promptMessage().?);
     try testing.expectEqualStrings("/roms", h.b.dir.?);
     try testing.expect(h.b.content == .listing);
 
@@ -1870,7 +1865,7 @@ test "path prompt: Enter goes to a directory or launches a ROM; anything else st
     _ = try h.named(.enter);
     h.out.clear();
     try h.b.readFailed(error.NotDir, &h.out);
-    try testing.expectEqualStrings("Stop Mario and launch Tetris? Unsaved progress is lost.", h.b.boxView().?.lines[0]);
+    try testing.expectEqualStrings("End Mario?", h.b.boxView().?.lines[0]);
 }
 
 test "path prompt: Enter on a slow path shows the reading notice, and Esc cancels the read, not the prompt" {

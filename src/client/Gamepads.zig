@@ -92,7 +92,7 @@ pub const Notice = struct {
         const name = n.pad.identity.name.slice();
         try w.print("{f}", .{text.escaped(if (name.len > 0) name else "Gamepad")});
         const port = n.pad.port orelse return switch (n.what) {
-            .connected => w.print(": not used, since {d} gamepads are connected already", .{map.max_controllers}),
+            .connected => w.print(": not used, {d} gamepads at most", .{map.max_controllers}),
             .disconnected => w.writeAll(" disconnected"),
         };
         switch (n.what) {
@@ -103,7 +103,7 @@ pub const Notice = struct {
         if (port < m.len) return;
         const most = m.system.maxCount();
         if (port >= most) return w.print(", but this system has only {d}", .{most});
-        try w.writeAll(", which isn't set up: add it in the controls screen");
+        try w.writeAll(", not set up");
     }
 };
 
@@ -178,12 +178,12 @@ test "notices name the gamepad and its controller, and say when it can't play" {
     for ([_]Case{
         .{ "DualSense", 0, .connected, .snes, "DualSense: controller 1" },
         .{ "DualSense", 1, .connected, .snes, "DualSense: controller 2" },
-        .{ "DualSense", 4, .connected, .snes, "DualSense: controller 5, which isn't set up: add it in the controls screen" },
+        .{ "DualSense", 4, .connected, .snes, "DualSense: controller 5, not set up" },
         .{ "DualSense", 5, .connected, .snes, "DualSense: controller 6, but this system has only 5" },
-        .{ "DualSense", 1, .connected, .gb, "DualSense: controller 2, which isn't set up: add it in the controls screen" },
+        .{ "DualSense", 1, .connected, .gb, "DualSense: controller 2, not set up" },
         .{ "DualSense", 2, .connected, .gb, "DualSense: controller 3, but this system has only 2" },
         .{ "DualSense", 2, .connected, null, "DualSense: controller 3" },
-        .{ "DualSense", null, .connected, .snes, "DualSense: not used, since 8 gamepads are connected already" },
+        .{ "DualSense", null, .connected, .snes, "DualSense: not used, 8 gamepads at most" },
         .{ "DualSense", 2, .disconnected, .gb, "DualSense disconnected (controller 3)" },
         .{ "DualSense", null, .disconnected, null, "DualSense disconnected" },
         .{ "", 0, .connected, null, "Gamepad: controller 1" },

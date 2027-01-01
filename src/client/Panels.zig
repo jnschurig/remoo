@@ -277,8 +277,8 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
     if (p.deleting != null and p.deleting.? == reply.ticket) {
         const name = if (p.states.selected()) |s| s.name else "";
         switch (reply.result) {
-            .ok => try p.messages.say(.info, "Deleted '{s}'", .{name}),
-            .failed => |f| try p.messages.say(.err, "Couldn't delete '{s}' ({s})", .{ name, f.message }),
+            .ok => try p.messages.sayResult(.info, "Deleted '{s}'", .{name}),
+            .failed => |f| try p.messages.sayResult(.err, "Couldn't delete '{s}' ({s})", .{ name, f.message }),
         }
         return .{};
     }
@@ -301,7 +301,10 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
 fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Allocator.Error!Done {
     const why = switch (result) {
         .ok => |ok| why: {
-            if (!ok.list_states.supported) break :why "this core doesn't support save states";
+            if (!ok.list_states.supported) {
+                try p.messages.say(.err, "States unsupported by core", .{});
+                return .{ .closed = true };
+            }
             p.openListing(dir, ok.list_states.named) catch {
                 p.states.is_open = false;
                 break :why "out of memory";

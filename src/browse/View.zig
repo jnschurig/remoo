@@ -138,10 +138,11 @@ fn listRow(l: *panel.Line, b: *const Browser, fill: Fill, r: usize, rows: usize)
             try l.plain(msg);
         },
         .failed => |err| if (r == 0) {
-            try l.plain(" cannot read ");
+            try l.plain(" Unreadable: ");
             try l.escaped(b.headerDir() orelse "", inner -| 13, false);
-            try l.plain(": ");
+            try l.plain(" (");
             try l.plain(Listing.reason(err));
+            try l.plain(")");
         },
         .no_matches => if (r == 0) {
             try l.plain(" ");
@@ -422,7 +423,7 @@ test "list states: reading, cannot read, empty, no matches" {
     logs.restore(lv);
     try h.render();
     try testing.expectEqualStrings(" /r/Hacks", h.trimmed(1));
-    try testing.expect(std.mem.startsWith(u8, h.trimmed(2), " cannot read /r/Hacks: "));
+    try testing.expect(std.mem.startsWith(u8, h.trimmed(2), " Unreadable: /r/Hacks ("));
     try testing.expect(!std.mem.endsWith(u8, h.line(8), "/0 "));
 
     try h.key(.char('h'));
@@ -556,7 +557,7 @@ test "boxes: install, its progress, the switch confirmation and Ctrl-C" {
     for (0..4) |_| try h.key(.char('j'));
     try h.key(.named(.enter));
     try h.render();
-    try testing.expect(h.lineHas(5, "Stop Zelda and launch Tetris? Unsaved progress is lost."));
+    try testing.expect(h.lineHas(5, "End Zelda?"));
     try testing.expect(h.lineHas(6, common.confirm_hint));
     try h.key(.char('x'));
 
