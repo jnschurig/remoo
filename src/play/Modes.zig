@@ -67,6 +67,7 @@ pub const Effect = union(enum) {
     open_sessions,
     set_mode: SetMode,
     can_play: bool,
+    no_releases,
     end_session,
     end_for_all,
     detach,
@@ -248,7 +249,7 @@ const game_disabled_text = [_][]const u8{
     "If yours has it, try --keyboard kitty.",
 };
 const keys_lost_notice = "The terminal stopped reporting key releases: only gamepads play now";
-const no_release_notice = "This keyboard can't play games: it doesn't report key releases";
+pub const no_releases_text = "This keyboard can't control games: it doesn't send key release events. Use one that does, or a gamepad.";
 const input_lost_text = [_][]const u8{
     "The terminal stopped reporting key releases,",
     "so game input is off.",
@@ -299,6 +300,7 @@ aside: bool = false,
 focused: bool = true,
 sent: [map.max_controllers]host.Buttons = @splat(@splat(false)),
 rechecking: bool = false,
+no_releases: bool = false,
 watching: bool = false,
 empty: bool = false,
 prompt_buf: [160]u8 = undefined,
@@ -374,6 +376,7 @@ pub fn switchToDisabled(m: *Modes, now: i96, out: *Effects) void {
     if (!m.path.hasReleases()) return;
     log.warn("the terminal stopped reporting key releases: game input disabled", .{});
     m.path = .disabled;
+    m.no_releases = false;
     if (m.empty) return out.push(.layers_changed);
     if (m.gamepad and !m.watching) {
         m.releaseKeys();
@@ -405,6 +408,10 @@ pub fn handle(m: *Modes, input: keys.Input, now: i96, paused: bool, out: *Effect
         },
         .key => |e| {
             log.debug("key: {f}", .{e});
+            if (m.no_releases and e.kind == .release) {
+                m.no_releases = false;
+                out.push(.layers_changed);
+            }
             m.handleKey(e, now, paused, out);
         },
         .paste => {},
@@ -561,7 +568,7 @@ pub fn view(m: *const Modes) View {
     return .{
         .mode = m.mode,
         .flag = if (m.watching) .none else switch (m.path) {
-            .kitty, .console => .none,
+            .kitty, .console => if (m.no_releases) .no_game_keys else .none,
             .legacy => .legacy,
             .disabled => if (m.canPlay()) .gamepad_only else .game_disabled,
         },
@@ -732,7 +739,10 @@ fn gameKey(m: *Modes, e_in: keys.Event, now: i96, paused: bool, out: *Effects) v
         .kitty, .console => {
             if (e.kind != .release and m.config.mapping.lookup(e) == null) return;
             if (e.no_release) {
-                m.showNotice(no_release_notice, now);
+                if (m.no_releases) return;
+                m.no_releases = true;
+                log.warn("a game key was pressed on a keyboard that doesn't report key releases", .{});
+                out.push(.no_releases);
                 return out.push(.layers_changed);
             }
             switch (e.kind) {
@@ -3034,17 +3044,19 @@ test "a key that reports no release controls remoo, but never presses a button; 
         }
     };
     const a: keys.Key = .{ .char = 'l' };
-    _ = h.key(typed.key(a), 0);
+    try testing.expectEqualSlices(Effect, &.{ .no_releases, .layers_changed }, h.key(typed.key(a), 0));
     try testing.expect(!h.anyDown());
-    try testing.expectEqualStrings(no_release_notice, h.m.view().notice.?);
+    try testing.expectEqual(common.Flag.no_game_keys, h.m.view().flag);
+    try testing.expectEqual(null, h.m.view().notice);
+    try testing.expectEqual(0, h.key(typed.key(a), 0).len);
     _ = h.key(.{ .key = a }, 1);
     try testing.expect(h.down(.a));
     _ = h.key(typed.key(a), 2);
     try testing.expect(h.down(.a));
+    try testing.expectEqual(common.Flag.no_game_keys, h.m.view().flag);
     _ = h.key(.{ .key = a, .kind = .release }, 3);
     try testing.expect(!h.anyDown());
-    _ = h.tickAt(@divExact(status_notice_ns, ms) + 2);
-    try testing.expectEqual(null, h.m.view().notice);
+    try testing.expectEqual(common.Flag.none, h.m.view().flag);
 
     try testing.expectEqual(Effect{ .engine = .faster }, h.key(typed.key(.{ .char = '+' }), 9000)[0]);
     _ = h.key(typed.key(.{ .char = ' ' }), 9001);
@@ -3055,7 +3067,7 @@ test "a key that reports no release controls remoo, but never presses a button; 
     try testing.expectEqual(Mode.tui, h.m.mode);
     _ = h.key(typed.key(.{ .char = 'i' }), 9004);
     try testing.expectEqual(Mode.game, h.m.mode);
-    try testing.expectEqual(null, h.m.view().notice);
+    try testing.expectEqual(common.Flag.none, h.m.view().flag);
 }
 
 test "gamepad only: a game starts in game mode, where keys press nothing but still control remoo" {

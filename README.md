@@ -152,7 +152,7 @@ remoo play testdata/testcore.rom --core zig-out/lib/remoo_test_libretro.dylib --
 | `--mode-key <chord>` | The Ctrl chord that switches between game mode and TUI mode (default `ctrl-]`): `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too) |
 | `--option`, `--system-dir`, `--save-dir` | As for `run` |
 
-The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, or `GAME MODE DISABLED` in white on red), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
+The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, `GAME MODE DISABLED` in white on red, or a red 󰌐, `NO GAME KEYS` without Nerd Font icons, once a game key is pressed on a keyboard that doesn't report key releases, such as an on-screen one; `:messages` says why), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
 
 ### Keys
 

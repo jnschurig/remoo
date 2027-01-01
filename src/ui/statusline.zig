@@ -67,6 +67,7 @@ const volume_icon = "\u{F057E}";
 const mute_icon = "\u{F0581}";
 const saving_icon = "\u{F0193}";
 const not_saving_icon = "\u{F1643}";
+const no_game_keys_icon = "\u{F0310}";
 
 pub const Audio = union(enum) {
     hidden,
@@ -114,7 +115,7 @@ const component_sep = "  ";
 
 pub const Range = struct { start: usize, end: usize };
 
-pub const Look = enum { alert, strike, warning };
+pub const Look = enum { alert, strike, warning, keys_warning };
 
 const Spans = std.EnumArray(Look, ?Range);
 
@@ -160,7 +161,11 @@ fn segment(buf: *[seg_cap]u8, st: State, list: []const Component) Segment {
 
 fn lookOf(st: State, c: Component) ?struct { Look, usize } {
     return switch (c) {
-        .flags => if (st.flag == .game_disabled) .{ .alert, 0 } else null,
+        .flags => switch (st.flag) {
+            .game_disabled => .{ .alert, 0 },
+            .no_game_keys => .{ .keys_warning, 0 },
+            .none, .legacy, .gamepad_only => null,
+        },
         .saving => if (st.saving == .off) .{ .warning, 0 } else null,
         .audio => if (st.audio == .on and st.audio.on.muted) .{ .strike, mutePrefix(st.icons).len } else null,
         else => null,
@@ -188,6 +193,10 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .legacy => "LEGACY",
             .game_disabled => "GAME MODE DISABLED",
             .gamepad_only => "GAMEPAD ONLY",
+            .no_game_keys => switch (st.icons) {
+                .ascii => "NO GAME KEYS",
+                .nerdfont => no_game_keys_icon,
+            },
         }),
         .clients => if (st.clients > 1) try w.print("{d} clients", .{st.clients}),
         .saving => try w.writeAll(switch (st.saving) {
@@ -262,7 +271,7 @@ pub fn draw(w: *std.Io.Writer, at: u32, row: Row, basic_color: bool) std.Io.Writ
         try w.writeAll(switch (look) {
             .alert => sgr.reset ++ sgr.alert_style,
             .strike => sgr.strike,
-            .warning => if (basic_color) "" else sgr.warning_fg,
+            .warning, .keys_warning => if (basic_color) "" else sgr.warning_fg,
         });
         try w.writeAll(line[r.start..r.end]);
         switch (look) {
@@ -271,7 +280,7 @@ pub fn draw(w: *std.Io.Writer, at: u32, row: Row, basic_color: bool) std.Io.Writ
                 try w.writeAll(style);
             },
             .strike => try w.writeAll(sgr.no_strike),
-            .warning => if (!basic_color) try w.writeAll(style),
+            .warning, .keys_warning => if (!basic_color) try w.writeAll(style),
         }
         pos = r.end;
     }
@@ -433,6 +442,23 @@ test "GAMEPAD ONLY is a flag without the alert color" {
     const row = format(&buf, .{ .mode = .game, .flag = .gamepad_only, .game = game, .stats = steady }, default_layout, 80);
     try testing.expectStringStartsWith(row.text, " GAME  GAMEPAD ONLY  ");
     try testing.expectEqual(null, alertText(row));
+}
+
+test "a keyboard without key releases: a red crossed-out keyboard, or a few words, also beside the red saving item" {
+    const warned = comptime sgr.warning_fg ++ "{s}" ++ boxes.style(false);
+    for ([_]Icons{ .ascii, .nerdfont }, [_][]const u8{ "NO GAME KEYS", no_game_keys_icon }, [_][]const u8{ "no autosave", not_saving_icon }) |icons, item, saving| {
+        var buf: [max_len]u8 = undefined;
+        const row = format(&buf, .{ .mode = .game, .flag = .no_game_keys, .saving = .off, .icons = icons }, default_layout, 60);
+        var want: [64]u8 = undefined;
+        try testing.expectStringStartsWith(row.text, try std.mem.print(&want, " GAME  {s}  ", .{item}));
+        var out: [2 * max_len]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&out);
+        try draw(&w, 12, row, false);
+        for ([_][]const u8{ item, saving }) |red| try testing.expect(std.mem.find(u8, w.buffered(), try std.mem.print(&want, warned, .{red})) != null);
+        w = .fixed(&out);
+        try draw(&w, 12, row, true);
+        try testing.expect(std.mem.find(u8, w.buffered(), sgr.warning_fg) == null);
+    }
 }
 
 test "the audio item beside the GAME MODE DISABLED alert" {

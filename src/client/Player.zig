@@ -570,6 +570,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
                 try p.askPause(r, .{ .pause = .{} }, true);
             }
         },
+        .no_releases => try p.panels.messages.notice(.warning, Modes.no_releases_text),
         .layers_changed => out.redraw = true,
         .toggle_stats => out.toggle_stats = true,
         .force_present => out.force_present = true,
