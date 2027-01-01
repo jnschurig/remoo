@@ -59,7 +59,7 @@ pub const Watch = struct {
             unreadable.set(number);
             if (w.reported.isSet(number)) continue;
             var name_buf: [256]u8 = undefined;
-            w.warnings.add("Can't open {f}: no permission for {s}/{s}", .{
+            w.warnings.add("Can't use {f}: no permission for {s}/{s}", .{
                 text.escaped(attribute(w.io, class, entry.name, "name", &name_buf) orelse "gamepad"),
                 w.dev_path,
                 entry.name,
@@ -158,7 +158,7 @@ test "only gamepads that can't be read are reported, once, and again after they 
     var w = d.watch(&warnings);
     w.check(0);
     try testing.expectEqual(1, warnings.len);
-    try testing.expectStringStartsWith(warnings.first().?.message(), "Can't open gamepad: no permission for ");
+    try testing.expectStringStartsWith(warnings.first().?.message(), "Can't use gamepad: no permission for ");
     try testing.expectStringEndsWith(warnings.first().?.message(), "/event2");
     try w.scan();
     try testing.expectEqual(1, warnings.len);

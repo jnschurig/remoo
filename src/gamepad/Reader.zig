@@ -325,7 +325,7 @@ const Pads = struct {
             if (p.has(id)) continue;
             const slot = p.freeSlot() orelse return;
             slot.* = .{ .id = id };
-            p.open(&slot.*.?, t) catch p.warnings.add("Can't open {f}: {s}", .{ text.escaped(sdl.nameOf(id)), sdl.lastError() });
+            p.open(&slot.*.?, t) catch p.warnings.add("Can't use {f}: {s}", .{ text.escaped(sdl.nameOf(id)), sdl.lastError() });
         }
     }
 
@@ -565,7 +565,7 @@ test "a gamepad that can't be opened at first is tried again" {
     defer r.stop();
     const pad: VirtualPad = try .connect(.{ .name = "Test Pad" });
     const warning = (try nextEvent(r, "the warning")).warning;
-    try testing.expectStringStartsWith(warning.message(), "Can't open Test Pad: ");
+    try testing.expectStringStartsWith(warning.message(), "Can't use Test Pad: ");
     try testing.expectEqual(pad.virtual.id, (try nextEvent(r, "the gamepad to connect")).connected.pad);
     try testing.expectEqual(0, Busy.refusals.load(.acquire));
     try pad.set(.south, true);

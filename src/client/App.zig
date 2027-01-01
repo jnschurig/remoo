@@ -832,7 +832,7 @@ fn turn(a: *App) !?Closed {
     if (a.isStranded()) return .as_asked;
     const now = a.clock.now();
     a.store.tick(now);
-    if (a.store.takeWarning()) |w| try a.player.say(.warning, "{s}", .{w.message()}, now);
+    if (a.store.takeWarning()) |w| try a.player.say(.warning, "{s}", .{w}, now);
     if (a.shown) |*s| if (try a.follow(s, now)) |closed| return closed;
     while (true) {
         while (a.player.nextEarly(a.remote())) |in| if (try a.key(in, now)) |closed| return closed;
@@ -883,7 +883,7 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
             else => {},
         }
     }
-    if (s.client.sound.takeStopped()) try a.player.say(.warning, "Sound stopped: the audio device is gone", .{}, now);
+    if (s.client.sound.takeStopped()) try a.player.say(.warning, "Audio device not detected", .{}, now);
     introduce(s, now);
     if (try a.durationOver(s, now)) |closed| return closed;
     if (try a.keepWaiting(s, now)) |closed| return closed;

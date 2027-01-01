@@ -105,7 +105,7 @@ test "play --no-audio opens no device and says so" {
     defer r.deinit(gpa);
     try r.expectExit(0);
     try expectContains(r.log_text, "info(play): audio: off (--no-audio)");
-    try expectContains(r.log_text, "warning(messages): Volume and last ROM won't be remembered: no home directory");
+    try expectContains(r.log_text, "warning(messages): state.json cannot be written");
     if (std.mem.find(u8, r.log_text, "(audio):") != null) return error.DeviceOpened;
     const leave = try r.leaveAt();
     try expectBetween(r.out.items, leave, r.out.items.len, "audio: none (turned off with --no-audio)");

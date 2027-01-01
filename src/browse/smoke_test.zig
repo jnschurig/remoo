@@ -99,8 +99,8 @@ const Tree = struct {
     fn loadState(t: *Tree, gpa: std.mem.Allocator) !state.State {
         var d = try t.stateDir(gpa);
         defer d.close(testing.io);
-        var why: []const u8 = "";
-        return state.load(testing.io, gpa, d, &why);
+        var warning: ?[]const u8 = null;
+        return state.load(testing.io, gpa, d, &warning);
     }
 
     fn run(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {

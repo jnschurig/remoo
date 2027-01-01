@@ -219,7 +219,7 @@ pub fn governSaves(i: *Instance, interrupted: *const fn () bool) void {
     const around = i.same_saves.waitForEnding(ending_patience, interrupted);
     if (i.same_saves.left_behind) {
         log.warn("another session of this game is still ending; going on without its last saves", .{});
-        i.saves.notices.say(.warning, "Earlier session still ending, its last saves are missing", .{});
+        i.saves.notices.say(.warning, "Previous session still ending", .{});
     }
     i.saves.govern(i.same_saves.others(), around);
 }
@@ -1138,7 +1138,7 @@ test "an earlier session that is still ending when the wait is over is told" {
         f.i.governSaves(always);
         const told = f.notices.after(0);
         if (ending)
-            try testing.expectEqualStrings("Earlier session still ending, its last saves are missing", told.?.text)
+            try testing.expectEqualStrings("Previous session still ending", told.?.text)
         else
             try testing.expectEqual(null, told);
     }
