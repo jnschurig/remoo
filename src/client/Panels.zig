@@ -10,6 +10,8 @@ const common = @import("../ui/common.zig");
 const panel = @import("../ui/panel.zig");
 const keyname = @import("../config/keyname.zig");
 const map = @import("../controls/map.zig");
+const Input = @import("../gamepad/input.zig").Input;
+const Ports = @import("../gamepad/Ports.zig");
 const Host = @import("../controls/Host.zig");
 const Store = @import("../controls/Store.zig");
 const Explorer = @import("../saves/Explorer.zig");
@@ -180,6 +182,19 @@ pub fn openControls(p: *Panels, origin: Host.Origin, name: []const u8, system: m
     const opened = p.controls.open(origin, .{ .running = p.was_running, .name = name, .system = system });
     std.debug.assert(opened.closed == null);
     p.redrawAll();
+}
+
+pub fn bindsPads(p: *const Panels) bool {
+    return p.controls.isOpen() and !p.messages_view.is_open;
+}
+
+pub fn padPressed(p: *Panels, i: Input) void {
+    if (p.controls.padPressed(i).redraw) p.dirty = true;
+}
+
+pub fn setGamepad(p: *Panels, port: u8, identity: ?Ports.Identity) void {
+    p.controls.setGamepad(port, identity);
+    p.dirty = true;
 }
 
 pub fn openStates(p: *Panels, r: *Remote, dir: common.StateDir, name: []const u8) Allocator.Error!void {

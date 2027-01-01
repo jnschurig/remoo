@@ -52,7 +52,11 @@ pub fn runWith(in: *const Instances, id: *const registry.Id, opts: Options, scri
     try envs.appendSlice(gpa, opts.env);
     var args: std.ArrayList([:0]const u8) = .empty;
     defer args.deinit(gpa);
-    try args.appendSlice(gpa, &.{ "attach", ref, "--renderer", "ascii", "--no-config", "--log-file", log_path });
+    try args.appendSlice(gpa, &.{ "attach", ref, "--renderer", "ascii", "--log-file", log_path });
+    const names_config = for (opts.extra) |x| {
+        if (std.mem.eql(u8, x, "--config")) break true;
+    } else false;
+    if (!names_config) try args.append(gpa, "--no-config");
     try args.appendSlice(gpa, opts.extra);
     return .{ .in = in, .r = try pty.runRemoo(gpa, .{ .args = args.items, .log_path = log_path, .env = envs.items }, script) };
 }

@@ -51,7 +51,7 @@ const Rig = struct {
 
     fn frame(r: *Rig, dt_ms: i96) !u16 {
         r.fc.t += dt_ms * ms;
-        r.modes.tick(r.fc.t, &r.fx);
+        r.modes.tick(r.fc.t, r.engine.paused(), &r.fx);
         r.apply();
         r.engine.apply(.step, r.fc.t);
         try testing.expectEqual(1, try r.engine.tick(r.fc.t, Engine.no_budget));

@@ -229,21 +229,42 @@ pub fn template(w: *Writer) Writer.Error!void {
     for (schema.sections) |sec| {
         if (std.mem.eql(u8, sec, "controls")) continue;
         try w.writeByte('\n');
-        try w.print("  {s} = {{\n", .{sec});
-        for (schema.keys, 0..) |k, i| {
-            if (!std.mem.eql(u8, k.section(), sec)) continue;
-            try w.print("    -- {s}\n", .{k.doc});
-            if (k.note) |note| {
-                var lines = std.mem.splitScalar(u8, note, '\n');
-                while (lines.next()) |line| try w.print("    -- {s}\n", .{line});
-            }
-            try w.print("    -- {s} = ", .{k.name()});
-            try schema.show(&defaults, i, w);
-            try w.writeAll(",\n");
-        }
-        try w.writeAll("  },\n");
+        try writeTable(w, &defaults, sec, 1);
     }
     try w.writeAll("}\n");
+}
+
+fn writeTable(w: *Writer, defaults: *const Config, table: []const u8, depth: usize) Writer.Error!void {
+    const name = if (std.mem.findScalarLast(u8, table, '.')) |dot| table[dot + 1 ..] else table;
+    try w.splatByteAll(' ', 2 * depth);
+    try w.print("{s} = {{\n", .{name});
+    var written: []const u8 = "";
+    for (schema.keys, 0..) |k, i| {
+        if (k.path.len <= table.len or k.path[table.len] != '.' or !std.mem.startsWith(u8, k.path, table)) continue;
+        if (std.mem.findScalarPos(u8, k.path, table.len + 1, '.')) |dot| {
+            const inner = k.path[0..dot];
+            if (std.mem.eql(u8, inner, written)) continue;
+            written = inner;
+            try writeTable(w, defaults, inner, depth + 1);
+            continue;
+        }
+        try writeComment(w, depth + 1, k.doc);
+        if (k.note) |note| {
+            var lines = std.mem.splitScalar(u8, note, '\n');
+            while (lines.next()) |line| try writeComment(w, depth + 1, line);
+        }
+        try w.splatByteAll(' ', 2 * (depth + 1));
+        try w.print("-- {s} = ", .{k.path[table.len + 1 ..]});
+        try schema.show(defaults, i, w);
+        try w.writeAll(",\n");
+    }
+    try w.splatByteAll(' ', 2 * depth);
+    try w.writeAll("},\n");
+}
+
+fn writeComment(w: *Writer, depth: usize, line: []const u8) Writer.Error!void {
+    try w.splatByteAll(' ', 2 * depth);
+    try w.print("-- {s}\n", .{line});
 }
 
 const testing = std.testing;
@@ -284,6 +305,8 @@ test "the template has the saves keys and the quick keys" {
         "  saves = {\n    -- Where saves and save states live; nil: the data directory\n    -- dir = nil,",
         "    -- autosave_interval = 10,",
         "    -- resume = true,",
+        "    -- quick_load = \"ctrl-l\",\n    gamepad = {\n      -- Reads gamepads; false: they are never looked for\n      -- enabled = true,\n",
+        "      -- trigger_threshold = 25,\n    },\n  },\n",
     }) |want| {
         if (std.mem.find(u8, aw.written(), want) == null) {
             std.debug.print("template lacks '{s}'\n", .{want});
@@ -305,15 +328,14 @@ test "the template is valid as written and with every key uncommented, and chang
     var lines = std.mem.splitScalar(u8, t, '\n');
     var uncommented: usize = 0;
     while (lines.next()) |line| {
-        const body = "    -- ";
-        if (std.mem.startsWith(u8, line, body) and std.mem.endsWith(u8, line, ",") and std.mem.find(u8, line, " = ") != null) {
-            try un.appendSlice(testing.allocator, "    ");
-            try un.appendSlice(testing.allocator, line[body.len..]);
+        const indent = line.len - std.mem.trimStart(u8, line, " ").len;
+        if (indent >= 4 and std.mem.startsWith(u8, line[indent..], "-- ") and std.mem.endsWith(u8, line, ",") and std.mem.find(u8, line, " = ") != null) {
+            try un.appendSlice(testing.allocator, line[indent + "-- ".len ..]);
             uncommented += 1;
         } else try un.appendSlice(testing.allocator, line);
         try un.append(testing.allocator, '\n');
     }
-    try testing.expectEqual(schema.keys.len - std.enums.values(map.System).len, uncommented);
+    try testing.expectEqual(schema.keys.len - std.enums.values(map.Section).len, uncommented);
     var checked = try validates(un.items);
     defer checked.deinit();
 
@@ -449,6 +471,9 @@ test "config check: controls.lua, alone and required" {
     try t.d.write("remoo/controls.lua", "return { gb = { { keys = { a = 'm' } } } }");
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
     try testing.expectEqualStrings(try a.print("{s} and {s}: ok\n", .{ p, cp }), t.out.written());
+    try t.d.write("remoo/controls.lua", "return { global = { pad = { mode = 'select' } } }");
+    try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
+    try testing.expect(std.mem.find(u8, t.out.written(), "controls.lua: global.pad.mode: \"select\" is also bound to select; games no longer get it\n") != null);
     try t.d.write("remoo/config.lua", "return {}");
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
     try testing.expect(std.mem.find(u8, t.out.written(), "note: the config doesn't require \"controls\"") != null);

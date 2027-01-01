@@ -17,6 +17,8 @@ const fs_path = @import("../fs/path.zig");
 const common = @import("../ui/common.zig");
 const Modes = @import("../play/Modes.zig");
 const scale = @import("../render/scale.zig");
+const Input = @import("../gamepad/input.zig").Input;
+const Reader = @import("../gamepad/Reader.zig");
 const Commands = @import("Commands.zig");
 const Completer = @import("Completer.zig");
 const Link = @import("Link.zig");
@@ -59,6 +61,7 @@ completer: Completer,
 sync: Sync,
 early: [max_early]keys.Input = undefined,
 early_len: usize = 0,
+key_pressed: bool = false,
 paused_before: bool = false,
 asked: ?Asked = null,
 catching_up: ?CatchingUp = null,
@@ -75,8 +78,10 @@ pub fn init(modes: Modes.Config, panels: *Panels, commands: Commands, sync: Sync
         .os = os,
     };
     const runner = &commands.runner;
+    var config = modes;
+    config.global = panels.controls.global();
     return .{
-        .modes = .init(modes),
+        .modes = .init(config),
         .panels = panels,
         .palette = .init(panels.gpa, palette),
         .commands = commands,
@@ -94,6 +99,7 @@ pub fn deinit(p: *Player) void {
 
 pub fn begin(p: *Player) void {
     if (!p.palette.running) p.early_len = 0;
+    p.key_pressed = false;
     p.forget();
     p.modes.beginSession();
 }
@@ -158,7 +164,7 @@ pub fn take(p: *Player, r: *Remote, event: Remote.Event, now: i96) Allocator.Err
     }
 }
 
-fn systemOf(r: *const Remote) map.System {
+pub fn systemOf(r: *const Remote) map.System {
     return .named(r.session.system);
 }
 
@@ -193,6 +199,11 @@ pub fn showUnlisted(p: *Player, notice: []const u8, now: i96) void {
     w.writeAll(text.utf8Cut(notice, p.shown.len - w.end)) catch unreachable;
     p.modes.showNotice(w.buffered(), now);
     p.panels.dirty = true;
+}
+
+pub fn tellGamepad(p: *Player, said: []const u8, now: i96) Allocator.Error!void {
+    if (p.modes.notice) |n| if (n.until == null) return p.panels.messages.notice(.info, said);
+    try p.showNotice(.info, said, now);
 }
 
 const News = enum { none, game_mode, tui_mode, panel };
@@ -237,6 +248,7 @@ pub fn view(p: *const Player) Modes.View {
 
 pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error!Outcome {
     const ctrl_c = in == .key and in.key.isCtrlC();
+    if (in == .key and in.key.kind == .press) p.key_pressed = true;
     if (r) |x| if (x.status == null and !ctrl_c) {
         p.keep(in);
         return .{};
@@ -285,6 +297,40 @@ pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error
     }
     if (p.panels.cover()) return p.afterPanel(r, try p.panels.handle(r, in, now), now);
     p.modes.handle(in, now, p.paused(r), &p.fx);
+    return p.apply(r, now);
+}
+
+pub fn takesPads(p: *const Player, r: ?*const Remote) bool {
+    return p.playsPads(r) or p.bindsPads();
+}
+
+fn bindsPads(p: *const Player) bool {
+    return p.panels.bindsPads() and !p.palette.is_open and p.modes.padsCanAct();
+}
+
+fn playsPads(p: *const Player, r: ?*const Remote) bool {
+    const x = r orelse return false;
+    return x.status != null and p.catching_up == null and !p.palette.is_open and !p.panels.isOpen() and p.modes.takesPads();
+}
+
+pub fn padInput(p: *Player, r: ?*Remote, port: ?u8, i: Input, change: Reader.Event.Change, now: i96) Allocator.Error!Outcome {
+    if (change == .pressed and !p.playsPads(r)) {
+        if (p.bindsPads()) p.panels.padPressed(i);
+        return .{};
+    }
+    p.modes.padInput(port, i, change, now, p.paused(r), &p.fx);
+    return p.apply(r, now);
+}
+
+pub fn padConnected(p: *Player, r: ?*Remote, at_start: bool, now: i96) Allocator.Error!Outcome {
+    const status = if (r) |x| x.status else null;
+    const mode = if (status) |s| s.mode else null;
+    p.modes.padConnected(mode orelse .game, at_start and !p.key_pressed, &p.fx);
+    return p.apply(r, now);
+}
+
+pub fn padGone(p: *Player, r: ?*Remote, port: ?u8, any_left: bool, now: i96) Allocator.Error!Outcome {
+    p.modes.padGone(port, any_left, &p.fx);
     return p.apply(r, now);
 }
 
@@ -485,7 +531,7 @@ pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     };
     try p.finish(r, now);
     if (try p.completer.tick(&p.palette, if (r) |x| x.session.id else null, now)) p.fx.push(.layers_changed);
-    p.modes.tick(now, &p.fx);
+    p.modes.tick(now, p.paused(r), &p.fx);
     return p.apply(r, now);
 }
 
@@ -524,6 +570,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
                 try p.askPause(r, .{ .pause = .{} }, true);
             }
         },
+        .no_releases => try p.panels.messages.notice(.warning, Modes.no_releases_text),
         .layers_changed => out.redraw = true,
         .toggle_stats => out.toggle_stats = true,
         .force_present => out.force_present = true,
@@ -774,6 +821,42 @@ const Rig = struct {
     }
 };
 
+test "gamepads press nothing before the first status, in the palette or behind a panel; releases always arrive" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try testing.expect(!f.p.takesPads(null) and !f.p.takesPads(&f.r));
+    while (f.r.status == null) _ = try f.next();
+    try f.settle();
+    try testing.expect(f.p.takesPads(&f.r));
+
+    const down = struct {
+        fn get(p: *const Player) bool {
+            return std.mem.findScalar(bool, &p.modes.sent[0], true) != null;
+        }
+    }.get;
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(down(&f.p));
+    f.p.palette.open();
+    try testing.expect(!f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, 0, .south, .released, 0);
+    try testing.expect(!down(&f.p));
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(!down(&f.p));
+    f.p.palette.close();
+
+    f.p.showMessages(null);
+    try testing.expect(!f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(!down(&f.p));
+    f.panels.closeMessages();
+
+    _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+    try testing.expect(down(&f.p));
+    _ = try f.p.padGone(&f.r, 0, false, 0);
+    try testing.expect(!down(&f.p));
+}
+
 test "a player's switches and pauses reach the session, and the session's reach the player" {
     var f: Rig = undefined;
     try f.init(&.{ "--playable", "--rom", rom });
@@ -821,11 +904,54 @@ test "a terminal that stops reporting key releases pauses the game of its only c
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
     try f.until("mode", .game);
-    f.p.modes.switchToDisabled(&f.p.fx);
+    f.p.modes.switchToDisabled(0, &f.p.fx);
     _ = try f.p.apply(&f.r, 0);
     try f.until("paused_by", .pause);
     try testing.expectEqual(proto.Mode.game, f.r.status.?.mode.?);
     try testing.expectEqual(proto.Mode.tui, f.p.modes.view().mode);
+}
+
+test "without key releases, a gamepad found at the start plays at once, unless a key was pressed or the session is in TUI mode" {
+    const logs = @import("../testing/logs.zig");
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    const Case = struct { at_start: bool = true, key: ?u8 = null, in_tui: bool = false, want: proto.Mode };
+    for ([_]Case{
+        .{ .want = .game },
+        .{ .key = 'o', .want = .tui },
+        .{ .at_start = false, .want = .tui },
+        .{ .in_tui = true, .want = .tui },
+    }) |c| {
+        errdefer std.debug.print("{any}\n", .{c});
+        var f: Rig = undefined;
+        try f.init(&.{ "--playable", "--rom", rom });
+        defer f.deinit();
+        f.p.modes = .init(.{ .path = .disabled });
+        f.r.can_play = false;
+        f.p.begin();
+        if (c.in_tui) {
+            var other: ControlClient = try .remote(f.entries.entries[0].meta.socket);
+            defer other.close();
+            try other.send("{\"id\":1,\"cmd\":\"join\"}\n{\"id\":2,\"cmd\":\"set_mode\",\"mode\":\"tui\"}\n");
+            try other.expect("\"clients\":");
+            try other.expect("\"mode\":\"tui\"");
+        }
+        const session: proto.Mode = if (c.in_tui) .tui else .game;
+        try f.until("mode", session);
+        try testing.expectEqual(proto.Mode.tui, f.p.modes.view().mode);
+        if (c.key) |k| _ = try f.key(.char(k));
+        _ = try f.p.padConnected(&f.r, c.at_start, 0);
+        try testing.expectEqual(c.want, f.p.modes.view().mode);
+        try testing.expect((try f.untilReply(.join)) == .ok);
+        try testing.expectEqual(session, f.r.status.?.mode.?);
+
+        _ = try f.key(.char('i'));
+        try f.settle();
+        try f.until("mode", .game);
+        try testing.expectEqual(proto.Mode.game, f.p.modes.view().mode);
+        _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+        try testing.expect((try f.untilReply(.hold)) == .ok);
+    }
 }
 
 test "the save and load menus: a slot restores its exact frame, and the menus know when it was saved" {
@@ -1182,8 +1308,8 @@ test "the controls screen pauses the game; a rebind is saved, and reaches the co
     try testing.expect(f.panels.controls.isOpen());
     try f.until("paused_by", .panel);
     const screen = &f.panels.controls.screen;
-    try testing.expectEqual(map.System.retropad, screen.system);
-    screen.row = @intCast(std.mem.findScalar(map.Button, screen.system.buttons(), .a).?);
+    try testing.expectEqual(map.Section.retropad, screen.section);
+    screen.row = @intCast(std.mem.findScalar(map.Button, screen.section.system().?.buttons(), .a).?);
     _ = try f.key(.named(.enter));
     _ = try f.typed("m");
     const saved = try f.in.tmp.dir.readFileAlloc(testing.io, "controls.lua", testing.allocator, .limited(1 << 16));
@@ -1195,6 +1321,32 @@ test "the controls screen pauses the game; a rebind is saved, and reaches the co
     _ = try f.typed("m");
     try testing.expect(f.p.modes.buttons(0)[@import("libretro").RETRO_DEVICE_ID_JOYPAD_A]);
     try testing.expect((try f.untilReply(.hold)) == .ok);
+}
+
+test "the controls screen binds new gamepad presses only: not a stick already held, nor without the focus or under the palette" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    _ = try f.typed(" c");
+    _ = try f.p.padInput(&f.r, 0, .rstick_up, .pressed, 0);
+    _ = try f.key(.named(.enter));
+    const screen = &f.panels.controls.screen;
+    const up: map.Slot = .{ .port = 0, .button = .up };
+    _ = try f.p.padInput(&f.r, 0, .rstick_left, .already_held, 0);
+    f.p.modes.setFocus(false);
+    try testing.expect(!f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, 0, .r3, .pressed, 0);
+    f.p.modes.setFocus(true);
+    f.p.palette.open();
+    _ = try f.p.padInput(&f.r, 0, .r3, .pressed, 0);
+    f.p.palette.close();
+    try testing.expect(screen.overlay.? == .prompt);
+    try testing.expectEqual(.dpup, screen.mapping().getPad(up));
+    try testing.expect(f.p.takesPads(&f.r));
+    _ = try f.p.padInput(&f.r, null, .r3, .pressed, 0);
+    try testing.expectEqual(null, screen.overlay);
+    try testing.expectEqual(.r3, screen.mapping().getPad(up));
 }
 
 test "another client's switches and panels are told, this one's own and those before it aren't" {

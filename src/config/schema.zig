@@ -12,6 +12,8 @@ const Fetcher = @import("../cores/Fetcher.zig");
 const Config = @import("Config.zig");
 const keyname = @import("keyname.zig");
 const map = @import("../controls/map.zig");
+const controls_file = @import("../controls/file.zig");
+const gamepad = @import("../gamepad/input.zig");
 const term_keys = @import("../term/keys.zig");
 const term_text = @import("../term/text.zig");
 const suggest = @import("suggest.zig");
@@ -38,10 +40,6 @@ pub const Key = struct {
 
     pub fn section(k: Key) []const u8 {
         return k.path[0..std.mem.findScalar(u8, k.path, '.').?];
-    }
-
-    pub fn name(k: Key) []const u8 {
-        return k.path[std.mem.findScalar(u8, k.path, '.').? + 1 ..];
     }
 
     pub fn usedByRun(k: Key, playable: bool) bool {
@@ -117,6 +115,10 @@ pub const keys = [_]Key{
     },
     quickKeyFor("input.quick_save", "Writes the quick save state, in game and TUI mode"),
     quickKeyFor("input.quick_load", "Loads the quick save state, in game and TUI mode"),
+    boolKey("input.gamepad.enabled", "Reads gamepads; false: they are never looked for"),
+    boolKey("input.gamepad.accept_background_input", "Gamepads also act while the terminal doesn't have focus, in every open remoo at once"),
+    percentKey("input.gamepad.stick_threshold", "How far a stick must be pushed to count as pressed, in percent", 10, 90),
+    percentKey("input.gamepad.trigger_threshold", "How far L2 or R2 must be pulled to count as pressed, in percent", 10, 90),
     .{
         .path = "audio.volume",
         .doc = "\"last\": the remembered volume and mute; a number 0-100: start there, unmuted",
@@ -199,6 +201,13 @@ pub const keys = [_]Key{
         .apply = applyAutosaveInterval,
     },
     boolKey("saves.resume", "Quitting a game saves its state; its next launch resumes there"),
+    .{
+        .path = "controls.global",
+        .doc = "Gamepad inputs for remoo's own functions, in every system; they win over game buttons",
+        .expected = "a table such as " ++ global_example,
+        .flag = false,
+        .apply = applyGlobal,
+    },
     controlsKey(.snes),
     controlsKey(.nes),
     controlsKey(.gb),
@@ -216,6 +225,26 @@ pub const sections = blk: {
     break :blk out;
 };
 
+const nested_paths = blk: {
+    @setEvalBranchQuota(10_000);
+    var out: []const []const u8 = &key_paths;
+    for (keys) |k| {
+        var end = k.section().len;
+        while (std.mem.findScalarPos(u8, k.path, end + 1, '.')) |dot| : (end = dot) {
+            const table = k.path[0..dot];
+            for (out) |o| {
+                if (std.mem.eql(u8, o, table)) break;
+            } else out = out ++ &[_][]const u8{table};
+        }
+    }
+    break :blk out;
+};
+
+pub fn isTable(path: []const u8) bool {
+    for (keys) |k| if (k.path.len > path.len and k.path[path.len] == '.' and std.mem.startsWith(u8, k.path, path)) return true;
+    return false;
+}
+
 pub fn find(path: []const u8) ?usize {
     for (keys, 0..) |k, i| if (std.mem.eql(u8, k.path, path)) return i;
     return null;
@@ -224,15 +253,15 @@ pub fn find(path: []const u8) ?usize {
 const Report = struct {
     errors: []const []const u8,
     warnings: []const []const u8,
-    via_controls_lua: std.EnumSet(map.System) = .empty,
+    via_controls_lua: std.EnumSet(map.Section) = .empty,
 };
 
 pub fn validate(cfg: *Config, scratch: Allocator, root: Value, opts: Options) Allocator.Error!Report {
     var errors: std.ArrayList([]const u8) = .empty;
     var warnings: std.ArrayList([]const u8) = .empty;
-    var via: std.EnumSet(map.System) = .empty;
+    var walk: Walk = .{ .cfg = cfg, .scratch = scratch, .opts = opts, .errors = &errors, .warnings = &warnings };
     switch (root) {
-        .table => {},
+        .table => |entries| try walk.table("", entries, null),
         .nil => {
             try errors.append(scratch, "the config returned nothing: end it with `return { ... }`");
             return .{ .errors = errors.items, .warnings = warnings.items };
@@ -242,51 +271,60 @@ pub fn validate(cfg: *Config, scratch: Allocator, root: Value, opts: Options) Al
             return .{ .errors = errors.items, .warnings = warnings.items };
         },
     }
-    for (root.table) |e| {
-        if (e.key != .string) {
-            try warnings.append(scratch, try scratch.print("[{f}]: unknown key, ignored", .{described(e.key)}));
-            continue;
-        }
-        const sec = e.key.string;
-        if (!isSection(sec)) {
-            try warnings.append(scratch, try unknownKey(scratch, sec, sec, sections));
-            continue;
-        }
-        const own: ?Value = if (std.mem.eql(u8, sec, "controls")) opts.controls_lua else null;
-        if (own != null and own.?.eql(e.value) and e.value != .table) continue;
-        if (e.value != .table) {
-            try errors.append(scratch, try scratch.print("{s}: expected a table, got {f}", .{ sec, described(e.value) }));
-            continue;
-        }
-        for (e.value.table) |f| {
-            if (own) |o| if (f.key == .string) if (o.get(f.key.string)) |ov| if (ov.eql(f.value)) {
-                if (std.meta.stringToEnum(map.System, f.key.string)) |sys| via.insert(sys);
+    for (std.enums.values(map.Section)) |sec| {
+        if (cfg.source[controlsIndex(sec)] == .config) cfg.controls_from.set(sec, .config);
+    }
+    if (opts.cross_check and errors.items.len == 0) {
+        try errors.appendSlice(scratch, try crossCheck(cfg, scratch));
+        try warnings.appendSlice(scratch, try crossWarnings(cfg, scratch, .all));
+    }
+    return .{ .errors = errors.items, .warnings = warnings.items, .via_controls_lua = walk.via };
+}
+
+const Walk = struct {
+    cfg: *Config,
+    scratch: Allocator,
+    opts: Options,
+    errors: *std.ArrayList([]const u8),
+    warnings: *std.ArrayList([]const u8),
+    via: std.EnumSet(map.Section) = .empty,
+
+    fn table(w: *Walk, at: []const u8, entries: []const lua.Entry, own: ?Value) Allocator.Error!void {
+        for (entries) |e| {
+            if (own) |o| if (e.key == .string) if (o.get(e.key.string)) |ov| if (ov.eql(e.value)) {
+                if (std.meta.stringToEnum(map.Section, e.key.string)) |sec| w.via.insert(sec);
                 continue;
             };
-            if (f.key != .string) {
-                try warnings.append(scratch, try scratch.print("{s}[{f}]: unknown key, ignored", .{ sec, described(f.key) }));
+            if (e.key != .string) {
+                try w.warn("{s}[{f}]: unknown key, ignored", .{ at, described(e.key) });
                 continue;
             }
-            const full = try scratch.print("{s}.{s}", .{ sec, f.key.string });
-            const i = find(full) orelse {
-                try warnings.append(scratch, try unknownKey(scratch, full, full, &key_paths));
-                continue;
-            };
-            if (!try applyOne(cfg, scratch, i, f.value, opts, &warnings, &errors, .{ .prefix = keys[i].path })) continue;
-            cfg.source[i] = .config;
+            const name = e.key.string;
+            const path = if (at.len == 0) name else try w.scratch.print("{s}.{s}", .{ at, name });
+            if (std.mem.findScalar(u8, name, '.') != null) {
+                try w.warn("{s}: unknown key, ignored", .{path});
+            } else if (find(path)) |i| {
+                if (try applyOne(w.cfg, w.scratch, i, e.value, w.opts, w.warnings, w.errors, .{ .prefix = keys[i].path })) w.cfg.source[i] = .config;
+            } else if (isTable(path)) {
+                const inner: ?Value = if (std.mem.eql(u8, path, "controls")) w.opts.controls_lua else null;
+                if (e.value == .table) {
+                    try w.table(path, e.value.table, inner);
+                } else if (inner == null or !inner.?.eql(e.value)) {
+                    try w.errors.append(w.scratch, try w.scratch.print("{s}: expected a table, got {f}", .{ path, described(e.value) }));
+                }
+            } else try w.warnings.append(w.scratch, try unknownKey(w.scratch, path, path, if (at.len == 0) sections else nested_paths));
         }
     }
-    for (std.enums.values(map.System)) |sys| {
-        if (cfg.source[controlsIndex(sys)] == .config) cfg.controls_from.set(sys, .config);
+
+    fn warn(w: *Walk, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+        try w.warnings.append(w.scratch, try w.scratch.print(fmt, args));
     }
-    if (opts.cross_check and errors.items.len == 0) try errors.appendSlice(scratch, try crossCheck(cfg, scratch));
-    return .{ .errors = errors.items, .warnings = warnings.items, .via_controls_lua = via };
-}
+};
 
 pub fn validateControlsLua(cfg: *Config, scratch: Allocator, root: Value, opts: Options) Allocator.Error!Report {
     var errors: std.ArrayList([]const u8) = .empty;
     var warnings: std.ArrayList([]const u8) = .empty;
-    var own: Config.OwnControls = .initFill(null);
+    var own: map.Saved = .{};
     defer cfg.controls_lua = own;
     if (root != .table) {
         try errors.append(scratch, try scratch.print(controls_label ++ "expected the module to return a table of systems, such as {{ snes = {{ {s} }} }}, got {f}", .{ controller_example, described(root) }));
@@ -297,25 +335,19 @@ pub fn validateControlsLua(cfg: *Config, scratch: Allocator, root: Value, opts: 
             try warnings.append(scratch, try scratch.print(controls_label ++ "[{f}]: unknown key, ignored", .{described(e.key)}));
             continue;
         }
-        const sys = std.meta.stringToEnum(map.System, e.key.string) orelse {
-            try warnings.append(scratch, try unknownKey(scratch, try scratch.print(controls_label ++ "{s}", .{e.key.string}), e.key.string, &system_names));
+        const sec = std.meta.stringToEnum(map.Section, e.key.string) orelse {
+            try warnings.append(scratch, try unknownKey(scratch, try scratch.print(controls_label ++ "{s}", .{e.key.string}), e.key.string, @typeInfo(map.Section).@"enum".field_names));
             continue;
         };
         var tmp: Config = .{};
-        if (try applyOne(&tmp, scratch, controlsIndex(sys), e.value, opts, &warnings, &errors, .{ .prefix = controls_label ++ "", .label = controls_label, .path = e.key.string }))
-            own.set(sys, tmp.controlsFor(sys).*);
+        if (try applyOne(&tmp, scratch, controlsIndex(sec), e.value, opts, &warnings, &errors, .{ .prefix = controls_label ++ "", .label = controls_label, .path = e.key.string })) {
+            if (sec.system()) |sys| own.set(sys, tmp.controlsFor(sys).*) else own.global = tmp.controls.global;
+        }
     }
     return .{ .errors = errors.items, .warnings = warnings.items };
 }
 
-const controls_label = @import("../controls/file.zig").name ++ ": ";
-
-const system_names = blk: {
-    const vs = std.enums.values(map.System);
-    var out: [vs.len][]const u8 = undefined;
-    for (vs, 0..) |v, i| out[i] = @tagName(v);
-    break :blk out;
-};
+const controls_label = controls_file.name ++ ": ";
 
 pub fn validateLayered(cfg: *Config, scratch: Allocator, root: Value, controls_lua: ?Value, requires: bool, opts: Options) Allocator.Error!Report {
     cfg.requires_controls = requires;
@@ -326,12 +358,12 @@ pub fn validateLayered(cfg: *Config, scratch: Allocator, root: Value, controls_l
     o.cross_check = false;
     const report = try validate(cfg, scratch, root, o);
     var it = report.via_controls_lua.iterator();
-    while (it.next()) |sys| {
+    while (it.next()) |sec| {
         const own = cfg.controls_lua orelse break;
-        const m = own.get(sys) orelse continue;
-        cfg.controlsForMut(sys).* = m;
-        cfg.source[controlsIndex(sys)] = .config;
-        cfg.controls_from.set(sys, .@"controls.lua");
+        if (!own.has(sec)) continue;
+        if (sec.system()) |sys| cfg.controlsForMut(sys).* = own.get(sys).? else cfg.controls.global = own.global.?;
+        cfg.source[controlsIndex(sec)] = .config;
+        cfg.controls_from.set(sec, .@"controls.lua");
     }
     var errors: std.ArrayList([]const u8) = .empty;
     try errors.appendSlice(scratch, own_report.errors);
@@ -340,7 +372,7 @@ pub fn validateLayered(cfg: *Config, scratch: Allocator, root: Value, controls_l
     var warnings: std.ArrayList([]const u8) = .empty;
     try warnings.appendSlice(scratch, own_report.warnings);
     try warnings.appendSlice(scratch, report.warnings);
-    if (opts.cross_check) try warnings.appendSlice(scratch, try shadowedInControlsLua(cfg, scratch));
+    if (opts.cross_check) try warnings.appendSlice(scratch, try crossWarnings(cfg, scratch, .all));
     return .{ .errors = errors.items, .warnings = warnings.items, .via_controls_lua = report.via_controls_lua };
 }
 
@@ -365,6 +397,7 @@ pub fn keepRunKeys(cfg: *Config, playable: bool) void {
 
 pub fn crossCheck(cfg: *const Config, scratch: Allocator) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
+    const reserved = cfg.input.reserved();
     const pairs = [_][2]keyname.Reserved.Which{
         .{ .leader, .mode_key },
         .{ .quick_save, .leader },
@@ -373,29 +406,65 @@ pub fn crossCheck(cfg: *const Config, scratch: Allocator) Allocator.Error![]cons
         .{ .quick_load, .mode_key },
         .{ .quick_load, .quick_save },
     };
-    for (pairs) |p| if (cfg.input.get(p[0]).eql(cfg.input.get(p[1])))
-        try out.append(scratch, try scratch.print("input.{t}: the same key as input.{t} ({f}); they must differ", .{ p[0], p[1], cfg.input.get(p[0]) }));
+    for (pairs) |p| if (reserved.get(p[0]).eql(reserved.get(p[1])))
+        try out.append(scratch, try scratch.print("input.{t}: the same key as input.{t} ({f}); they must differ", .{ p[0], p[1], reserved.get(p[0]) }));
     for (std.enums.values(map.System)) |sys| {
-        if (cfg.controls_from.get(sys) == .config)
+        if (cfg.controls_from.get(.of(sys)) == .config)
             try reservedIn(cfg, scratch, &out, "controls.", @tagName(sys), cfg.controlsFor(sys), "");
     }
     return out.items;
 }
 
-pub fn shadowedInControlsLua(cfg: *const Config, scratch: Allocator) Allocator.Error![]const []const u8 {
+pub const Covered = enum { set_in_config, all };
+
+pub fn crossWarnings(cfg: *const Config, scratch: Allocator, covered: Covered) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    const own = cfg.controls_lua orelse return out.items;
-    for (std.enums.values(map.System)) |sys| {
+    if (cfg.controls_lua) |own| for (std.enums.values(map.System)) |sys| {
         const m = own.get(sys) orelse continue;
         try reservedIn(cfg, scratch, &out, controls_label, @tagName(sys), &m, ", so it does nothing");
-    }
+    };
+    if (covered == .all or cfg.controls_from.get(.global) == .config) try coveredByGlobal(cfg, scratch, &out);
     return out.items;
+}
+
+fn coveredByGlobal(cfg: *const Config, scratch: Allocator, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+    const label = if (cfg.controls_from.get(.global) == .@"controls.lua") controls_label else "controls.";
+    for (std.enums.values(map.Function)) |f| {
+        const i = cfg.controls.global.pad.get(f) orelse continue;
+        var covered: std.EnumArray(map.Button, std.EnumSet(map.System)) = .initFill(.empty);
+        for (std.enums.values(map.System)) |sys| {
+            const m = cfg.controlsFor(sys);
+            for (0..m.len) |port| if (m.findPad(@intCast(port), i)) |b| covered.getPtr(b).insert(sys);
+        }
+        var text: Writer.Allocating = .init(scratch);
+        writeCovered(&text.writer, &covered) catch return error.OutOfMemory;
+        if (text.written().len == 0) continue;
+        try out.append(scratch, try scratch.print("{s}global.pad.{t}: \"{f}\" is also bound to {s}; games no longer get it", .{ label, f, i, text.written() }));
+    }
+}
+
+fn writeCovered(w: *Writer, covered: *const std.EnumArray(map.Button, std.EnumSet(map.System))) Writer.Error!void {
+    var sep: []const u8 = "";
+    for (std.enums.values(map.Button)) |b| {
+        const systems = covered.get(b);
+        if (systems.count() == 0) continue;
+        try w.print("{s}{t}", .{ sep, b });
+        sep = ", ";
+        if (systems.eql(.full)) continue;
+        var it = systems.iterator();
+        var inner: []const u8 = " (";
+        while (it.next()) |sys| {
+            try w.print("{s}{t}", .{ inner, sys });
+            inner = ", ";
+        }
+        try w.writeByte(')');
+    }
 }
 
 fn reservedIn(cfg: *const Config, scratch: Allocator, out: *std.ArrayList([]const u8), label: []const u8, sys_name: []const u8, m: *const map.Mapping, suffix: []const u8) Allocator.Error!void {
     for (m.slice(), 1..) |*c, n| for (m.system.buttons()) |b| {
         const k = c.keys.get(b) orelse continue;
-        const why = keyname.reservedReason(k, cfg.input) orelse continue;
+        const why = keyname.reservedReason(k, cfg.input.reserved()) orelse continue;
         var flag: []const u8 = "";
         if (why.by) |w| if (cfg.source[reservedIndex(w)] == .flag) {
             flag = try scratch.print(" (--input.{t})", .{w});
@@ -410,8 +479,8 @@ pub fn reservedIndex(w: keyname.Reserved.Which) usize {
     };
 }
 
-pub fn controlsIndex(sys: map.System) usize {
-    return switch (sys) {
+pub fn controlsIndex(sec: map.Section) usize {
+    return switch (sec) {
         inline else => |t| comptime find("controls." ++ @tagName(t)).?,
     };
 }
@@ -470,11 +539,6 @@ fn applyOne(
     return true;
 }
 
-fn isSection(s: []const u8) bool {
-    for (sections) |x| if (std.mem.eql(u8, x, s)) return true;
-    return false;
-}
-
 const key_paths = blk: {
     var out: [keys.len][]const u8 = undefined;
     for (keys, 0..) |k, i| out[i] = k.path;
@@ -494,24 +558,27 @@ fn unknownKey(scratch: Allocator, shown: []const u8, name: []const u8, candidate
     return scratch.print("{s}: unknown key, ignored", .{shown});
 }
 
-fn sectionOf(comptime p: []const u8) []const u8 {
-    return p[0..comptime std.mem.findScalar(u8, p, '.').?];
+fn FieldType(T: type, comptime p: []const u8) type {
+    const dot = comptime std.mem.findScalar(u8, p, '.') orelse return @FieldType(T, p);
+    return FieldType(@FieldType(T, p[0..dot]), p[dot + 1 ..]);
 }
 
-fn nameOf(comptime p: []const u8) []const u8 {
-    return p[comptime std.mem.findScalar(u8, p, '.').? + 1..];
+fn fieldIn(comptime p: []const u8, parent: anytype) *FieldType(@typeInfo(@TypeOf(parent)).pointer.child, p) {
+    const dot = comptime std.mem.findScalar(u8, p, '.');
+    return if (dot) |d| fieldIn(p[d + 1 ..], &@field(parent, p[0..d])) else &@field(parent, p);
 }
 
-fn FieldType(comptime p: []const u8) type {
-    return @FieldType(@FieldType(Config, sectionOf(p)), nameOf(p));
+fn field(comptime p: []const u8, c: *Config) *FieldType(Config, p) {
+    return fieldIn(p, c);
 }
 
-fn field(comptime p: []const u8, c: *Config) *FieldType(p) {
-    return &@field(@field(c, sectionOf(p)), nameOf(p));
+fn get(comptime p: []const u8, c: *const Config) FieldType(Config, p) {
+    return valueIn(p, c);
 }
 
-fn get(comptime p: []const u8, c: *const Config) FieldType(p) {
-    return @field(@field(c, sectionOf(p)), nameOf(p));
+fn valueIn(comptime p: []const u8, parent: anytype) FieldType(@typeInfo(@TypeOf(parent)).pointer.child, p) {
+    const dot = comptime std.mem.findScalar(u8, p, '.');
+    return if (dot) |d| valueIn(p[d + 1 ..], &@field(parent, p[0..d])) else @field(parent, p);
 }
 
 fn numeric(s: []const u8) ?Value {
@@ -749,6 +816,15 @@ fn boolKey(comptime p: []const u8, comptime doc: []const u8) Key {
     return .{ .path = p, .doc = doc, .expected = "true or false", .text = .boolean, .apply = S.apply };
 }
 
+fn percentKey(comptime p: []const u8, comptime doc: []const u8, comptime lo: u8, comptime hi: u8) Key {
+    const S = struct {
+        fn apply(ctx: *Ctx, v: Value) Fail!void {
+            field(p, ctx.cfg).* = @intCast(integer(v, lo, hi) orelse return error.Invalid);
+        }
+    };
+    return .{ .path = p, .doc = doc, .expected = std.fmt.comptimePrint("an integer from {d} to {d}", .{ lo, hi }), .text = .number, .apply = S.apply };
+}
+
 fn enumKey(comptime p: []const u8, E: type, comptime doc: []const u8, comptime all_commands: bool) Key {
     const S = struct {
         fn apply(ctx: *Ctx, v: Value) Fail!void {
@@ -807,6 +883,60 @@ fn components(ctx: *Ctx, seg: []const u8, v: Value) Fail![]const statusline.Comp
     return out;
 }
 
+const global_example = "{ pad = { mode = \"r3\", pause = \"l3\" } }";
+const function_list = term_text.joinList(@typeInfo(map.Function).@"enum".field_names, " or ");
+const input_list = blk: {
+    var names: []const []const u8 = &.{};
+    for (std.enums.values(gamepad.Input)) |i| names = names ++ &[_][]const u8{i.configName()};
+    break :blk term_text.joinList(names, " or ");
+};
+
+fn applyGlobal(ctx: *Ctx, v: Value) Fail!void {
+    if (v != .table) return error.Invalid;
+    var g: map.Global = .{};
+    for (v.table) |e| {
+        if (e.key != .string) {
+            try ctx.warn("{s}{s}[{f}]: unknown key, ignored", .{ ctx.label, ctx.path, described(e.key) });
+            continue;
+        }
+        if (!std.mem.eql(u8, e.key.string, "pad")) {
+            const shown = try ctx.scratch.print("{s}{s}.{s}", .{ ctx.label, ctx.path, e.key.string });
+            try ctx.warnings.append(ctx.scratch, try unknownKey(ctx.scratch, shown, e.key.string, &.{"pad"}));
+            continue;
+        }
+        if (e.value != .table) {
+            try ctx.fail(".pad", "expected a table of function = gamepad input, such as {{ mode = \"r3\" }}, got {f}", .{described(e.value)});
+            continue;
+        }
+        for (e.value.table) |b| try globalBinding(ctx, &g, b);
+    }
+    if (ctx.errors.items.len > 0) return error.Invalid;
+    ctx.cfg.controls.global = g;
+}
+
+fn globalBinding(ctx: *Ctx, g: *map.Global, e: lua.Entry) Fail!void {
+    if (e.key != .string)
+        return ctx.fail(try ctx.scratch.print(".pad[{f}]", .{described(e.key)}), "expected a function name ({s}) as the key", .{function_list});
+    const at = try ctx.scratch.print(".pad.{s}", .{e.key.string});
+    const f = std.meta.stringToEnum(map.Function, e.key.string) orelse
+        return ctx.fail(at, "unknown function; there are {s}", .{comptime term_text.joinList(@typeInfo(map.Function).@"enum".field_names, " and ")});
+    const i = try gamepadInput(ctx, at, e.value) orelse return;
+    if (g.find(i)) |other| return ctx.fail(at, "\"{f}\" is also on {s}.pad.{t}; an input runs one function", .{ i, ctx.path, other });
+    _ = g.bind(f, i);
+}
+
+fn gamepadInput(ctx: *Ctx, at: []const u8, v: Value) Fail!?gamepad.Input {
+    if (v == .string) {
+        if (gamepad.parse(v.string)) |i| return i;
+        if (gamepad.nearest(v.string)) |s| {
+            try ctx.fail(at, "unknown gamepad input {f} (did you mean \"{s}\"?)", .{ described(v), s });
+            return null;
+        }
+    }
+    try ctx.fail(at, "expected a gamepad input ({s}), got {f}", .{ input_list, described(v) });
+    return null;
+}
+
 const controller_example = "{ keys = { a = \"l\", b = \"k\" } }";
 
 fn controlsKey(comptime sys: map.System) Key {
@@ -859,10 +989,11 @@ fn mapping(ctx: *Ctx, sys: map.System, v: Value) Fail!map.Mapping {
     if (v != .table) return error.Invalid;
     for (v.table, 1..) |e, n| if (e.key != .integer or e.key.integer != n) {
         if (v.get("keys") != null)
-            ctx.detail = .{ .at = "", .expected = keys[controlsIndex(sys)].expected, .got = v, .why = "a controller without the list around it: wrap it in another { }" };
+            ctx.detail = .{ .at = "", .expected = keys[controlsIndex(.of(sys))].expected, .got = v, .why = "a controller without the list around it: wrap it in another { }" };
         return error.Invalid;
     };
     var m: map.Mapping = .{ .system = sys, .len = @intCast(@min(v.table.len, map.max_controllers)) };
+    for (m.controllers[0..m.len]) |*c| c.pad = sys.defaultPad();
     if (v.table.len < 1 or v.table.len > sys.maxCount())
         try ctx.fail("", "expected 1 to {d} controllers, got {d}", .{ sys.maxCount(), v.table.len });
     for (v.table[0..m.len], 0..) |e, port| try controller(ctx, &m, @intCast(port), e.value);
@@ -878,28 +1009,59 @@ fn controller(ctx: *Ctx, m: *map.Mapping, port: u8, v: Value) Fail!void {
             try ctx.warn("{s}{s}{s}[{f}]: unknown key, ignored", .{ ctx.label, ctx.path, at, described(e.key) });
             continue;
         }
-        if (!std.mem.eql(u8, e.key.string, "keys")) {
+        const pad = std.mem.eql(u8, e.key.string, "pad");
+        if (!pad and !std.mem.eql(u8, e.key.string, "keys")) {
             const shown = try ctx.scratch.print("{s}{s}{s}.{s}", .{ ctx.label, ctx.path, at, e.key.string });
-            try ctx.warnings.append(ctx.scratch, try unknownKey(ctx.scratch, shown, e.key.string, &.{"keys"}));
+            const is_button = std.meta.stringToEnum(map.Button, e.key.string) != null;
+            try ctx.warnings.append(ctx.scratch, try unknownKey(ctx.scratch, shown, e.key.string, if (is_button) &.{} else &.{ "keys", "pad" }));
             continue;
         }
-        const kat = try ctx.scratch.print("{s}.keys", .{at});
+        const table = try ctx.scratch.print("{s}.{s}", .{ at, e.key.string });
         if (e.value != .table) {
-            try ctx.fail(kat, "expected a table of button = key name, such as {{ a = \"l\" }}, got {f}", .{described(e.value)});
+            if (pad)
+                try ctx.fail(table, "expected a table of button = gamepad input, such as {{ a = \"east\" }}, got {f}", .{described(e.value)})
+            else
+                try ctx.fail(table, "expected a table of button = key name, such as {{ a = \"l\" }}, got {f}", .{described(e.value)});
             continue;
         }
-        for (e.value.table) |b| try binding(ctx, m, port, kat, b);
+        if (pad) m.controllers[port].pad = .initFill(null);
+        for (e.value.table) |b| {
+            if (pad) try padBinding(ctx, m, port, table, b) else try binding(ctx, m, port, table, b);
+        }
     }
 }
 
-fn binding(ctx: *Ctx, m: *map.Mapping, port: u8, kat: []const u8, e: lua.Entry) Fail!void {
-    const sys = m.system;
-    if (e.key != .string)
-        return ctx.fail(try ctx.scratch.print("{s}[{f}]", .{ kat, described(e.key) }), "expected a button name ({s}) as the key", .{buttonList(sys)});
-    const at = try ctx.scratch.print("{s}.{s}", .{ kat, e.key.string });
-    const btn = std.meta.stringToEnum(map.Button, e.key.string) orelse
-        return ctx.fail(at, "unknown button; {t} has {s}", .{ sys, buttonList(sys) });
-    if (!sys.has(btn)) return ctx.fail(at, "{t} has no {t} button; it has {s}", .{ sys, btn, buttonList(sys) });
+const ButtonAt = struct { button: map.Button, at: []const u8 };
+
+fn buttonKey(ctx: *Ctx, sys: map.System, table: []const u8, key: Value) Fail!?ButtonAt {
+    if (key != .string) {
+        try ctx.fail(try ctx.scratch.print("{s}[{f}]", .{ table, described(key) }), "expected a button name ({s}) as the key", .{buttonList(sys)});
+        return null;
+    }
+    const at = try ctx.scratch.print("{s}.{s}", .{ table, key.string });
+    const btn = std.meta.stringToEnum(map.Button, key.string) orelse {
+        try ctx.fail(at, "unknown button; {t} has {s}", .{ sys, buttonList(sys) });
+        return null;
+    };
+    if (!sys.has(btn)) {
+        try ctx.fail(at, "{t} has no {t} button; it has {s}", .{ sys, btn, buttonList(sys) });
+        return null;
+    }
+    return .{ .button = btn, .at = at };
+}
+
+fn padBinding(ctx: *Ctx, m: *map.Mapping, port: u8, table: []const u8, e: lua.Entry) Fail!void {
+    const b = try buttonKey(ctx, m.system, table, e.key) orelse return;
+    const i = try gamepadInput(ctx, b.at, e.value) orelse return;
+    if (m.findPad(port, i)) |other|
+        return ctx.fail(b.at, "\"{f}\" is also on {s}{s}.{t}; an input presses one button of a controller", .{ i, ctx.path, table, other });
+    _ = m.bindPad(.{ .port = port, .button = b.button }, i);
+}
+
+fn binding(ctx: *Ctx, m: *map.Mapping, port: u8, table: []const u8, e: lua.Entry) Fail!void {
+    const b = try buttonKey(ctx, m.system, table, e.key) orelse return;
+    const at = b.at;
+    const btn = b.button;
     if (e.value != .string) return ctx.fail(at, "expected {s}, got {f}", .{ keyname.expected_game, described(e.value) });
     const k = keyname.parseGame(e.value.string) orelse {
         const chord = if (keyname.parse(e.value.string)) |p| p == .ctrl or p == .ctrl_named else false;
@@ -951,18 +1113,12 @@ fn writeValue(w: *Writer, v: anytype) Writer.Error!void {
         }
         return w.writeAll(if (sep[0] == '{') "nil" else " }");
     }
+    if (T == map.Global) return controls_file.writeGlobal(w, &v);
     if (T == map.Mapping) {
         try w.writeAll("{ ");
-        for (v.slice(), 0..) |*c, n| {
-            if (n > 0) try w.writeAll(", ");
-            try w.writeAll("{ keys = {");
-            var first = true;
-            for (v.system.buttons()) |b| {
-                const k = c.keys.get(b) orelse continue;
-                try w.print("{s} {t} = {f}", .{ if (first) "" else ",", b, gameName(k) });
-                first = false;
-            }
-            try w.writeAll(if (first) "} }" else " } }");
+        for (0..v.len) |port| {
+            if (port > 0) try w.writeAll(", ");
+            try controls_file.writeController(w, &v, @intCast(port));
         }
         return w.writeAll(" }");
     }
@@ -1043,8 +1199,13 @@ pub fn expectReport(c: *const Checked, errors: []const []const u8, warnings: []c
 }
 
 fn sourceFor(buf: []u8, p: []const u8, value_lua: []const u8) ![]const u8 {
-    const k = keys[find(p).?];
-    return std.mem.print(buf, "return {{ {s} = {{ {s} = {s} }} }}", .{ k.section(), k.name(), value_lua });
+    var w: Writer = .fixed(buf);
+    try w.writeAll("return ");
+    var parts = std.mem.splitScalar(u8, p, '.');
+    while (parts.next()) |part| try w.print("{{ {s} = ", .{part});
+    try w.writeAll(value_lua);
+    try w.splatBytesAll(" }", std.mem.countScalar(u8, p, '.') + 1);
+    return w.buffered();
 }
 
 test "renderer_names lists auto and every backend" {
@@ -1061,6 +1222,10 @@ test "every key: its default" {
         .{ "input.mode_key", "\"ctrl-]\"" },
         .{ "input.quick_save", "\"ctrl-s\"" },
         .{ "input.quick_load", "\"ctrl-l\"" },
+        .{ "input.gamepad.enabled", "true" },
+        .{ "input.gamepad.accept_background_input", "false" },
+        .{ "input.gamepad.stick_threshold", "50" },
+        .{ "input.gamepad.trigger_threshold", "25" },
         .{ "audio.volume", "\"last\"" },
         .{ "audio.step", "20" },
         .{ "audio.buffer_ms", "24" },
@@ -1078,6 +1243,7 @@ test "every key: its default" {
         .{ "saves.dir", "nil" },
         .{ "saves.autosave_interval", "10" },
         .{ "saves.resume", "true" },
+        .{ "controls.global", "{ pad = {} }" },
         .{ "controls.snes", "{ { keys = { up = \"e\", down = \"d\", left = \"s\", right = \"f\", a = \"l\", b = \"k\", x = \"i\", y = \"j\", l = \"a\", r = \";\", start = \"h\", select = \"g\" } }, { keys = {} } }" },
         .{ "controls.nes", "{ { keys = { up = \"e\", down = \"d\", left = \"s\", right = \"f\", a = \"l\", b = \"k\", start = \"h\", select = \"g\" } }, { keys = {} } }" },
         .{ "controls.gb", "{ { keys = { up = \"e\", down = \"d\", left = \"s\", right = \"f\", a = \"l\", b = \"k\", start = \"h\", select = \"g\" } } }" },
@@ -1103,6 +1269,11 @@ test "every key: a valid value in the config" {
         .{ "input.quick_save", "'F5'", "\"f5\"" },
         .{ "input.quick_save", "'ctrl+tab'", "\"ctrl-tab\"" },
         .{ "input.quick_load", "'ctrl-o'", "\"ctrl-o\"" },
+        .{ "input.gamepad.enabled", "false", "false" },
+        .{ "input.gamepad.accept_background_input", "true", "true" },
+        .{ "input.gamepad.stick_threshold", "10", "10" },
+        .{ "input.gamepad.stick_threshold", "90", "90" },
+        .{ "input.gamepad.trigger_threshold", "80 / 2", "40" },
         .{ "audio.volume", "60", "60" },
         .{ "audio.volume", "0", "0" },
         .{ "audio.volume", "100 / 2", "50" },
@@ -1148,6 +1319,8 @@ test "every key: a valid value in the config" {
         .{ "saves.autosave_interval", "86400", "86400" },
         .{ "saves.autosave_interval", "60 / 2", "30" },
         .{ "saves.resume", "false", "false" },
+        .{ "controls.global", "{ pad = { mode = 'R3', volume_up = 'rstick-up' } }", "{ pad = { mode = \"r3\", volume_up = \"rstick-up\" } }" },
+        .{ "controls.nes", "{ { pad = { a = 'L2' } }, { pad = {} } }", "{ { keys = {}, pad = { a = \"l2\" } }, { keys = {}, pad = {} } }" },
         .{ "controls.gb", "{ { keys = { a = 'L', start = 'Enter', select = 'rshift' } }, {} }", "{ { keys = { a = \"l\", start = \"enter\", select = \"rshift\" } }, { keys = {} } }" },
         .{ "controls.nes", "{ {}, { keys = { up = 'up', b = 'end', a = 'F5' } } }", "{ { keys = {} }, { keys = { up = \"up\", a = \"f5\", b = \"end\" } } }" },
         .{ "controls.retropad", "{ { keys = { a = \"'\", b = '\\\\' } } }", "{ { keys = { a = \"'\", b = \"\\\\\" } } }" },
@@ -1177,6 +1350,11 @@ test "every key: an invalid value in the config" {
         .{ "input.quick_save", "'space'", "input.quick_save: expected " ++ quick_key_expected ++ ", got \"space\"" },
         .{ "input.quick_load", "'ctrl-c'", "input.quick_load: expected " ++ quick_key_expected ++ ", got \"ctrl-c\" (reserved for quitting; it can't be used)" },
         .{ "input.quick_load", "true", "input.quick_load: expected " ++ quick_key_expected ++ ", got true" },
+        .{ "input.gamepad.enabled", "1", "input.gamepad.enabled: expected true or false, got 1" },
+        .{ "input.gamepad.accept_background_input", "'no'", "input.gamepad.accept_background_input: expected true or false, got \"no\"" },
+        .{ "input.gamepad.stick_threshold", "9", "input.gamepad.stick_threshold: expected an integer from 10 to 90, got 9" },
+        .{ "input.gamepad.stick_threshold", "91", "input.gamepad.stick_threshold: expected an integer from 10 to 90, got 91" },
+        .{ "input.gamepad.trigger_threshold", "25.5", "input.gamepad.trigger_threshold: expected an integer from 10 to 90, got 25.5" },
         .{ "saves.dir", "'rel/dir'", "saves.dir: expected an absolute path (~ expands), got \"rel/dir\"" },
         .{ "saves.dir", "''", "saves.dir: expected an absolute path (~ expands), got \"\"" },
         .{ "saves.dir", "1", "saves.dir: expected an absolute path (~ expands), got 1" },
@@ -1249,6 +1427,13 @@ test "every flag key: valid and invalid text" {
         .{ "input.quick_save", ",", null },
         .{ "input.quick_load", "Ctrl-L", "\"ctrl-l\"" },
         .{ "input.quick_load", "f13", null },
+        .{ "input.gamepad.enabled", "false", "false" },
+        .{ "input.gamepad.enabled", "off", null },
+        .{ "input.gamepad.accept_background_input", "true", "true" },
+        .{ "input.gamepad.stick_threshold", "60", "60" },
+        .{ "input.gamepad.stick_threshold", "100", null },
+        .{ "input.gamepad.trigger_threshold", "10", "10" },
+        .{ "input.gamepad.trigger_threshold", "low", null },
         .{ "audio.volume", "40", "40" },
         .{ "audio.volume", "last", "\"last\"" },
         .{ "audio.volume", "-5", null },
@@ -1389,6 +1574,41 @@ test "unknown keys are warnings, with the nearest key" {
     try testing.expectEqual(@as(usize, 1), c.cfg.status_line.game.left.len);
 }
 
+test "nested keys: misspelled at each level, a value where a table belongs, dots in a key" {
+    var c = try checkForTest(
+        \\return {
+        \\  inptu = { gamepad = { enabled = false } },
+        \\  input = {
+        \\    gamepda = { enabled = false },
+        \\    ['gamepad.enabled'] = false,
+        \\    gamepad = { enabeld = false, rumble = true, stick_threshold = 60, [1] = 2 },
+        \\  },
+        \\  ['input.leader'] = 'f1',
+        \\}
+    , .{});
+    defer c.deinit();
+    try expectReport(&c, &.{}, &.{
+        "inptu: unknown key, ignored (did you mean input?)",
+        "input.gamepad[1]: unknown key, ignored",
+        "input.gamepad.enabeld: unknown key, ignored (did you mean input.gamepad.enabled?)",
+        "input.gamepad.rumble: unknown key, ignored",
+        "input.gamepad.enabled: unknown key, ignored",
+        "input.gamepda: unknown key, ignored (did you mean input.gamepad?)",
+        "input.leader: unknown key, ignored",
+    });
+    try testing.expect(c.cfg.input.gamepad.enabled);
+    try testing.expect(c.cfg.input.leader.eql(.space));
+    try testing.expectEqual(@as(u8, 60), c.cfg.input.gamepad.stick_threshold);
+
+    var d = try checkForTest("return { input = { gamepad = false, leader = 3 } }", .{});
+    defer d.deinit();
+    try expectReport(&d, &.{
+        "input.gamepad: expected a table, got false",
+        "input.leader: expected " ++ keyname.expected ++ ", got 3",
+    }, &.{});
+    try testing.expectEqualStrings("input.gamepad.enabled", suggestFlag("input.gamepad.enabeld").?);
+}
+
 test "the config must return a table" {
     var c = try checkForTest("local x = 1", .{});
     defer c.deinit();
@@ -1448,6 +1668,21 @@ test "controls: every error, with its key path" {
         .{ "{ snes = { { keys = { a = '\\t' } } } }", "controls.snes[1].keys.a: expected " ++ keyname.expected_game ++ ", got \"\\t\"" },
         .{ "{ snes = { { keys = { a = 'l' } }, { keys = { b = 'L' } } } }", "controls.snes[2].keys.b: \"l\" is also on controls.snes[1].keys.a; a key presses one button" },
         .{ "{ snes = { { keys = { a = 'l', b = 'l' } } } }", "controls.snes[1].keys.b: \"l\" is also on controls.snes[1].keys.a; a key presses one button" },
+        .{ "{ snes = { { pad = 'south' } } }", "controls.snes[1].pad: expected a table of button = gamepad input, such as { a = \"east\" }, got \"south\"" },
+        .{ "{ gb = { { pad = { 'south' } } } }", "controls.gb[1].pad[1]: expected a button name (up, down, left, right, a, b, start or select) as the key" },
+        .{ "{ gb = { { pad = { jump = 'south' } } } }", "controls.gb[1].pad.jump: unknown button; gb has up, down, left, right, a, b, start or select" },
+        .{ "{ gb = { {}, { pad = { x = 'south' } } } }", "controls.gb[2].pad.x: gb has no x button; it has up, down, left, right, a, b, start or select" },
+        .{ "{ snes = { { pad = { a = 'sotuh' } } } }", "controls.snes[1].pad.a: unknown gamepad input \"sotuh\" (did you mean \"south\"?)" },
+        .{ "{ snes = { { pad = { a = 'a' } } } }", "controls.snes[1].pad.a: expected a gamepad input (" ++ input_list ++ "), got \"a\"" },
+        .{ "{ snes = { { pad = { a = 1 } } } }", "controls.snes[1].pad.a: expected a gamepad input (" ++ input_list ++ "), got 1" },
+        .{ "{ snes = { {}, { pad = { a = 'east', b = 'East' } } } }", "controls.snes[2].pad.b: \"east\" is also on controls.snes[2].pad.a; an input presses one button of a controller" },
+        .{ "{ global = 'r3' }", "controls.global: expected a table such as " ++ global_example ++ ", got \"r3\"" },
+        .{ "{ global = { pad = 'r3' } }", "controls.global.pad: expected a table of function = gamepad input, such as { mode = \"r3\" }, got \"r3\"" },
+        .{ "{ global = { pad = { 'r3' } } }", "controls.global.pad[1]: expected a function name (" ++ function_list ++ ") as the key" },
+        .{ "{ global = { pad = { tui = 'r3' } } }", "controls.global.pad.tui: unknown function; there are mode, pause, faster, slower, normal_speed, step, quick_save, quick_load, mute, volume_up and volume_down" },
+        .{ "{ global = { pad = { mode = 'r33' } } }", "controls.global.pad.mode: unknown gamepad input \"r33\" (did you mean \"r3\"?)" },
+        .{ "{ global = { pad = { mode = true } } }", "controls.global.pad.mode: expected a gamepad input (" ++ input_list ++ "), got true" },
+        .{ "{ global = { pad = { mode = 'r3', pause = 'r3' } } }", "controls.global.pad.pause: \"r3\" is also on controls.global.pad.mode; an input runs one function" },
         .{ "{ snes = { { keys = { a = 'esc' } } } }", "controls.snes[1].keys.a: \"esc\" is Esc, which leaves game mode and backs out of menus" },
         .{ "{ snes = { { keys = { a = 'space' } } } }", "controls.snes[1].keys.a: \"space\" is the leader" },
         .{ "{ snes = { { keys = { a = '=' } } } }", "controls.snes[1].keys.a: \"=\" is a speed key" },
@@ -1489,6 +1724,56 @@ test "controls: one key reports every problem; warnings beside them" {
         "controls.nes[2].keys.start: \"!\" is typed with Shift on US keyboards; it matches only where the terminal reports it without Shift",
     });
     try testing.expectEqual(Config.Source.default, c.cfg.source[controlsIndex(.nes)]);
+}
+
+test "controls: pad replaces a controller's gamepad inputs, and only where it is given" {
+    var c = try checkForTest(
+        \\return { controls = { snes = {
+        \\  { keys = { a = 'm' } },
+        \\  { pad = { a = 'r2', b = 'lstick-up' } },
+        \\  { pad = {} },
+        \\} } }
+    , .{});
+    defer c.deinit();
+    try expectReport(&c, &.{}, &.{});
+    const m = c.cfg.controlsFor(.snes);
+    try testing.expect(m.hasDefaultPad(0));
+    try testing.expectEqual(map.Button.a, m.padButton(1, .r2).?);
+    try testing.expectEqual(map.Button.b, m.padButton(1, .lstick_up).?);
+    try testing.expectEqual(null, m.padButton(1, .south));
+    for (std.enums.values(gamepad.Input)) |i| try testing.expectEqual(null, m.padButton(2, i));
+}
+
+test "controls: unknown keys beside pad" {
+    var c = try checkForTest(
+        \\return { controls = {
+        \\  global = { pads = {}, keys = {}, 3 },
+        \\  gb = { { a = 'l', pda = {} } },
+        \\} }
+    , .{});
+    defer c.deinit();
+    try expectReport(&c, &.{}, &.{
+        "controls.gb[1].a: unknown key, ignored",
+        "controls.gb[1].pda: unknown key, ignored (did you mean pad?)",
+        "controls.global[1]: unknown key, ignored",
+        "controls.global.keys: unknown key, ignored",
+        "controls.global.pads: unknown key, ignored (did you mean pad?)",
+    });
+}
+
+test "controls: one warning for each input that global takes from games" {
+    var c = try checkForTest(
+        \\return { controls = {
+        \\  global = { pad = { mode = 'select', pause = 'north', mute = 'south', step = 'r3', faster = 'lstick-up' } },
+        \\  nes = { { pad = { a = 'south' } }, { pad = { b = 'south' } } },
+        \\} }
+    , .{});
+    defer c.deinit();
+    try expectReport(&c, &.{}, &.{
+        "controls.global.pad.mode: \"select\" is also bound to select (snes, gb, retropad); games no longer get it",
+        "controls.global.pad.pause: \"north\" is also bound to x (snes, retropad); games no longer get it",
+        "controls.global.pad.mute: \"south\" is also bound to b, a (nes); games no longer get it",
+    });
 }
 
 test "controls: a valid list replaces the defaults wholesale" {

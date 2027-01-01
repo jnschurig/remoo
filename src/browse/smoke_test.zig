@@ -3,8 +3,10 @@ const builtin = @import("builtin");
 const testing = std.testing;
 const dirs = @import("../fs/dirs.zig");
 const state = @import("../state.zig");
+const Reader = @import("../gamepad/Reader.zig");
 const pty = @import("../testing/pty.zig");
 const Instances = @import("../testing/Instances.zig");
+const TestPads = @import("../testing/TestPads.zig");
 const testcore = @import("testcore_spec");
 
 const Step = pty.Step;
@@ -21,6 +23,8 @@ const Tree = struct {
     env: [5][:0]u8,
     in: Instances,
     stall: [:0]const u8 = testcore.stall_key ++ "=0",
+    gamepads: [:0]const u8 = Reader.Source.env_name ++ "=none",
+    answers_kitty_query: bool = false,
 
     fn init(gpa: std.mem.Allocator) !Tree {
         var tmp = testing.tmpDir(.{});
@@ -104,20 +108,26 @@ const Tree = struct {
 
     fn runWith(t: *Tree, gpa: std.mem.Allocator, extra: []const [:0]const u8, script: []const Step) !pty.Run {
         const base = [_][:0]const u8{ "--renderer", "ascii", "--no-audio", "--no-config", "--verbose", "--log-file", t.log_path };
-        var args: [base.len + 2][:0]const u8 = undefined;
+        var args: [base.len + 4][:0]const u8 = undefined;
         @memcpy(args[0..extra.len], extra);
         @memcpy(args[extra.len..][0..base.len], &base);
-        const env = [_][:0]const u8{ t.env[0], t.env[1], t.env[2], t.env[3], t.env[4], t.stall };
-        return pty.runRemoo(gpa, .{ .args = args[0 .. extra.len + base.len], .log_path = t.log_path, .env = &env, .cwd = t.roms }, script);
+        const env = [_][:0]const u8{ t.env[0], t.env[1], t.env[2], t.env[3], t.env[4], t.stall, t.gamepads };
+        return pty.runRemoo(gpa, .{ .args = args[0 .. extra.len + base.len], .log_path = t.log_path, .env = &env, .cwd = t.roms, .answers_kitty_query = t.answers_kitty_query }, script);
     }
 
     fn runWithCore(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {
+        return t.runWithCoreAnd(gpa, &.{}, script);
+    }
+
+    fn runWithCoreAnd(t: *Tree, gpa: std.mem.Allocator, extra: []const [:0]const u8, script: []const Step) !pty.Run {
         const rel = @import("test_options").test_core_path;
         const real = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, rel, gpa);
         defer gpa.free(real);
         const core = try gpa.dupeSentinel(u8, real, 0);
         defer gpa.free(core);
-        return t.runWith(gpa, &.{ "--core", core }, script);
+        const all = try std.mem.concat(gpa, [:0]const u8, &.{ &.{ "--core", core }, extra });
+        defer gpa.free(all);
+        return t.runWith(gpa, all, script);
     }
 };
 
@@ -227,6 +237,67 @@ test "browser: roms.dir is the start directory without a saved one, and ~ goes b
     try expectContains(m.log_text, try std.mem.print(&buf, "warning(app): cannot read roms.dir {s}: no such directory; opening the working directory", .{gone}));
     try expectContains(m.log_text, try std.mem.print(&buf, "info(app): read {s}: 4 entries", .{t.roms}));
     try pty.expectBetween(m.out.items, 0, m.out.items.len, "Cannot read roms.dir ");
+}
+
+test "browser: without key releases, a game starts in game mode when a gamepad is connected" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    const pads: TestPads = try .init(&t.in);
+    defer pads.deinit();
+    try pads.write("connect 1\n");
+    t.gamepads = pads.env;
+
+    var r = try t.runWithCore(gpa, &.{
+        .{ .bytes = "", .out = "TUI  GAMEPAD ONLY" },
+        .{ .bytes = "e" },
+        .{ .bytes = "jj", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
+        .{ .bytes = " ", .out = "GAME  GAMEPAD ONLY" },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try expectContains(r.log_text, "info(input): new game: game mode");
+}
+
+test "browser: an on-screen keyboard, which sends plain characters in the kitty protocol, searches, launches, and uses the menu, the palette, a box and a panel" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    t.answers_kitty_query = true;
+    const enter = "\x1b[13u";
+    var r = try t.runWithCoreAnd(gpa, &.{ "--keyboard", "kitty" }, &.{
+        open_browser,
+        .{ .bytes = "/", .log = read_done },
+        .{ .bytes = "mario" ++ enter, .log = "debug(browse): search opened" },
+        .{ .bytes = enter, .log = "debug(browse): search kept: 1 of 4 shown" },
+        .{ .bytes = "l", .log = "info(input): new game: game mode" },
+        .{ .bytes = " ", .out = "NO GAME KEYS" },
+        .{ .bytes = ":", .log = "info(input): menu opened" },
+        .{ .bytes = "pause" ++ enter, .log = "command prompt opened" },
+        .{ .bytes = "\x1b", .log = "succeeded: " },
+        .{ .bytes = " ", .log = "info(input): mode: tui" },
+        .{ .bytes = "r", .log = "info(input): menu opened" },
+        .{ .bytes = "n", .log = "info(input): box: reset_prompt" },
+        .{ .bytes = " ", .log = "info(input): reset cancelled" },
+        .{ .bytes = ":", .log = "info(input): menu opened" },
+        .{ .bytes = "messages" ++ enter, .log = "command prompt opened" },
+        .{ .bytes = " ", .out = "key release events. Use one that does" },
+        .{ .bytes = " ", .out = "NO GAME KEYS" },
+        .{ .bytes = "c", .log = "info(input): menu opened" },
+        .{ .bytes = " ", .log = "info(controls): controls opened from tui_mode" },
+        .{ .bytes = " ", .log = "controls closed" },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try expectContains(r.log_text, "debug(play): asking the terminal");
+    try pty.expectCount(r.log_text, "isn't active", 0);
 }
 
 test "browser: launches, returns with e, resumes with i, switches games, resets; the next run starts where it launched" {

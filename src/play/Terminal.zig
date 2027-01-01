@@ -174,7 +174,7 @@ pub fn armWatchdog(t: *Terminal, diag: *host.Diagnostic) !void {
 pub fn afterKeys(t: *Terminal, modes: *Modes, now: i96, fx: *Modes.Effects) void {
     if (is_windows) return;
     if (t.decoder.wantsQuery()) {
-        log.info("a key arrived in legacy form; asking the terminal for the kitty keyboard flags", .{});
+        log.debug("asking the terminal whether the kitty keyboard protocol is on, since a key came in legacy form", .{});
         session.writeOut(session.kitty_query) catch |err| log.warn("kitty keyboard query: {t}", .{err});
         t.decoder.querySent(now);
     }
@@ -198,7 +198,7 @@ fn keyboardAnswer(answer: key_decoder.Answer, decoder: *key_decoder.Decoder, mod
         .inactive => if (modes.path == .kitty) {
             log.warn("the kitty keyboard protocol isn't active", .{});
             decoder.switchToLegacy();
-            modes.switchToDisabled(fx);
+            modes.switchToDisabled(t, fx);
         },
     }
 }

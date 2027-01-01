@@ -43,7 +43,20 @@ pub const Wake = struct {
     stdio_ready: bool = false,
     control: bool = false,
     link: bool = false,
+    gamepad: bool = false,
     terminate: bool = false,
+};
+
+pub const Waker = struct {
+    to: Fd,
+
+    pub fn wake(w: Waker) void {
+        if (is_windows) {
+            _ = SetEvent(w.to);
+        } else {
+            _ = c.write(w.to, "g", 1);
+        }
+    }
 };
 
 const max_keys = 128;
@@ -57,6 +70,7 @@ down: console_keys.DownSet = .empty,
 vk_to_char: console_keys.VkToChar = console_keys.systemVkToChar,
 timer: if (is_windows) win.HANDLE else void = undefined,
 term_event: if (is_windows) win.HANDLE else void = undefined,
+gamepad_event: if (is_windows) win.HANDLE else void = undefined,
 winch_read: if (is_windows) void else c.fd_t = undefined,
 prev_winch: if (is_windows) void else posix.Sigaction = undefined,
 
@@ -67,6 +81,11 @@ pub fn init(io: Io, opts: Options) !Events {
             CreateWaitableTimerExW(null, null, 0, TIMER_ALL_ACCESS) orelse return error.TimerFailed;
         self.term_event = CreateEventW(null, .TRUE, .FALSE, null) orelse {
             win.CloseHandle(self.timer);
+            return error.EventFailed;
+        };
+        self.gamepad_event = CreateEventW(null, .FALSE, .FALSE, null) orelse {
+            win.CloseHandle(self.timer);
+            win.CloseHandle(self.term_event);
             return error.EventFailed;
         };
     } else {
@@ -93,6 +112,7 @@ pub fn deinit(self: *Events) void {
     if (is_windows) {
         win.CloseHandle(self.timer);
         win.CloseHandle(self.term_event);
+        win.CloseHandle(self.gamepad_event);
     } else {
         posix.sigaction(.WINCH, &self.prev_winch, null);
         const w = winch_write;
@@ -104,6 +124,10 @@ pub fn deinit(self: *Events) void {
 
 pub fn wakeFd(self: *const Events) Fd {
     return if (is_windows) self.term_event else winch_write;
+}
+
+pub fn gamepadWaker(self: *const Events) Waker {
+    return .{ .to = if (is_windows) self.gamepad_event else winch_write };
 }
 
 pub fn wait(self: *Events, deadline_ns: ?i96) !Wake {
@@ -210,7 +234,9 @@ fn waitPosix(self: *Events, deadline_ns: ?i96) !Wake {
         while (true) {
             const r = c.read(self.winch_read, &sink, sink.len);
             if (r <= 0) break;
-            if (std.mem.findScalar(u8, sink[0..@intCast(r)], 'w') != null) wake.resized = true;
+            const got = sink[0..@intCast(r)];
+            if (std.mem.findScalar(u8, got, 'w') != null) wake.resized = true;
+            if (std.mem.findScalar(u8, got, 'g') != null) wake.gamepad = true;
         }
     }
     if (self.opts.in != null and fds[in_i].revents & c.POLL.NVAL != 0) return error.InputNotPollable;
@@ -244,13 +270,14 @@ const InputRecord = console_keys.InputRecord;
 extern "kernel32" fn CreateWaitableTimerExW(attrs: ?*anyopaque, name: ?[*:0]const u16, flags: win.DWORD, access: win.DWORD) callconv(.winapi) ?win.HANDLE;
 extern "kernel32" fn SetWaitableTimer(timer: win.HANDLE, due: *const i64, period: i32, completion: ?*anyopaque, arg: ?*anyopaque, resume_: win.BOOL) callconv(.winapi) win.BOOL;
 extern "kernel32" fn CreateEventW(attrs: ?*anyopaque, manual_reset: win.BOOL, initial: win.BOOL, name: ?[*:0]const u16) callconv(.winapi) ?win.HANDLE;
+extern "kernel32" fn SetEvent(event: win.HANDLE) callconv(.winapi) win.BOOL;
 extern "kernel32" fn CancelWaitableTimer(timer: win.HANDLE) callconv(.winapi) win.BOOL;
 extern "kernel32" fn WaitForMultipleObjects(count: win.DWORD, handles: [*]const win.HANDLE, wait_all: win.BOOL, ms: win.DWORD) callconv(.winapi) win.DWORD;
 extern "kernel32" fn GetNumberOfConsoleInputEvents(in: win.HANDLE, n: *win.DWORD) callconv(.winapi) win.BOOL;
 extern "kernel32" fn ReadConsoleInputW(in: win.HANDLE, records: [*]InputRecord, len: win.DWORD, read: *win.DWORD) callconv(.winapi) win.BOOL;
 
 fn waitWindows(self: *Events, deadline_ns: ?i96) !Wake {
-    var handles: [5]win.HANDLE = undefined;
+    var handles: [6]win.HANDLE = undefined;
     handles[0] = self.term_event;
     var n: win.DWORD = 1;
     const in_i = n;
@@ -269,6 +296,9 @@ fn waitWindows(self: *Events, deadline_ns: ?i96) !Wake {
         handles[n] = h;
         n += 1;
     }
+    const gamepad_i = n;
+    handles[n] = self.gamepad_event;
+    n += 1;
     var ms: win.DWORD = INFINITE;
     if (deadline_ns) |d| {
         const left = d - self.now();
@@ -287,6 +317,7 @@ fn waitWindows(self: *Events, deadline_ns: ?i96) !Wake {
     if (r >= n) return error.WaitFailed;
     if (self.opts.control != null and r == WAIT_OBJECT_0 + control_i) return .{ .control = true };
     if (link_event != null and r == WAIT_OBJECT_0 + link_i) return .{ .link = true };
+    if (r == WAIT_OBJECT_0 + gamepad_i) return .{ .gamepad = true };
     if (self.opts.in == null or r != WAIT_OBJECT_0 + in_i) return .{};
     return self.readConsole(self.opts.in.?);
 }
@@ -368,6 +399,15 @@ test "a past deadline returns" {
     var ev: Events = try .init(testing.io, .{ .in = null, .out = undefined });
     defer ev.deinit();
     _ = try ev.wait(ev.now() - 1);
+}
+
+test "a gamepad waker wakes a wait with no deadline, once, from another thread" {
+    var ev: Events = try .init(testing.io, .{ .in = null, .out = undefined });
+    defer ev.deinit();
+    const thread = try std.Thread.spawn(.{}, Waker.wake, .{ev.gamepadWaker()});
+    defer thread.join();
+    while (!(try ev.wait(null)).gamepad) {}
+    try testing.expect(!(try ev.wait(ev.now())).gamepad);
 }
 
 test "SIGWINCH wakes a wait with no deadline" {

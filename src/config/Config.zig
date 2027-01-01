@@ -7,13 +7,14 @@ const pace = @import("../audio/pace.zig");
 const scale = @import("../render/scale.zig");
 const statusline = @import("../ui/statusline.zig");
 const keyname = @import("keyname.zig");
+const Analog = @import("../gamepad/Analog.zig");
 const map = @import("../controls/map.zig");
 const schema = @import("schema.zig");
 
 const Config = @This();
 
 roms: Roms = .{},
-input: keyname.Reserved = .{},
+input: Input = .{},
 audio: Audio = .{},
 video: Video = .{},
 emulation: Emulation = .{},
@@ -22,8 +23,8 @@ log: Log = .{},
 cores: Cores = .{},
 saves: Saves = .{},
 controls: Controls = .{},
-controls_from: std.EnumArray(map.System, ControlsFrom) = .initFill(.default),
-controls_lua: ?OwnControls = null,
+controls_from: std.EnumArray(map.Section, ControlsFrom) = .initFill(.default),
+controls_lua: ?map.Saved = null,
 requires_controls: bool = false,
 source: [schema.keys.len]Source = @splat(.default),
 arena: ?*ArenaAllocator = null,
@@ -33,6 +34,33 @@ pub const Source = enum { default, config, flag };
 pub const Roms = struct {
     dir: ?[]const u8 = null,
     open_last: bool = false,
+};
+
+pub const Input = struct {
+    leader: keyname.Key = default_keys.leader,
+    mode_key: keyname.Key = default_keys.mode_key,
+    quick_save: keyname.Key = default_keys.quick_save,
+    quick_load: keyname.Key = default_keys.quick_load,
+    gamepad: Gamepad = .{},
+
+    const default_keys: keyname.Reserved = .{};
+
+    pub fn reserved(i: Input) keyname.Reserved {
+        return .{ .leader = i.leader, .mode_key = i.mode_key, .quick_save = i.quick_save, .quick_load = i.quick_load };
+    }
+};
+
+pub const Gamepad = struct {
+    enabled: bool = true,
+    accept_background_input: bool = false,
+    stick_threshold: u8 = default_thresholds.stick,
+    trigger_threshold: u8 = default_thresholds.trigger,
+
+    const default_thresholds: Analog.Thresholds = .{};
+
+    pub fn thresholds(g: Gamepad) Analog.Thresholds {
+        return .{ .stick = g.stick_threshold, .trigger = g.trigger_threshold };
+    }
 };
 
 pub const Audio = struct {
@@ -126,6 +154,7 @@ pub const Saves = struct {
 };
 
 pub const Controls = struct {
+    global: map.Global = .{},
     snes: map.Mapping = map.System.snes.defaults(),
     nes: map.Mapping = map.System.nes.defaults(),
     gb: map.Mapping = map.System.gb.defaults(),
@@ -156,18 +185,16 @@ pub const ControlsFrom = enum {
     @"controls.lua",
 };
 
-pub const OwnControls = std.EnumArray(map.System, ?map.Mapping);
-
-pub fn inControlsLua(c: *const Config, s: map.System) bool {
+pub fn inControlsLua(c: *const Config, s: map.Section) bool {
     const own = c.controls_lua orelse return false;
-    return own.get(s) != null;
+    return own.has(s);
 }
 
-pub fn overridesControlsLua(c: *const Config, s: map.System) bool {
-    if (!c.requires_controls) return false;
-    const own = c.controls_lua orelse return false;
-    const m = own.get(s) orelse return false;
-    return !c.controlsFor(s).eql(&m);
+pub fn overridesControlsLua(c: *const Config, s: map.Section) bool {
+    if (!c.requires_controls or !c.inControlsLua(s)) return false;
+    const own = c.controls_lua.?;
+    const sys = s.system() orelse return !c.controls.global.eql(&own.global.?);
+    return !c.controlsFor(sys).eql(&own.get(sys).?);
 }
 
 pub fn init(gpa: Allocator) Allocator.Error!Config {
@@ -195,6 +222,10 @@ test "the defaults are today's behavior" {
     try std.testing.expect(c.input.mode_key.eql(.{ .ctrl = ']' }));
     try std.testing.expect(c.input.quick_save.eql(.{ .ctrl = 's' }));
     try std.testing.expect(c.input.quick_load.eql(.{ .ctrl = 'l' }));
+    try std.testing.expectEqual(keyname.Reserved{}, c.input.reserved());
+    try std.testing.expectEqual(Analog.Thresholds{}, c.input.gamepad.thresholds());
+    try std.testing.expect(c.input.gamepad.enabled);
+    try std.testing.expect(!c.input.gamepad.accept_background_input);
     try std.testing.expectEqual(null, c.saves.dir);
     try std.testing.expectEqual(@as(u32, 10), c.saves.autosave_interval);
     try std.testing.expect(c.saves.@"resume");
@@ -210,6 +241,7 @@ test "the defaults are today's behavior" {
         const want = s.defaults();
         try std.testing.expect(c.controlsFor(s).eql(&want));
     }
+    try std.testing.expect(c.controls.global.eql(&.{}));
     for (c.source) |s| try std.testing.expectEqual(Source.default, s);
 }
 

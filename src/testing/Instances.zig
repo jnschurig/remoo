@@ -37,6 +37,7 @@ pub fn environ(in: *const Instances) !std.process.Environ.Map {
     var map: std.process.Environ.Map = .init(testing.allocator);
     errdefer map.deinit();
     try map.put("REMOO_RUNTIME_DIR", in.path);
+    try map.put(@import("../gamepad/Reader.zig").Source.env_name, "none");
     if (is_windows) {
         const root = try testing.environ.getAlloc(testing.allocator, "SystemRoot");
         defer testing.allocator.free(root);
@@ -71,8 +72,12 @@ pub fn waitForOne(in: *const Instances) ![]u8 {
     }
 }
 
+pub fn readLog(in: *const Instances) ![]u8 {
+    return in.tmp.dir.readFileAlloc(testing.io, log_name, testing.allocator, .limited(4 << 20));
+}
+
 fn printLog(in: *const Instances) void {
-    const text = in.tmp.dir.readFileAlloc(testing.io, log_name, testing.allocator, .limited(1 << 20)) catch |err| {
+    const text = in.readLog() catch |err| {
         std.debug.print("no {s}: {t}\n", .{ log_name, err });
         return;
     };

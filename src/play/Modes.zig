@@ -4,8 +4,11 @@ const time = @import("../time.zig");
 const keys = @import("../term/keys.zig");
 const host = @import("../libretro/host.zig");
 const map = @import("../controls/map.zig");
+const Input = @import("../gamepad/input.zig").Input;
 const Engine = @import("Engine.zig");
 const FixedHold = @import("FixedHold.zig");
+const PadInput = @import("PadInput.zig");
+const Reader = @import("../gamepad/Reader.zig");
 const leader = @import("../ui/leader.zig");
 const keyname = @import("../config/keyname.zig");
 const scale = @import("../render/scale.zig");
@@ -33,11 +36,14 @@ pub const Config = struct {
     path: Path,
     keys: keyname.Reserved = .{},
     mapping: *const map.Mapping = &default_mapping,
+    global: *const map.Global = &default_global,
+    background_pads: bool = false,
     game_name: []const u8 = "",
     browser: bool = false,
 };
 
 const default_mapping = map.System.retropad.defaults();
+const default_global: map.Global = .{};
 
 const Mode = common.Mode;
 const Modal = enum { none, help, reset_prompt, end_prompt, running_prompt, input_lost };
@@ -61,6 +67,7 @@ pub const Effect = union(enum) {
     open_sessions,
     set_mode: SetMode,
     can_play: bool,
+    no_releases,
     end_session,
     end_for_all,
     detach,
@@ -237,9 +244,12 @@ pub const max_menu_items = @max(all_items.len, framerate_items.len, audio_items.
 
 const game_disabled_text = [_][]const u8{
     "Game input needs the kitty keyboard protocol",
-    "(Ghostty, kitty, WezTerm, Rex, foot) or Windows.",
+    "(Ghostty, kitty, WezTerm, Rex, foot), Windows,",
+    "or a gamepad.",
     "If yours has it, try --keyboard kitty.",
 };
+const keys_lost_notice = "The terminal stopped reporting key releases: only gamepads play now";
+pub const no_releases_text = "This keyboard can't control games: it doesn't send key release events. Use one that does, or a gamepad.";
 const input_lost_text = [_][]const u8{
     "The terminal stopped reporting key releases,",
     "so game input is off.",
@@ -284,8 +294,13 @@ notice: ?struct { text: []const u8, until: ?i96 } = null,
 held: [max_held]keys.Key = undefined,
 held_len: usize = 0,
 hold: FixedHold = .{},
+pads: PadInput = .{},
+gamepad: bool = false,
+aside: bool = false,
+focused: bool = true,
 sent: [map.max_controllers]host.Buttons = @splat(@splat(false)),
 rechecking: bool = false,
+no_releases: bool = false,
 watching: bool = false,
 empty: bool = false,
 prompt_buf: [160]u8 = undefined,
@@ -295,15 +310,26 @@ pub fn init(config: Config) Modes {
     var m: Modes = .{ .config = config, .path = config.path };
     if (config.path == .disabled) {
         m.mode = .tui;
+        m.aside = true;
         log.warn("game input disabled: the terminal doesn't report key releases (no kitty keyboard protocol detected); if it has the protocol, try --keyboard kitty", .{});
     }
     return m;
 }
 
 pub fn beginSession(m: *Modes) void {
-    m.startOver(if (m.path == .disabled) .tui else .game);
+    const plays = m.hasControls();
+    m.startOver(if (plays) .game else .tui);
+    m.aside = !plays;
     m.empty = false;
     log.info("new game: {t} mode", .{m.mode});
+}
+
+pub fn hasControls(m: *const Modes) bool {
+    return m.path != .disabled or m.gamepad;
+}
+
+fn canPlay(m: *const Modes) bool {
+    return m.hasControls() or m.mode == .game;
 }
 
 pub fn endSession(m: *Modes) void {
@@ -335,20 +361,31 @@ pub fn watch(m: *Modes) void {
 
 pub fn follow(m: *Modes, mode: Mode, held_pause: bool) bool {
     m.held_pause = held_pause;
-    if (m.watching or m.path == .disabled or m.mode == mode) return false;
+    if (m.watching or !m.canPlay()) return false;
+    if (mode == .tui) m.aside = false;
+    if (m.mode == mode or m.aside) return false;
     log.info("mode: {t}, as the session is", .{mode});
     m.mode = mode;
+    m.aside = !m.canPlay();
     m.releaseAll();
     m.sent = @splat(@splat(false));
     return true;
 }
 
-pub fn switchToDisabled(m: *Modes, out: *Effects) void {
+pub fn switchToDisabled(m: *Modes, now: i96, out: *Effects) void {
     if (!m.path.hasReleases()) return;
     log.warn("the terminal stopped reporting key releases: game input disabled", .{});
     m.path = .disabled;
+    m.no_releases = false;
     if (m.empty) return out.push(.layers_changed);
+    if (m.gamepad and !m.watching) {
+        m.releaseKeys();
+        m.showNotice(keys_lost_notice, now);
+        out.push(.layers_changed);
+        return m.syncButtons(out);
+    }
     m.mode = .tui;
+    m.aside = true;
     m.sent = @splat(@splat(false));
     out.push(.{ .can_play = false });
     if (m.watching) return m.releaseAll();
@@ -361,19 +398,107 @@ pub fn switchToDisabled(m: *Modes, out: *Effects) void {
 }
 
 pub fn handle(m: *Modes, input: keys.Input, now: i96, paused: bool, out: *Effects) void {
-    m.tick(now, out);
+    m.tick(now, paused, out);
     switch (input) {
-        .focus => |gained| if (!gained) {
-            log.debug("focus lost: releasing every button", .{});
-            m.releaseAll();
+        .focus => |gained| {
+            if (!gained) {
+                log.debug("focus lost: releasing every button", .{});
+                m.releaseKeys();
+            }
         },
         .key => |e| {
             log.debug("key: {f}", .{e});
+            if (m.no_releases and e.kind == .release) {
+                m.no_releases = false;
+                out.push(.layers_changed);
+            }
             m.handleKey(e, now, paused, out);
         },
         .paste => {},
     }
     m.syncButtons(out);
+}
+
+pub fn setFocus(m: *Modes, focused: bool) void {
+    m.focused = focused;
+    if (!m.padsCanAct()) m.pads.releaseAll();
+}
+
+pub fn padsCanAct(m: *const Modes) bool {
+    return m.focused or m.config.background_pads;
+}
+
+pub fn takesPads(m: *const Modes) bool {
+    return m.padsCanAct() and !m.empty and m.modal == .none and m.menu_open == null;
+}
+
+pub fn padInput(m: *Modes, port: ?u8, i: Input, change: Reader.Event.Change, now: i96, paused: bool, out: *Effects) void {
+    m.tick(now, paused, out);
+    log.debug("gamepad: controller {?d} {f} {t}", .{ if (port) |n| n + 1 else null, i, change });
+    switch (change) {
+        .pressed => m.padPressed(port, i, now, paused, out),
+        .already_held => {},
+        .released => m.pads.release(port, i),
+    }
+    m.syncButtons(out);
+}
+
+pub fn padConnected(m: *Modes, session: Mode, starts: bool, out: *Effects) void {
+    const could_play = m.canPlay();
+    m.gamepad = true;
+    if (could_play) return;
+    log.info("a gamepad is connected: game mode enabled", .{});
+    out.push(.{ .can_play = true });
+    out.push(.layers_changed);
+    if (m.empty or m.watching or m.modal != .none) return;
+    if (!starts and session == .game) return;
+    m.aside = false;
+    if (m.mode == session) return;
+    log.info("mode: {t}, since a gamepad was found at the start", .{session});
+    m.mode = session;
+    m.menu_open = null;
+    m.releaseAll();
+}
+
+pub fn padGone(m: *Modes, port: ?u8, any_left: bool, out: *Effects) void {
+    m.gamepad = any_left;
+    m.pads.releaseController(port);
+    m.syncButtons(out);
+    if (m.canPlay()) return;
+    log.info("no gamepad is left: game mode disabled", .{});
+    m.aside = true;
+    out.push(.layers_changed);
+}
+
+fn padPressed(m: *Modes, port: ?u8, i: Input, now: i96, paused: bool, out: *Effects) void {
+    if (!m.takesPads()) return;
+    if (m.config.global.find(i)) |f| {
+        m.runFunction(f, paused, out);
+        return m.pads.repeat(f, port, i, now);
+    }
+    if (m.mode == .game) m.pads.hold(port orelse return, i);
+}
+
+fn runFunction(m: *Modes, f: map.Function, paused: bool, out: *Effects) void {
+    log.debug("gamepad function: {t}", .{f});
+    switch (f) {
+        .mode => if (m.mode == .game) m.setMode(.tui, out) else m.enterGame(out),
+        .pause => if (m.offers(.toggle_pause)) m.run(.toggle_pause, paused, out),
+        .step => if (paused and m.offers(.step)) m.run(.step, paused, out),
+        .faster => if (!m.empty) m.run(.faster, paused, out),
+        .slower => if (!m.empty) m.run(.slower, paused, out),
+        .normal_speed => if (!m.empty) m.run(.reset_speed, paused, out),
+        .quick_save => if (m.canQuick()) quick(.quick_save, out),
+        .quick_load => if (m.canQuick()) quick(.quick_load, out),
+        .mute => if (m.offers(.audio_menu)) m.run(.mute, paused, out),
+        .volume_up => if (m.offers(.audio_menu)) m.run(.volume_up, paused, out),
+        .volume_down => if (m.offers(.audio_menu)) m.run(.volume_down, paused, out),
+    }
+}
+
+fn offers(m: *const Modes, a: Action) bool {
+    for (m.menu()) |item| if (item.action == a) return true;
+    return false;
 }
 
 pub fn showNotice(m: *Modes, text: []const u8, now: i96) void {
@@ -403,7 +528,7 @@ pub fn asksRunning(m: *const Modes) bool {
     return m.modal == .running_prompt;
 }
 
-pub fn tick(m: *Modes, now: i96, out: *Effects) void {
+pub fn tick(m: *Modes, now: i96, paused: bool, out: *Effects) void {
     if (m.transient) |t| if (now >= t.until) {
         m.transient = null;
         out.push(.layers_changed);
@@ -416,6 +541,7 @@ pub fn tick(m: *Modes, now: i96, out: *Effects) void {
         var buf: [FixedHold.capacity]keys.Key = undefined;
         _ = m.hold.expire(now, &buf);
     }
+    if (m.pads.due(now)) |f| m.runFunction(f, paused, out);
     m.syncButtons(out);
 }
 
@@ -423,7 +549,7 @@ pub fn nextDeadline(m: *const Modes) ?i96 {
     const hold = if (m.path == .legacy and m.mode == .game) m.hold.nextDeadline() else null;
     const transient = if (m.transient) |t| t.until else null;
     const notice = if (m.notice) |n| n.until else null;
-    return time.earliest(time.earliest(hold, transient), notice);
+    return time.earliest(time.earliest(time.earliest(hold, transient), notice), m.pads.nextDeadline());
 }
 
 pub fn view(m: *const Modes) View {
@@ -442,9 +568,9 @@ pub fn view(m: *const Modes) View {
     return .{
         .mode = m.mode,
         .flag = if (m.watching) .none else switch (m.path) {
-            .kitty, .console => .none,
+            .kitty, .console => if (m.no_releases) .no_game_keys else .none,
             .legacy => .legacy,
-            .disabled => .game_disabled,
+            .disabled => if (m.canPlay()) .gamepad_only else .game_disabled,
         },
         .menu = if (m.menu_open) |k| switch (k) {
             .leader => m.menu(),
@@ -489,7 +615,7 @@ fn quitItems(m: *const Modes) []const MenuItem {
 fn menu(m: *const Modes) []const MenuItem {
     if (m.empty) return emptyItems(m.config.browser);
     if (m.watching) return &menu_items_watching;
-    const no_game_item = m.path == .disabled or m.mode == .game;
+    const no_game_item = !m.canPlay() or m.mode == .game;
     if (m.config.browser) return if (no_game_item) &menu_items_browser_disabled else &menu_items_browser;
     return if (no_game_item) &menu_items_disabled else &menu_items;
 }
@@ -612,6 +738,13 @@ fn gameKey(m: *Modes, e_in: keys.Event, now: i96, paused: bool, out: *Effects) v
     switch (m.path) {
         .kitty, .console => {
             if (e.kind != .release and m.config.mapping.lookup(e) == null) return;
+            if (e.no_release) {
+                if (m.no_releases) return;
+                m.no_releases = true;
+                log.warn("a game key was pressed on a keyboard that doesn't report key releases", .{});
+                out.push(.no_releases);
+                return out.push(.layers_changed);
+            }
             switch (e.kind) {
                 .press => if (m.heldIndex(e.key) == null and m.held_len < max_held) {
                     m.held[m.held_len] = normalized(e.key);
@@ -628,7 +761,7 @@ fn gameKey(m: *Modes, e_in: keys.Event, now: i96, paused: bool, out: *Effects) v
             if (m.config.mapping.lookup(e) == null) return;
             m.hold.press(normalized(e.key), now);
         },
-        .disabled => unreachable,
+        .disabled => {},
     }
 }
 
@@ -739,10 +872,14 @@ fn stateKey(m: *Modes, dir: StateDir, e: keys.Event, out: *Effects) void {
 }
 
 fn quickKey(m: *const Modes, e: keys.Event) ?StateCmd {
-    if (m.watching or m.empty) return null;
+    if (!m.canQuick()) return null;
     if (leader.matches(m.config.keys.quick_save, e)) return .quick_save;
     if (leader.matches(m.config.keys.quick_load, e)) return .quick_load;
     return null;
+}
+
+fn canQuick(m: *const Modes) bool {
+    return !m.watching and !m.empty;
 }
 
 fn quick(cmd: StateCmd, out: *Effects) void {
@@ -754,7 +891,7 @@ fn quick(cmd: StateCmd, out: *Effects) void {
 fn run(m: *Modes, a: Action, paused: bool, out: *Effects) void {
     log.debug("action: {t}", .{a});
     switch (a) {
-        .toggle_pause => if (m.mode == .tui and m.path != .disabled and !m.watching and paused) {
+        .toggle_pause => if (m.mode == .tui and !m.aside and !m.watching and paused) {
             m.held_pause = !m.held_pause;
             out.push(.{ .set_mode = .{ .mode = .tui, .stay_paused = m.held_pause } });
             log.info("pause {s} game mode", .{if (m.held_pause) "held into" else "released for"});
@@ -846,8 +983,8 @@ fn isModeKey(m: *const Modes, e: keys.Event) bool {
 
 fn enterGame(m: *Modes, out: *Effects) void {
     if (m.watching or m.empty) return;
-    if (m.path != .disabled) return m.setMode(.game, out);
-    if (m.rechecking) return;
+    if (m.hasControls()) m.setMode(.game, out);
+    if (m.path != .disabled or m.rechecking) return;
     log.info("game mode asked for: asking the terminal for the kitty keyboard protocol again", .{});
     m.rechecking = true;
     out.push(.recheck_keyboard);
@@ -856,12 +993,13 @@ fn enterGame(m: *Modes, out: *Effects) void {
 pub fn recheckDone(m: *Modes, active: bool, now: i96, out: *Effects) void {
     if (!m.rechecking) return;
     m.rechecking = false;
-    if (!active) return if (m.empty) {} else m.refuseGame(now, out);
+    const could_play = m.canPlay();
+    if (!active) return if (m.empty or could_play) {} else m.refuseGame(now, out);
     log.info("the kitty keyboard protocol is active: game input enabled", .{});
     m.path = .kitty;
-    if (m.empty) return out.push(.layers_changed);
-    out.push(.{ .can_play = true });
     out.push(.layers_changed);
+    if (m.empty or could_play) return;
+    out.push(.{ .can_play = true });
     if (m.modal == .none) m.setMode(.game, out);
 }
 
@@ -876,6 +1014,7 @@ fn setMode(m: *Modes, mode: Mode, out: *Effects) void {
     if (m.mode == mode) return;
     m.releaseAll();
     m.mode = mode;
+    m.aside = !m.canPlay();
     m.menu_open = null;
     log.info("mode: {t}", .{mode});
     m.sent = @splat(@splat(false));
@@ -931,6 +1070,11 @@ pub fn releaseButtons(m: *Modes, out: *Effects) void {
 }
 
 fn releaseAll(m: *Modes) void {
+    m.releaseKeys();
+    m.pads.releaseAll();
+}
+
+fn releaseKeys(m: *Modes) void {
     m.held_len = 0;
     m.hold.releaseAll();
 }
@@ -943,13 +1087,14 @@ fn heldIndex(m: *const Modes, k: keys.Key) ?usize {
 
 fn syncButtons(m: *Modes, out: *Effects) void {
     comptime std.debug.assert(map.max_controllers <= host.max_ports);
-    var b: [map.max_controllers]host.Buttons = @splat(@splat(false));
+    var b: PadInput.Buttons = @splat(@splat(false));
     if (m.mode == .game and m.modal == .none and m.menu_open == null) {
         switch (m.path) {
             .kitty, .console => for (m.held[0..m.held_len]) |k| m.pressInto(&b, k),
             .legacy => for (m.hold.heldKeys()) |h| m.pressInto(&b, h.key),
             .disabled => {},
         }
+        m.pads.pressInto(m.config.mapping, &b);
     }
     for (&b, &m.sent, 0..) |*now, *was, port| {
         if (std.mem.eql(bool, now, was)) continue;
@@ -958,7 +1103,7 @@ fn syncButtons(m: *Modes, out: *Effects) void {
     }
 }
 
-fn pressInto(m: *const Modes, b: *[map.max_controllers]host.Buttons, k: keys.Key) void {
+fn pressInto(m: *const Modes, b: *PadInput.Buttons, k: keys.Key) void {
     if (m.config.mapping.lookup(.{ .key = k })) |s| b[s.port][@backingInt(s.button)] = true;
 }
 
@@ -971,6 +1116,7 @@ fn normalized(k: keys.Key) keys.Key {
 
 const testing = std.testing;
 const logs = @import("../testing/logs.zig");
+const ControlsScreen = @import("../controls/Screen.zig");
 const ms = std.time.ns_per_ms;
 const Button = map.Button;
 
@@ -1008,6 +1154,7 @@ const Harness = struct {
     fn in(h: *Harness, input: keys.Input, t_ms: i96) []const Effect {
         h.t = t_ms * ms;
         h.out.clear();
+        if (input == .focus) h.m.setFocus(input.focus);
         h.m.handle(input, h.t, h.paused, &h.out);
         h.apply();
         return h.out.slice();
@@ -1020,9 +1167,36 @@ const Harness = struct {
     fn tickAt(h: *Harness, t_ms: i96) []const Effect {
         h.t = t_ms * ms;
         h.out.clear();
-        h.m.tick(h.t, &h.out);
+        h.m.tick(h.t, h.paused, &h.out);
         h.apply();
         return h.out.slice();
+    }
+
+    fn pad(h: *Harness, port: ?u8, i: Input, change: Reader.Event.Change, t_ms: i96) []const Effect {
+        h.t = t_ms * ms;
+        h.out.clear();
+        h.m.padInput(port, i, change, h.t, h.paused, &h.out);
+        h.apply();
+        return h.out.slice();
+    }
+
+    fn connect(h: *Harness, session: Mode, starts: bool) []const Effect {
+        h.out.clear();
+        h.m.padConnected(session, starts, &h.out);
+        h.apply();
+        return h.out.slice();
+    }
+
+    fn disconnect(h: *Harness, any_left: bool) []const Effect {
+        h.out.clear();
+        h.m.padGone(0, any_left, &h.out);
+        h.apply();
+        return h.out.slice();
+    }
+
+    fn tap(h: *Harness, i: Input, t_ms: i96) []const Effect {
+        _ = h.pad(0, i, .released, t_ms);
+        return h.pad(0, i, .pressed, t_ms);
     }
 
     fn down(h: *const Harness, b: Button) bool {
@@ -1472,7 +1646,7 @@ test "disabled: i, Enter, the chord and the direct key show the notice for 3 s" 
         try testing.expectEqual(Mode.tui, v.mode);
         try testing.expect(!v.box.?.modal);
         try testing.expectEqual(game_disabled_text.len, v.box.?.lines.len);
-        try testing.expectEqualStrings("If yours has it, try --keyboard kitty.", v.box.?.lines[2]);
+        try testing.expectEqualStrings("If yours has it, try --keyboard kitty.", v.box.?.lines[3]);
         try testing.expectEqual(@as(?i96, 4000 * ms), h.m.nextDeadline());
         try testing.expect(has(h.key(press('o'), 1500), .toggle_stats));
         try testing.expectEqual(0, h.tickAt(3999).len);
@@ -1528,7 +1702,7 @@ test "disabled: a recheck that finds the protocol enables game input and enters 
     try testing.expectEqual(Mode.tui, h.m.view().mode);
 
     h.out.clear();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     h.apply();
     v = h.m.view();
     try testing.expectEqual(Flag.game_disabled, v.flag);
@@ -1630,7 +1804,7 @@ test "switchToDisabled: releases, pauses, the box consumes its key, p resumes" {
     _ = h.key(press('e'), 0);
     try testing.expect(h.down(.up));
     h.out.clear();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     h.apply();
     try testing.expect(!h.anyDown());
     try testing.expect(h.paused);
@@ -1640,7 +1814,7 @@ test "switchToDisabled: releases, pauses, the box consumes its key, p resumes" {
     try testing.expect(v.box.?.modal);
     try testing.expectEqualStrings(input_lost_text[0], v.box.?.lines[0]);
     h.out.clear();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     try testing.expectEqual(0, h.out.len);
     const fx = h.key(press('p'), 10);
     try testing.expect(!has(fx, .{ .engine = .@"resume" }));
@@ -1665,7 +1839,7 @@ test "switchToDisabled while paused, from the menu; Ctrl-C replaces the box" {
     _ = h.key(press(' '), 2);
     try testing.expect(h.paused);
     h.out.clear();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     try testing.expect(!has(h.out.slice(), .{ .engine = .pause }));
     h.apply();
     try testing.expect(h.m.view().menu == null);
@@ -1693,7 +1867,7 @@ test "switchToDisabled set off by Ctrl-C: the prompt stays, and the next Ctrl-C 
     var h: Harness = .init(.{ .path = .kitty });
     _ = h.key(ctrl('c'), 0);
     h.out.clear();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     h.apply();
     try testing.expect(h.paused);
     const v = h.m.view();
@@ -1851,7 +2025,7 @@ test "audio menu: Ctrl-C closes it for the prompt; a modal box closes it" {
     toTui(&d);
     _ = d.key(press(' '), 1);
     _ = d.key(press('a'), 2);
-    d.m.switchToDisabled(&d.out);
+    d.m.switchToDisabled(0, &d.out);
     v = d.m.view();
     try testing.expect(v.menu == null and v.box.?.modal);
 }
@@ -2471,7 +2645,7 @@ test "losing release events holds the pause; a recheck returns to game mode stil
     defer logs.restore(lv);
     var h: Harness = .init(.{ .path = .kitty });
     h.out.clear();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     h.apply();
     try testing.expect(h.paused and h.m.view().held_pause);
     _ = h.key(press('x'), 10);
@@ -2619,7 +2793,7 @@ test "without key releases it stays in TUI mode, whatever the session's is" {
 
     h = .init(.{ .path = .kitty });
     h.out.clear();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     try testing.expect(has(h.out.slice(), .{ .can_play = false }) and !has(h.out.slice(), .{ .engine = .pause }));
     _ = h.key(press('z'), 1);
     h.recheck = true;
@@ -2713,7 +2887,7 @@ test "the empty screen follows what the terminal says about its keyboard, withou
     defer logs.restore(lv);
     var h: Harness = .init(.{ .path = .kitty });
     h.m.endSession();
-    h.m.switchToDisabled(&h.out);
+    h.m.switchToDisabled(0, &h.out);
     try testing.expect(h.m.view().box == null and h.m.view().flag == .game_disabled);
     h.m.beginSession();
     try testing.expect(h.m.view().mode == .tui and !h.m.view().empty);
@@ -2779,4 +2953,446 @@ test "the prompt: ':' in TUI mode, watching and on the empty screen, and in ever
     try testing.expect(has(h.key(press(':'), 2), .open_palette));
     for ([_][]const MenuItem{ &menu_items, &menu_items_disabled, &menu_items_browser, &menu_items_browser_disabled, &menu_items_watching, &empty_items }) |items|
         try testing.expect(menuHas(items, .command));
+}
+
+test "gamepad: a key and a gamepad on one button, released in either order" {
+    for ([_]bool{ true, false }) |key_first| {
+        var h: Harness = .init(.{ .path = .kitty });
+        try testing.expect(h.pad(0, .south, .pressed, 0)[0] == .hold);
+        try testing.expect(h.down(.b));
+        try testing.expectEqual(0, h.key(press('k'), 1).len);
+        _ = if (key_first) h.key(kind('k', .release), 2) else h.pad(0, .south, .released, 2);
+        try testing.expect(h.down(.b));
+        _ = if (key_first) h.pad(0, .south, .released, 3) else h.key(kind('k', .release), 3);
+        try testing.expect(!h.anyDown());
+    }
+}
+
+test "gamepad: two controllers, one without a number, and one that disconnects" {
+    const m = map.System.snes.defaults();
+    var h: Harness = .init(.{ .path = .kitty, .mapping = &m });
+    _ = h.pad(0, .south, .pressed, 0);
+    _ = h.pad(1, .south, .pressed, 1);
+    _ = h.pad(1, .lstick_left, .pressed, 2);
+    try testing.expect(h.downAt(0, .b) and h.downAt(1, .b) and h.downAt(1, .left));
+    try testing.expectEqual(0, h.pad(null, .east, .pressed, 3).len);
+    try testing.expectEqual(0, h.pad(2, .east, .pressed, 4).len);
+    h.out.clear();
+    h.m.padGone(1, false, &h.out);
+    try testing.expectEqual(1, h.out.len);
+    try testing.expect(h.downAt(0, .b) and !h.downAt(1, .b) and !h.downAt(1, .left));
+}
+
+test "gamepad: the fixed hold of keys and a gamepad's real one, side by side" {
+    var h: Harness = .init(.{ .path = .legacy });
+    _ = h.pad(0, .south, .pressed, 0);
+    _ = h.key(press('l'), 0);
+    try testing.expect(h.down(.a) and h.down(.b));
+    _ = h.tickAt(5000);
+    try testing.expect(!h.down(.a) and h.down(.b));
+}
+
+test "gamepad: an input held through a mode switch, a menu or a box acts only once pressed again" {
+    const Away = struct { away: keys.Event, back: keys.Event };
+    for ([_]Away{
+        .{ .away = named(.escape), .back = named(.enter) },
+        .{ .away = press(' '), .back = named(.escape) },
+    }) |c| {
+        var h: Harness = .init(.{ .path = .kitty });
+        _ = h.pad(0, .south, .pressed, 0);
+        _ = h.key(c.away, 1);
+        try testing.expect(!h.anyDown());
+        _ = h.pad(0, .east, .pressed, 2);
+        try testing.expect(!h.anyDown());
+        _ = h.key(c.back, 3);
+        try testing.expectEqual(Mode.game, h.m.view().mode);
+        try testing.expect(!h.anyDown());
+        _ = h.pad(0, .south, .already_held, 4);
+        try testing.expect(!h.anyDown());
+        _ = h.pad(0, .south, .released, 5);
+        _ = h.pad(0, .south, .pressed, 6);
+        try testing.expect(h.down(.b));
+    }
+}
+
+test "gamepad: with focus only, unless background input is accepted" {
+    var g: map.Global = .{};
+    _ = g.bind(.mute, .r3);
+    for ([_]bool{ false, true }) |background| {
+        var h: Harness = .init(.{ .path = .kitty, .global = &g, .background_pads = background });
+        _ = h.pad(0, .south, .pressed, 0);
+        _ = h.key(press('l'), 1);
+        try testing.expect(h.down(.b) and h.down(.a));
+        _ = h.in(.{ .focus = false }, 2);
+        try testing.expect(!h.down(.a));
+        try testing.expectEqual(background, h.down(.b));
+        _ = h.pad(0, .north, .pressed, 3);
+        try testing.expectEqual(background, h.down(.x));
+        try testing.expectEqual(background, has(h.pad(0, .r3, .pressed, 4), .{ .audio = .toggle_mute }));
+        _ = h.in(.{ .focus = true }, 5);
+        try testing.expectEqual(background, h.down(.x));
+        _ = h.pad(0, .west, .pressed, 6);
+        try testing.expect(h.down(.y));
+    }
+}
+
+test "a key that reports no release controls remoo, but never presses a button; a bound one says why" {
+    var h: Harness = .init(.{ .path = .kitty });
+    const typed = struct {
+        fn key(k: keys.Key) keys.Event {
+            return .{ .key = k, .no_release = true };
+        }
+    };
+    const a: keys.Key = .{ .char = 'l' };
+    try testing.expectEqualSlices(Effect, &.{ .no_releases, .layers_changed }, h.key(typed.key(a), 0));
+    try testing.expect(!h.anyDown());
+    try testing.expectEqual(common.Flag.no_game_keys, h.m.view().flag);
+    try testing.expectEqual(null, h.m.view().notice);
+    try testing.expectEqual(0, h.key(typed.key(a), 0).len);
+    _ = h.key(.{ .key = a }, 1);
+    try testing.expect(h.down(.a));
+    _ = h.key(typed.key(a), 2);
+    try testing.expect(h.down(.a));
+    try testing.expectEqual(common.Flag.no_game_keys, h.m.view().flag);
+    _ = h.key(.{ .key = a, .kind = .release }, 3);
+    try testing.expect(!h.anyDown());
+    try testing.expectEqual(common.Flag.none, h.m.view().flag);
+
+    try testing.expectEqual(Effect{ .engine = .faster }, h.key(typed.key(.{ .char = '+' }), 9000)[0]);
+    _ = h.key(typed.key(.{ .char = ' ' }), 9001);
+    try testing.expect(h.m.view().menu != null);
+    _ = h.key(typed.key(.{ .named = .escape }), 9002);
+    try testing.expect(h.m.view().menu == null);
+    _ = h.key(typed.key(.{ .named = .escape }), 9003);
+    try testing.expectEqual(Mode.tui, h.m.mode);
+    _ = h.key(typed.key(.{ .char = 'i' }), 9004);
+    try testing.expectEqual(Mode.game, h.m.mode);
+    try testing.expectEqual(common.Flag.none, h.m.view().flag);
+}
+
+test "gamepad only: a game starts in game mode, where keys press nothing but still control remoo" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = .init(.{ .path = .disabled });
+    h.m.endSession();
+    try testing.expectEqual(Flag.game_disabled, h.m.view().flag);
+    _ = h.connect(.game, true);
+    try testing.expect(h.m.view().mode == .tui and h.m.view().flag == .gamepad_only and h.m.hasControls());
+    h.m.beginSession();
+    try testing.expect(h.m.view().mode == .game and h.m.view().flag == .gamepad_only);
+    for ("esdfljk") |c| try testing.expectEqual(0, h.key(press(c), 0).len);
+    _ = h.pad(0, .south, .pressed, 1);
+    try testing.expect(h.down(.b));
+    try testing.expect(has(h.key(press('+'), 2), .{ .engine = .faster }));
+    try testing.expectEqual(StateCmd.quick_save, stateFx(h.key(ctrl('s'), 3)).?);
+    try testing.expect(h.down(.b));
+    _ = h.key(press(' '), 4);
+    try testing.expect(h.m.view().menu != null and !h.anyDown());
+    try testing.expect(!menuHas(h.m.view().menu.?, .game));
+    _ = h.key(press(' '), 5);
+    const fx = h.key(ctrl(']'), 6);
+    try testing.expect(has(fx, .{ .set_mode = .{ .mode = .tui } }));
+    try testing.expect(h.m.view().mode == .tui and h.m.view().flag == .gamepad_only);
+    _ = h.key(press(' '), 7);
+    try testing.expect(menuHas(h.m.view().menu.?, .game));
+    _ = h.key(press(' '), 8);
+    try testing.expect(has(h.key(press('p'), 9), .{ .set_mode = .{ .mode = .tui, .stay_paused = true } }));
+}
+
+test "gamepad only: one found at the start takes the session's mode, a later one waits for the player" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    for ([_]Mode{ .game, .tui }) |session| for ([_]bool{ true, false }) |starts| {
+        var h: Harness = .init(.{ .path = .disabled });
+        h.m.beginSession();
+        _ = h.m.follow(session, false);
+        h.paused = session == .tui;
+        errdefer std.debug.print("session: {t}, starts: {}\n", .{ session, starts });
+        const fx = h.connect(session, starts);
+        try testing.expect(has(fx, .{ .can_play = true }) and !Effects.hasTag(fx, .set_mode));
+        try testing.expectEqual(if (starts) session else .tui, h.m.view().mode);
+        try testing.expectEqual(Flag.gamepad_only, h.m.view().flag);
+        _ = h.m.follow(session, false);
+        try testing.expectEqual(if (starts) session else .tui, h.m.view().mode);
+        if (h.m.view().mode == .game) continue;
+        try testing.expect(has(h.key(press('p'), 0), if (session == .tui) .{ .set_mode = .{ .mode = .tui, .stay_paused = true } } else .{ .engine = .pause }));
+        try testing.expect(has(h.key(press('i'), 1), .{ .set_mode = .{ .mode = .game } }));
+        try testing.expectEqual(Mode.game, h.m.view().mode);
+        _ = h.m.follow(.tui, false);
+        try testing.expectEqual(Mode.tui, h.m.view().mode);
+        _ = h.m.follow(.game, false);
+        try testing.expectEqual(Mode.game, h.m.view().mode);
+    };
+}
+
+test "gamepad only: entering game mode asks for the keyboard protocol, and says nothing if it isn't there" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    for ([_]bool{ false, true }) |active| {
+        var h: Harness = .init(.{ .path = .disabled });
+        h.recheck = null;
+        h.m.beginSession();
+        _ = h.connect(.game, false);
+        const fx = h.key(named(.enter), 0);
+        try testing.expect(has(fx, .recheck_keyboard) and has(fx, .{ .set_mode = .{ .mode = .game } }));
+        _ = h.pad(0, .south, .pressed, 1);
+        h.out.clear();
+        h.m.recheckDone(active, 2 * ms, &h.out);
+        try testing.expect(!Effects.hasTag(h.out.slice(), .can_play) and !Effects.hasTag(h.out.slice(), .set_mode));
+        try testing.expect(h.m.view().box == null and h.m.view().mode == .game and h.down(.b));
+        try testing.expectEqual(if (active) Flag.none else .gamepad_only, h.m.view().flag);
+        _ = h.key(press('l'), 3);
+        try testing.expectEqual(active, h.down(.a));
+    }
+}
+
+test "gamepad only: an answer that comes after leaving game mode doesn't go back to it" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = .init(.{ .path = .disabled });
+    h.recheck = null;
+    h.m.beginSession();
+    _ = h.connect(.game, false);
+    _ = h.key(press('i'), 0);
+    _ = h.key(ctrl(']'), 1);
+    h.out.clear();
+    h.m.recheckDone(true, 2 * ms, &h.out);
+    try testing.expect(h.m.view().mode == .tui and h.m.view().flag == .none);
+}
+
+test "gamepad only: without its gamepad game mode goes on until it is left; p still resumes, and one that reconnects plays" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    for ([_]bool{ false, true }) |by_other| {
+        var h: Harness = .init(.{ .path = .disabled });
+        h.m.beginSession();
+        _ = h.connect(.game, true);
+        _ = h.pad(0, .south, .pressed, 0);
+        _ = h.disconnect(true);
+        try testing.expect(!h.anyDown() and h.m.hasControls());
+        _ = h.disconnect(false);
+        try testing.expect(h.m.view().mode == .game and h.m.view().flag == .gamepad_only);
+        _ = h.m.follow(.game, false);
+        try testing.expectEqual(Mode.game, h.m.view().mode);
+        try testing.expectEqual(0, h.connect(.game, false).len);
+        _ = h.pad(0, .south, .pressed, 1);
+        try testing.expect(h.down(.b));
+        _ = h.disconnect(false);
+
+        if (by_other) {
+            _ = h.m.follow(.tui, false);
+            h.paused = true;
+        } else _ = h.key(ctrl(']'), 2);
+        try testing.expect(h.paused);
+        try testing.expect(h.m.view().mode == .tui and h.m.view().flag == .game_disabled);
+        try testing.expect(has(h.key(press('p'), 3), .{ .engine = .@"resume" }));
+        _ = h.key(press('i'), 4);
+        try testing.expect(h.m.view().mode == .tui and h.m.view().box != null);
+        _ = h.connect(.tui, false);
+        try testing.expectEqual(Mode.tui, h.m.view().mode);
+        _ = h.key(press('i'), 5);
+        try testing.expectEqual(Mode.game, h.m.view().mode);
+    }
+}
+
+test "gamepad only: the last gamepad gone in TUI mode, where a paused game resumes with p" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = .init(.{ .path = .disabled });
+    h.m.beginSession();
+    _ = h.connect(.game, true);
+    _ = h.key(ctrl(']'), 0);
+    try testing.expect(has(h.disconnect(false), .layers_changed));
+    try testing.expectEqual(Flag.game_disabled, h.m.view().flag);
+    try testing.expect(has(h.key(press('p'), 1), .{ .engine = .@"resume" }));
+}
+
+test "gamepad only: never in a watch-only session; with key releases a gamepad changes no mode" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = .init(.{ .path = .disabled });
+    h.m.beginSession();
+    h.m.watch();
+    _ = h.connect(.game, true);
+    _ = h.key(press('i'), 0);
+    try testing.expect(h.m.view().mode == .tui and h.m.view().flag == .none);
+    _ = h.disconnect(false);
+
+    h = .init(.{ .path = .kitty });
+    _ = h.key(named(.escape), 0);
+    for ([_]bool{ true, false }) |starts| {
+        try testing.expectEqual(0, h.connect(.game, starts).len);
+        try testing.expectEqual(0, h.disconnect(false).len);
+        try testing.expect(h.m.view().mode == .tui and h.m.view().flag == .none);
+    }
+    try testing.expect(has(h.key(press('p'), 1), .{ .set_mode = .{ .mode = .tui, .stay_paused = true } }));
+}
+
+test "gamepad only: key releases that stop coming leave the gamepad playing, with a notice" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var h: Harness = .init(.{ .path = .kitty });
+    _ = h.connect(.game, true);
+    _ = h.pad(0, .south, .pressed, 0);
+    _ = h.key(press('l'), 1);
+    try testing.expect(h.down(.a) and h.down(.b));
+    h.out.clear();
+    h.m.switchToDisabled(0, &h.out);
+    h.apply();
+    try testing.expect(!h.down(.a) and h.down(.b) and !h.paused);
+    const v = h.m.view();
+    try testing.expect(v.mode == .game and v.flag == .gamepad_only and v.box == null);
+    try testing.expectEqualStrings(keys_lost_notice, v.notice.?);
+}
+
+const every_function: map.Global = blk: {
+    var g: map.Global = .{};
+    const inputs = [_]Input{ .guide, .l3, .r3, .l2, .r2, .touchpad, .misc, .paddle1, .paddle2, .rstick_up, .rstick_down };
+    for (std.enums.values(map.Function), inputs) |f, i| g.pad.set(f, i);
+    break :blk g;
+};
+
+fn effectOf(f: map.Function, paused: bool) ?Effect {
+    return switch (f) {
+        .mode => null,
+        .pause => .{ .engine = if (paused) .@"resume" else .pause },
+        .step => if (paused) .{ .engine = .step } else null,
+        .faster => .{ .engine = .faster },
+        .slower => .{ .engine = .slower },
+        .normal_speed => .{ .engine = .reset_speed },
+        .quick_save => .{ .state = .quick_save },
+        .quick_load => .{ .state = .quick_load },
+        .mute => .{ .audio = .toggle_mute },
+        .volume_up => .{ .audio = .volume_up },
+        .volume_down => .{ .audio = .volume_down },
+    };
+}
+
+test "gamepad functions: each once per press in game mode, running and paused" {
+    for (std.enums.values(map.Function)) |f| for ([_]bool{ false, true }) |paused| {
+        var h: Harness = .init(.{ .path = .kitty, .global = &every_function });
+        h.outside(paused);
+        const i = every_function.pad.get(f).?;
+        const fx = h.pad(0, i, .pressed, 0);
+        errdefer std.debug.print("{t}, paused: {}\n", .{ f, paused });
+        if (effectOf(f, paused)) |want| try testing.expect(has(fx, want));
+        if (f == .mode) try testing.expect(h.m.view().mode == .tui) else try testing.expect(h.m.view().mode == .game);
+        if (f == .step and !paused) try testing.expectEqual(0, fx.len);
+        try testing.expect(!h.anyDown());
+        try testing.expectEqual(0, h.pad(0, i, .already_held, 1).len);
+        try testing.expectEqual(0, h.pad(0, i, .released, 2).len);
+    };
+}
+
+test "gamepad functions: in TUI mode, where p holds the pause and mode goes back to the game" {
+    for (std.enums.values(map.Function)) |f| {
+        var h: Harness = .init(.{ .path = .kitty, .global = &every_function });
+        _ = h.key(named(.escape), 0);
+        try testing.expect(h.paused);
+        const fx = h.tap(every_function.pad.get(f).?, 1);
+        errdefer std.debug.print("{t}\n", .{f});
+        switch (f) {
+            .mode => try testing.expectEqual(Mode.game, h.m.view().mode),
+            .pause => try testing.expect(h.m.view().held_pause and has(fx, .{ .set_mode = .{ .mode = .tui, .stay_paused = true } })),
+            else => try testing.expect(has(fx, effectOf(f, true).?)),
+        }
+    }
+}
+
+test "gamepad functions: watching and on the empty screen, only what the keys do there" {
+    for (std.enums.values(map.Function)) |f| for ([_]bool{ false, true }) |empty| {
+        var h: Harness = .init(.{ .path = .kitty, .global = &every_function });
+        if (empty) h.m.endSession() else h.m.watch();
+        h.paused = true;
+        const fx = h.tap(every_function.pad.get(f).?, 0);
+        const works = !empty and switch (f) {
+            .mode, .quick_save, .quick_load => false,
+            else => true,
+        };
+        errdefer std.debug.print("{t}, empty: {}\n", .{ f, empty });
+        if (works) try testing.expect(has(fx, effectOf(f, true).?)) else try testing.expectEqual(0, fx.len);
+        try testing.expectEqual(Mode.tui, h.m.view().mode);
+        _ = h.pad(0, .south, .pressed, 1);
+        try testing.expect(!h.anyDown());
+    };
+}
+
+test "gamepad functions: none in a menu or a box; the menu stays as it is" {
+    for ([_][]const u8{ " ", " a", " r" }) |typed| for (std.enums.values(map.Function)) |f| {
+        var h: Harness = .init(.{ .path = .kitty, .global = &every_function });
+        for (typed) |c| _ = h.key(press(c), 0);
+        const before = h.m.view();
+        try testing.expect(before.menu != null or before.box != null);
+        try testing.expectEqual(0, h.tap(every_function.pad.get(f).?, 1).len);
+        try testing.expectEqual(before.menu == null, h.m.view().menu == null);
+        try testing.expectEqual(before.box == null, h.m.view().box == null);
+    };
+}
+
+test "gamepad functions win over game buttons; the left stick doesn't trigger them" {
+    var g: map.Global = .{};
+    _ = g.bind(.mute, .south);
+    _ = g.bind(.pause, .dpup);
+    var h: Harness = .init(.{ .path = .kitty, .global = &g });
+    try testing.expect(has(h.tap(.south, 0), .{ .audio = .toggle_mute }));
+    try testing.expect(!h.anyDown());
+    try testing.expect(!has(h.tap(.lstick_up, 1), .{ .engine = .pause }));
+    try testing.expect(h.down(.up));
+}
+
+test "gamepad functions: step and volume repeat while held, the others don't" {
+    for (std.enums.values(map.Function)) |f| {
+        if (f == .mode) continue;
+        var h: Harness = .init(.{ .path = .kitty, .global = &every_function });
+        h.outside(true);
+        const i = every_function.pad.get(f).?;
+        _ = h.pad(0, i, .pressed, 0);
+        errdefer std.debug.print("{t}\n", .{f});
+        try testing.expectEqual(0, h.tickAt(399).len);
+        const repeats = f == .step or f == .volume_up or f == .volume_down;
+        try testing.expectEqual(@as(?i96, if (repeats) 400 * ms else null), h.m.nextDeadline());
+        for ([_]i96{ 400, 480, 560 }) |t| {
+            const fx = h.tickAt(t);
+            if (repeats) try testing.expect(has(fx, effectOf(f, true).?)) else try testing.expectEqual(0, fx.len);
+        }
+        _ = h.pad(0, i, .released, 600);
+        try testing.expectEqual(null, h.m.nextDeadline());
+        try testing.expectEqual(0, h.tickAt(2000).len);
+    }
+}
+
+test "gamepad functions: a menu, a mode switch, losing focus and disconnecting end a repeat" {
+    const volume_up = every_function.pad.get(.volume_up).?;
+    for (0..4) |n| {
+        var h: Harness = .init(.{ .path = .kitty, .global = &every_function });
+        _ = h.pad(null, volume_up, .pressed, 0);
+        switch (n) {
+            0 => _ = h.key(press(' '), 1),
+            1 => _ = h.key(named(.escape), 1),
+            2 => _ = h.in(.{ .focus = false }, 1),
+            else => h.m.padGone(null, false, &h.out),
+        }
+        try testing.expect(!has(h.tickAt(1000), .{ .audio = .volume_up }));
+    }
+}
+
+test "the keys the controls screen shows for Global's functions do the same" {
+    const config: keyname.Reserved = .{};
+    for (std.enums.values(map.Function)) |f| {
+        var h: Harness = .init(.{ .path = .kitty });
+        errdefer std.debug.print("{t}\n", .{f});
+        if (f == .step) h.paused = true;
+        const wanted = effectOf(f, h.paused);
+        var fx: []const Effect = &.{};
+        switch (ControlsScreen.functionKeys(f, config)) {
+            .after_leader => |chars| {
+                _ = h.key(leader.event(config.leader), 0);
+                for (chars) |c| fx = h.key(press(c), 1);
+            },
+            .direct => |c| fx = h.key(press(c), 1),
+            .escape => fx = h.key(named(.escape), 1),
+            .reserved => |k| fx = h.key(leader.event(k), 1),
+        }
+        if (wanted) |want| try testing.expect(has(fx, want)) else try testing.expectEqual(Mode.tui, h.m.view().mode);
+    }
 }

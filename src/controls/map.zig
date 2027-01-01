@@ -1,6 +1,7 @@
 const std = @import("std");
 const keys = @import("../term/keys.zig");
 const catalog = @import("../cores/catalog.zig");
+const Input = @import("../gamepad/input.zig").Input;
 
 pub const Button = enum(u4) {
     b = 0,
@@ -83,9 +84,17 @@ pub const System = enum {
     }
 
     pub fn defaults(s: System) Mapping {
+        @setEvalBranchQuota(10_000);
         var m: Mapping = .{ .system = s, .len = s.defaultCount() };
         for (layout) |l| if (s.has(l[1])) m.controllers[0].keys.set(l[1], .{ .char = l[0] });
+        for (m.controllers[0..m.len]) |*c| c.pad = s.defaultPad();
         return m;
+    }
+
+    pub fn defaultPad(s: System) Pad {
+        var pad: Pad = .initFill(null);
+        for (pad_layout) |l| if (s.has(l[1])) pad.set(l[1], l[0]);
+        return pad;
     }
 };
 
@@ -95,8 +104,17 @@ const layout = [_]struct { u21, Button }{
     .{ 'a', .l },  .{ ';', .r },    .{ 'h', .start }, .{ 'g', .select },
 };
 
+const pad_layout = [_]struct { Input, Button }{
+    .{ .dpup, .up }, .{ .dpleft, .left }, .{ .dpdown, .down }, .{ .dpright, .right },
+    .{ .east, .a },  .{ .south, .b },     .{ .north, .x },     .{ .west, .y },
+    .{ .l1, .l },    .{ .r1, .r },        .{ .start, .start }, .{ .select, .select },
+};
+
+pub const Pad = std.EnumArray(Button, ?Input);
+
 pub const Controller = struct {
     keys: std.EnumArray(Button, ?keys.Key) = .initFill(null),
+    pad: Pad = .initFill(null),
 
     pub fn eql(a: *const Controller, b: *const Controller) bool {
         return std.meta.eql(a.*, b.*);
@@ -154,12 +172,46 @@ pub const Mapping = struct {
         m.controllers[s.port].keys.set(s.button, null);
     }
 
+    pub fn padButton(m: *const Mapping, port: u8, i: Input) ?Button {
+        if (port >= m.len) return null;
+        return m.findPad(port, i) orelse m.findPad(port, dpadFor(i) orelse return null);
+    }
+
+    pub fn findPad(m: *const Mapping, port: u8, i: Input) ?Button {
+        for (m.system.buttons()) |btn| if (m.controllers[port].pad.get(btn) == i) return btn;
+        return null;
+    }
+
+    pub fn getPad(m: *const Mapping, s: Slot) ?Input {
+        return m.controllers[s.port].pad.get(s.button);
+    }
+
+    pub fn bindPad(m: *Mapping, s: Slot, i: Input) ?Button {
+        std.debug.assert(s.port < m.len and m.system.has(s.button));
+        const had = m.findPad(s.port, i);
+        if (had) |b| m.clearPad(.{ .port = s.port, .button = b });
+        m.controllers[s.port].pad.set(s.button, i);
+        return if (had == s.button) null else had;
+    }
+
+    pub fn clearPad(m: *Mapping, s: Slot) void {
+        m.controllers[s.port].pad.set(s.button, null);
+    }
+
+    pub fn hasDefaultPad(m: *const Mapping, port: u8) bool {
+        return std.meta.eql(m.controllers[port].pad, m.system.defaultPad());
+    }
+
+    pub fn customized(m: *const Mapping, port: u8) bool {
+        return m.controllers[port].bound() or !m.hasDefaultPad(port);
+    }
+
     pub const AddError = error{AtMaximum};
     pub const RemoveError = error{AtMinimum};
 
     pub fn addController(m: *Mapping) AddError!void {
         if (m.len >= m.system.maxCount()) return error.AtMaximum;
-        m.controllers[m.len] = .{};
+        m.controllers[m.len] = .{ .pad = m.system.defaultPad() };
         m.len += 1;
     }
 
@@ -183,6 +235,97 @@ pub fn defaultMappings() Mappings {
     for (std.enums.values(System)) |s| all.set(s, s.defaults());
     return all;
 }
+
+fn dpadFor(i: Input) ?Input {
+    return switch (i) {
+        .lstick_up => .dpup,
+        .lstick_down => .dpdown,
+        .lstick_left => .dpleft,
+        .lstick_right => .dpright,
+        else => null,
+    };
+}
+
+pub const Function = enum {
+    mode,
+    pause,
+    faster,
+    slower,
+    normal_speed,
+    step,
+    quick_save,
+    quick_load,
+    mute,
+    volume_up,
+    volume_down,
+};
+
+pub const Global = struct {
+    pad: std.EnumArray(Function, ?Input) = .initFill(null),
+
+    pub fn find(g: *const Global, i: Input) ?Function {
+        for (std.enums.values(Function)) |f| if (g.pad.get(f) == i) return f;
+        return null;
+    }
+
+    pub fn bind(g: *Global, f: Function, i: Input) ?Function {
+        const had = g.find(i);
+        if (had) |h| g.clear(h);
+        g.pad.set(f, i);
+        return if (had == f) null else had;
+    }
+
+    pub fn clear(g: *Global, f: Function) void {
+        g.pad.set(f, null);
+    }
+
+    pub fn eql(a: *const Global, b: *const Global) bool {
+        return std.meta.eql(a.*, b.*);
+    }
+};
+
+pub const Section = enum {
+    global,
+    snes,
+    nes,
+    gb,
+    retropad,
+
+    pub fn of(s: System) Section {
+        return switch (s) {
+            inline else => |t| @field(Section, @tagName(t)),
+        };
+    }
+
+    pub fn system(s: Section) ?System {
+        return switch (s) {
+            .global => null,
+            inline else => |t| @field(System, @tagName(t)),
+        };
+    }
+};
+
+pub const Saved = struct {
+    global: ?Global = null,
+    systems: std.EnumArray(System, ?Mapping) = .initFill(null),
+
+    pub fn get(s: *const Saved, sys: System) ?Mapping {
+        return s.systems.get(sys);
+    }
+
+    pub fn set(s: *Saved, sys: System, m: ?Mapping) void {
+        s.systems.set(sys, m);
+    }
+
+    pub fn has(s: *const Saved, sec: Section) bool {
+        return if (sec.system()) |sys| s.get(sys) != null else s.global != null;
+    }
+
+    pub fn empty(s: *const Saved) bool {
+        for (std.enums.values(Section)) |sec| if (s.has(sec)) return false;
+        return true;
+    }
+};
 
 pub fn normalize(k: keys.Key) keys.Key {
     return switch (k) {
@@ -247,6 +390,97 @@ test "defaults: controller 1 is item 06's table; the rest unbound" {
         }
         for (m.slice()[1..]) |*c| try testing.expect(!c.bound());
         for (std.enums.values(Button)) |b| if (!s.has(b)) try testing.expect(m.controllers[0].keys.get(b) == null);
+    }
+}
+
+test "default gamepad inputs: every controller, only the buttons the system has" {
+    const table = [_]struct { Input, Button }{
+        .{ .dpup, .up }, .{ .dpdown, .down }, .{ .dpleft, .left }, .{ .dpright, .right },
+        .{ .south, .b }, .{ .east, .a },      .{ .west, .y },      .{ .north, .x },
+        .{ .l1, .l },    .{ .r1, .r },        .{ .start, .start }, .{ .select, .select },
+    };
+    for (std.enums.values(System)) |s| {
+        var m = s.defaults();
+        while (m.len < s.maxCount()) try m.addController();
+        for (0..m.len) |port| {
+            const p: u8 = @intCast(port);
+            try testing.expect(m.hasDefaultPad(p));
+            for (table) |t| {
+                const want: ?Button = if (s.has(t[1])) t[1] else null;
+                try testing.expectEqual(want, m.padButton(p, t[0]));
+            }
+            for ([_]Input{ .l2, .r2, .l3, .r3, .guide, .rstick_up, .paddle1, .touchpad, .misc }) |i| try testing.expectEqual(null, m.padButton(p, i));
+        }
+        try testing.expectEqual(null, m.padButton(m.len, .dpup));
+        try testing.expectEqual(null, m.padButton(255, .dpup));
+    }
+}
+
+test "the left stick acts as the d-pad where it isn't bound itself" {
+    var m = System.snes.defaults();
+    const sticks = [_]struct { Input, Button }{ .{ .lstick_up, .up }, .{ .lstick_down, .down }, .{ .lstick_left, .left }, .{ .lstick_right, .right } };
+    for (sticks) |s| try testing.expectEqual(s[1], m.padButton(0, s[0]));
+    _ = m.bindPad(.{ .port = 0, .button = .l }, .dpup);
+    try testing.expectEqual(Button.l, m.padButton(0, .lstick_up));
+    _ = m.bindPad(.{ .port = 0, .button = .x }, .lstick_up);
+    try testing.expectEqual(Button.x, m.padButton(0, .lstick_up));
+    try testing.expectEqual(Button.l, m.padButton(0, .dpup));
+    try testing.expectEqual(Button.up, m.padButton(1, .lstick_up));
+    m.clearPad(.{ .port = 0, .button = .down });
+    try testing.expectEqual(null, m.padButton(0, .lstick_down));
+}
+
+test "bindPad keeps one input to one button of a controller" {
+    var m = System.snes.defaults();
+    const before = m;
+    try testing.expectEqual(Button.b, m.bindPad(.{ .port = 0, .button = .a }, .south).?);
+    try testing.expectEqual(null, m.getPad(.{ .port = 0, .button = .b }));
+    try testing.expectEqual(Input.south, m.getPad(.{ .port = 0, .button = .a }).?);
+    try testing.expectEqual(null, m.findPad(0, .east));
+    try testing.expectEqual(Button.b, m.findPad(1, .south).?);
+    try testing.expectEqual(null, m.bindPad(.{ .port = 0, .button = .a }, .south));
+    try testing.expect(!m.eql(&before));
+    try testing.expect(!m.hasDefaultPad(0) and m.hasDefaultPad(1));
+    _ = m.bindPad(.{ .port = 0, .button = .b }, .south);
+    _ = m.bindPad(.{ .port = 0, .button = .a }, .east);
+    try testing.expect(m.eql(&before));
+}
+
+test "a controller is customized by a key or by other gamepad inputs" {
+    var m = System.snes.defaults();
+    try testing.expect(m.customized(0));
+    try testing.expect(!m.customized(1));
+    _ = m.bind(.{ .port = 1, .button = .a }, .{ .char = 'm' });
+    try testing.expect(m.customized(1));
+    m.clear(.{ .port = 1, .button = .a });
+    try testing.expect(!m.customized(1));
+    m.clearPad(.{ .port = 1, .button = .a });
+    try testing.expect(m.customized(1));
+    try m.removeLast();
+    try m.addController();
+    try testing.expect(!m.customized(1));
+}
+
+test "global: unbound by default; one input runs one function" {
+    var g: Global = .{};
+    for (std.enums.values(Input)) |i| try testing.expectEqual(null, g.find(i));
+    try testing.expectEqual(null, g.bind(.mode, .r3));
+    try testing.expectEqual(Function.mode, g.find(.r3).?);
+    try testing.expectEqual(null, g.bind(.mode, .r3));
+    try testing.expectEqual(Function.mode, g.bind(.pause, .r3).?);
+    try testing.expectEqual(Function.pause, g.find(.r3).?);
+    try testing.expect(!g.eql(&.{}));
+    g.clear(.pause);
+    try testing.expect(g.eql(&.{}));
+}
+
+test "sections: global, then every system" {
+    const sections = std.enums.values(Section);
+    try testing.expectEqual(std.enums.values(System).len + 1, sections.len);
+    try testing.expectEqual(null, sections[0].system());
+    for (std.enums.values(System), sections[1..]) |sys, sec| {
+        try testing.expectEqual(sec, Section.of(sys));
+        try testing.expectEqual(sys, sec.system().?);
     }
 }
 

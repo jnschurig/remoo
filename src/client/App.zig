@@ -13,6 +13,7 @@ const text = @import("../term/text.zig");
 const fs_path = @import("../fs/path.zig");
 const working = @import("../fs/cwd.zig");
 const layout = @import("../saves/layout.zig");
+const map = @import("../controls/map.zig");
 const log_mod = @import("../log.zig");
 const detach = @import("../control/detach.zig");
 const Pacer = @import("../play/Pacer.zig");
@@ -26,6 +27,7 @@ const rundir = @import("../control/rundir.zig");
 const common = @import("../ui/common.zig");
 const scale = @import("../render/scale.zig");
 const Events = @import("../play/Events.zig");
+const GamepadReader = @import("../gamepad/Reader.zig");
 const Terminal = @import("../play/Terminal.zig");
 const stats_line = @import("../play/stats_line.zig");
 const stdio = @import("../play/stdio.zig");
@@ -35,6 +37,7 @@ const Client = @import("Client.zig");
 const Commands = @import("Commands.zig");
 const Empty = @import("Empty.zig");
 const Farewell = @import("Farewell.zig");
+const Gamepads = @import("Gamepads.zig");
 const launch = @import("launch.zig");
 const Link = @import("Link.zig");
 const Panels = @import("Panels.zig");
@@ -71,6 +74,7 @@ clock: time.Clock,
 empty: Empty,
 panels: Panels,
 player: Player,
+gamepads: Gamepads = .{},
 roms: ?*Roms = null,
 shown: ?Shown = null,
 next: ?Next = null,
@@ -395,15 +399,22 @@ fn init(
         .icons = term.icons,
     });
     if (roms) |r| a.panels.showRoms(r);
-    a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null }, &a.panels, .init(gpa, .init(gpa, io, dirs_env), opts), .init(gpa, io, dirs_env), dirs_env);
+    a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null, .background_pads = opts.gamepad.accept_background_input }, &a.panels, .init(gpa, .init(gpa, io, dirs_env), opts), .init(gpa, io, dirs_env), dirs_env);
     errdefer a.deinit();
     if (opts.startup_notice.len > 0) {
         try a.panels.messages.notice(.warning, opts.startup_notice);
         a.player.modes.showNotice(opts.startup_notice, clock.now());
     }
+    a.gamepads = try .start(gpa, io, .{
+        .config = opts.gamepad,
+        .source = .fromEnv(env.get(GamepadReader.Source.env_name)),
+        .config_dir = if (opts.controls.path) |p| Io.Dir.path.dirname(p) orelse "." else null,
+        .waker = term.events.gamepadWaker(),
+    });
 }
 
 fn deinit(a: *App) void {
+    a.gamepads.stop();
     if (a.next) |*n| n.free(a.gpa);
     if (a.shown != null) a.unshow();
     a.player.deinit();
@@ -464,7 +475,7 @@ fn show(a: *App, arena: ?std.heap.ArenaAllocator, meta: registry.Metadata, held:
     var h = held;
     errdefer h.letGo(a.io);
     const client = Client.open(a.gpa, a.io, &meta, a.clock, .{
-        .can_play = a.player.modes.path != .disabled,
+        .can_play = a.player.modes.hasControls(),
         .timeout = .fromSeconds(connect_timeout_s),
         .choice = a.term.choice,
         .output = .{ .writeFn = writeTerminal },
@@ -836,6 +847,7 @@ fn turn(a: *App) !?Closed {
     if (wake.resized) try a.resize();
     const t = a.clock.now();
     if (try a.feedKeys(wake, t)) |closed| return closed;
+    if (try a.feedGamepads(t)) |closed| return closed;
     a.term.afterKeys(&a.player.modes, t, &a.player.fx);
     try a.learnCellPx();
     return a.act(try a.player.tick(a.remote(), t), t);
@@ -968,6 +980,7 @@ fn wait(a: *App) !?Events.Wake {
         if (s.leaving) |*l| deadline = time.earliest(deadline, l.nextDeadline());
     }
     if (!is_windows) deadline = time.earliest(deadline, a.term.decoder.deadline());
+    a.gamepads.setActive(a.mayLeave() and a.player.takesPads(a.remote()));
     a.term.events.opts.link = if (a.remote()) |r| &r.link else null;
     try a.term.armWatchdog(a.diag);
     const wake = a.term.events.wait(deadline) catch |err| {
@@ -1012,11 +1025,48 @@ fn feedKeys(a: *App, wake: Events.Wake, t: i96) !?Closed {
     if (wake.input.len > 0) app_log.debug("input: \"{f}\"", .{std.ascii.hexEscape(wake.input, .lower)});
     var it = a.term.decoder.feed(wake.input, t);
     while (it.next()) |in| if (try a.key(in, t)) |closed| return closed;
-    if (a.term.decoder.expire(t)) |in| if (try a.key(in, t)) |closed| return closed;
+    while (a.term.decoder.expire(t)) |in| if (try a.key(in, t)) |closed| return closed;
     return null;
 }
 
+fn feedGamepads(a: *App, t: i96) !?Closed {
+    while (a.gamepads.next()) |news| {
+        const o = switch (news) {
+            .connected => |*pad| here: {
+                if (pad.port) |n| a.panels.setGamepad(n, pad.identity);
+                try a.tellGamepad(.{ .pad = pad, .what = .connected, .mapping = if (a.system()) |s| a.panels.controls.mapping(s) else null }, t);
+                break :here try a.player.padConnected(a.remote(), !a.gamepads.scanned, t);
+            },
+            .disconnected => |*pad| gone: {
+                if (pad.port) |n| a.panels.setGamepad(n, null);
+                try a.tellGamepad(.{ .pad = pad, .what = .disconnected, .mapping = null }, t);
+                break :gone try a.player.padGone(a.remote(), pad.port, a.gamepads.anyConnected(), t);
+            },
+            .input => |i| input: {
+                if (i.change == .pressed and !a.mayLeave()) continue;
+                break :input try a.player.padInput(a.remote(), i.port, i.input, i.change, t);
+            },
+            .first_scan_done => continue,
+        };
+        if (try a.act(o, t)) |closed| return closed;
+    }
+    return null;
+}
+
+fn tellGamepad(a: *App, notice: Gamepads.Notice, t: i96) Allocator.Error!void {
+    var buf: [max_notice]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    w.print("{f}", .{notice}) catch {};
+    try a.player.tellGamepad(w.buffered(), t);
+}
+
+fn system(a: *App) ?map.System {
+    const r = a.remote() orelse return null;
+    return if (r.status != null) Player.systemOf(r) else null;
+}
+
 fn key(a: *App, in: keys.Input, t: i96) !?Closed {
+    if (in == .focus) a.player.modes.setFocus(in.focus);
     if (a.shown) |*s| if (s.leaving != null) {
         if (in == .key and in.key.isCtrlC() and in.key.kind == .press) {
             log.info("Ctrl-C: not waiting for the session any longer", .{});

@@ -1,0 +1,4 @@
+remoo-bench delay (fast): gamepad press to drawn frame through 'play', test core at 60 fps, ascii on a pty, 5 rounds of 100 presses
+
+ms              min   median      p95      max   medians of the rounds
+no audio       0.89    10.88    18.15    30.15   10.49 to 11.52

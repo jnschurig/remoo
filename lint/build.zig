@@ -39,13 +39,20 @@ pub fn build(b: *std.Build) void {
         "-target",
         "x86_64-linux-musl",
         "-nostdinc",
+        "-DUSING_GENERATED_CONFIG_H",
+        "-DSDL_DISABLE_AVX",
+        "-DSDL_DISABLE_AVX2",
+        "-DSDL_DISABLE_AVX512F",
     });
     for ([_]LazyPath{
         LazyPath.zig_lib.path(b, "include"),
         LazyPath.zig_lib.path(b, "libc/include/x86_64-linux-musl"),
         LazyPath.zig_lib.path(b, "libc/include/generic-musl"),
+        b.path("../src/gamepad"),
         b.path("../vendor/lua"),
         b.path("../vendor/miniaudio"),
+        b.path("../vendor/sdl3/include"),
+        b.path("../vendor/sdl3/src"),
         b.path("../vendor/stb_sprintf"),
     }) |headers| {
         clang_tidy.addArg("-isystem");

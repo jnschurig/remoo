@@ -5,6 +5,7 @@ const testing = std.testing;
 const pty = @import("../testing/pty.zig");
 
 const Instances = @import("../testing/Instances.zig");
+const TestPads = @import("../testing/TestPads.zig");
 const wait = @import("../testing/wait.zig");
 
 const Step = pty.Step;
@@ -126,6 +127,26 @@ test "play: the quit menu's q quits normally" {
     try expectContains(r.log_text, "info(input): menu opened");
     try expectContains(r.log_text, "info(input): quit\n");
     if (std.mem.find(u8, r.log_text, "--duration reached") != null) return error.QuitByDuration;
+}
+
+test "play: without key releases, a connected gamepad starts the game in game mode" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const pads: TestPads = try .init(&in);
+    defer pads.deinit();
+    try pads.write("connect 1\n");
+    const env = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
+    defer gpa.free(env);
+    var r = try runPlayEnv(gpa, &.{ env, pads.env }, false, &.{}, &.{
+        .{ .bytes = " ", .out = "GAME  GAMEPAD ONLY" },
+        .{ .bytes = "q", .log = "info(input): menu opened (game mode)" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
 }
 
 test "play: the video menu changes the picture at once, also when paused" {
@@ -304,7 +325,7 @@ test "play: a key bound in the controls screen presses its button, persists in c
             .{ .bytes = " " },
             .{ .bytes = "c", .log = "info(input): menu opened" },
             .{ .bytes = "jjjj\r", .log = "info(controls): controls opened at retropad" },
-            .{ .bytes = "m", .out = "Press a key for controller 1 A" },
+            .{ .bytes = "m", .out = "for controller 1 A" },
             .{ .bytes = "h\x1b", .log = "info(controls): retropad: controller 1 a bound to m" },
             .{ .bytes = "m", .log = "info(controls): controls closed: back to game_mode, game running" },
             .{ .bytes = " ", .log = "remoo test core: port 0 buttons 0x0100" },
@@ -328,7 +349,7 @@ test "play: a key bound in the controls screen presses its button, persists in c
             .{ .bytes = "c", .log = "info(input): menu opened" },
             .{ .bytes = "a", .log = "info(controls): controls opened at retropad" },
             .{ .bytes = "Ljjjj\r", .log = "info(controls): retropad: controller 2 added" },
-            .{ .bytes = "n", .out = "Press a key for controller 2 A" },
+            .{ .bytes = "n", .out = "for controller 2 A" },
             .{ .bytes = "h\x1b", .log = "info(controls): retropad: controller 2 a bound to n" },
             .{ .bytes = "n", .log = "info(controls): controls closed: back to game_mode, game running" },
             .{ .bytes = " ", .log = "remoo test core: port 1 buttons 0x0100" },

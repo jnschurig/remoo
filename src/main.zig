@@ -22,6 +22,7 @@ const config_lua = @import("config/lua.zig");
 const Opening = @import("client/Opening.zig");
 const Runner = @import("client/Runner.zig");
 const Reader = @import("browse/Reader.zig");
+const GamepadReader = @import("gamepad/Reader.zig");
 const config_load = @import("config/load.zig");
 const config_command = @import("config/command.zig");
 const layout = @import("saves/layout.zig");
@@ -44,7 +45,7 @@ fn panicRestoring(msg: []const u8, first_trace_addr: ?usize) noreturn {
 
 pub fn main(init: std.process.Init) !u8 {
     const code = try runCommand(init);
-    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned() or Runner.anyOrphaned()) exitWithoutCleanup(code);
+    if (config_lua.hasStuckThread() or Reader.anyOrphaned() or Opening.anyOrphaned() or Runner.anyOrphaned() or GamepadReader.anyOrphaned()) exitWithoutCleanup(code);
     return code;
 }
 
@@ -380,6 +381,14 @@ test {
     _ = @import("testing/Instances.zig");
     _ = @import("testing/logs.zig");
     _ = @import("libretro/core_log.zig");
+    _ = @import("gamepad/sdl.zig");
+    _ = @import("gamepad/input.zig");
+    _ = @import("gamepad/Analog.zig");
+    _ = @import("gamepad/Ports.zig");
+    _ = @import("gamepad/Reader.zig");
+    _ = @import("gamepad/VirtualPad.zig");
+    _ = @import("gamepad/mappings.zig");
+    _ = @import("gamepad/linux_devices.zig");
     _ = @import("audio/ma.zig");
     _ = @import("config/lua.zig");
     _ = @import("config/stuck_test.zig");
@@ -486,6 +495,7 @@ test {
     _ = @import("controls/View.zig");
     _ = @import("controls/Host.zig");
     _ = @import("play/FixedHold.zig");
+    _ = @import("play/PadInput.zig");
     _ = @import("play/Modes.zig");
     _ = @import("play/stdio.zig");
     _ = @import("play/Events.zig");
@@ -496,6 +506,7 @@ test {
     _ = @import("client/Sound.zig");
     _ = @import("client/Client.zig");
     _ = @import("client/Player.zig");
+    _ = @import("client/Gamepads.zig");
     _ = @import("client/Messages.zig");
     _ = @import("client/MessagesView.zig");
     _ = @import("client/Palette.zig");
@@ -536,6 +547,7 @@ test {
     _ = @import("play/Terminal.zig");
     _ = Runner;
     _ = @import("client/clients_test.zig");
+    _ = @import("client/gamepads_test.zig");
     _ = @import("client/palette_test.zig");
     _ = @import("play/smoke_test.zig");
     _ = @import("browse/smoke_test.zig");

@@ -9,6 +9,8 @@ const map = @import("map.zig");
 const Store = @import("Store.zig");
 const Screen = @import("Screen.zig");
 const View = @import("View.zig");
+const Input = @import("../gamepad/input.zig").Input;
+const Ports = @import("../gamepad/Ports.zig");
 
 const log = std.log.scoped(.controls);
 
@@ -67,6 +69,11 @@ pub fn mapping(h: *const Host, sys: map.System) *const map.Mapping {
     return h.store.mapping(sys);
 }
 
+pub fn global(h: *const Host) *const map.Global {
+    h.pinned.assertNotMoved();
+    return &h.store.global.mapping;
+}
+
 pub fn mappings(h: *const Host) map.Mappings {
     return h.store.mappings();
 }
@@ -90,6 +97,17 @@ pub fn handle(h: *Host, in: keys.Input) Outcome {
     h.fx.clear();
     h.screen.handle(in, &h.fx);
     return h.apply();
+}
+
+pub fn padPressed(h: *Host, i: Input) Outcome {
+    h.pinned.assertNotMoved();
+    h.fx.clear();
+    h.screen.padPressed(i, &h.fx);
+    return h.apply();
+}
+
+pub fn setGamepad(h: *Host, port: u8, identity: ?Ports.Identity) void {
+    h.view.gamepads[port] = identity;
 }
 
 pub fn resize(h: *Host, cols: u32, rows: u32) void {
@@ -117,9 +135,9 @@ fn apply(h: *Host) Outcome {
     var i: usize = 0;
     while (i < h.fx.len) : (i += 1) switch (h.fx.buf[i]) {
         .redraw => out.redraw = true,
-        .changed => |sys| {
+        .changed => |sec| {
             out.redraw = true;
-            h.save(sys);
+            h.save(sec);
         },
         .closed => out.closed = h.close(),
         .handoff => |e| out.handoff = e,
@@ -127,8 +145,8 @@ fn apply(h: *Host) Outcome {
     return out;
 }
 
-fn save(h: *Host, sys: map.System) void {
-    log.info("controls.{t} changed", .{sys});
+fn save(h: *Host, sec: map.Section) void {
+    log.info("controls.{t} changed", .{sec});
     h.store.save(h.io, h.gpa) catch |err| {
         const first = std.mem.print(&h.err_buf, "Could not save controls.lua: {t}", .{err}) catch &h.err_buf;
         h.screen.showError(&.{ first, "The change lasts until remoo quits." }, &h.fx);
@@ -185,7 +203,7 @@ const Fixture = struct {
     }
 
     fn selectRow(f: *Fixture, b: map.Button) void {
-        f.h.screen.row = @intCast(std.mem.findScalar(map.Button, f.h.screen.system.buttons(), b).?);
+        f.h.screen.row = @intCast(std.mem.findScalar(map.Button, f.h.screen.section.system().?.buttons(), b).?);
     }
 };
 
@@ -197,7 +215,7 @@ test "a rebind changes the mapping at once, and is saved" {
     _ = f.h.open(.game_mode, over_game);
     try testing.expect(f.h.isOpen() and f.h.was_running);
     try testing.expectEqual(Screen.Layer.view, f.h.screen.layer);
-    try testing.expectEqual(map.System.retropad, f.h.screen.system);
+    try testing.expectEqual(map.Section.retropad, f.h.screen.section);
 
     f.selectRow(.a);
     _ = f.named(.enter);
@@ -270,4 +288,24 @@ test "a failed save keeps the change and shows a box" {
     try testing.expectEqualStrings("The change lasts until remoo quits.", lines[1]);
     _ = f.char('x');
     try testing.expect(f.h.screen.overlay == null and f.h.isOpen());
+}
+
+test "a gamepad button bound here is saved, and Global applies at once" {
+    var f = try Fixture.create();
+    defer f.destroy();
+    _ = f.h.open(.game_mode, over_game);
+    f.selectRow(.a);
+    try testing.expect(!f.h.padPressed(.r3).redraw);
+    _ = f.named(.enter);
+    try testing.expect(f.h.padPressed(.r3).redraw);
+    try testing.expectEqual(.r3, f.h.mapping(.retropad).getPad(.{ .port = 0, .button = .a }));
+    f.h.screen.section = .global;
+    f.h.screen.row = 0;
+    _ = f.named(.enter);
+    _ = f.h.padPressed(.l3);
+    try testing.expectEqual(.l3, f.h.global().pad.get(.mode));
+    const saved = try f.tmp.dir.readFileAlloc(testing.io, "controls.lua", testing.allocator, .limited(1 << 16));
+    defer testing.allocator.free(saved);
+    try testing.expect(std.mem.find(u8, saved, "a = \"r3\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "mode = \"l3\"") != null);
 }

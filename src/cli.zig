@@ -8,6 +8,7 @@ const Speed = @import("play/Pacer.zig").Speed;
 const PresentFps = @import("config/Config.zig").PresentFps;
 const VideoRenderer = @import("config/Config.zig").Renderer;
 const StatusLine = @import("config/Config.zig").StatusLine;
+const ConfigGamepad = @import("config/Config.zig").Gamepad;
 const Reserved = @import("config/keyname.zig").Reserved;
 const map = @import("controls/map.zig");
 const ControlsStore = @import("controls/Store.zig");
@@ -51,6 +52,7 @@ pub const Options = struct {
     look: Look = .{},
     status_line: StatusLine = .{},
     controls: ControlsStore = .init(&.{}, null),
+    gamepad: ConfigGamepad = .{},
     startup_notice: []const u8 = "",
     json: bool = false,
     run: Run = .{},
@@ -543,8 +545,10 @@ pub fn parse(args: []const [:0]const u8) Result {
                     return .{ .err = .{ .kind = .invalid_keyboard, .arg = name, .value = value } },
             }
         } else if (dottedFlag(arg)) |d| {
-            const k = schema.find(d.path) orelse
-                return .{ .err = .{ .kind = .unknown_key, .arg = d.flag, .value = schema.suggestFlag(d.path) orelse "" } };
+            const k = schema.find(d.path) orelse return .{ .err = if (schema.isTable(d.path))
+                .{ .kind = .table_key, .arg = d.flag }
+            else
+                .{ .kind = .unknown_key, .arg = d.flag, .value = schema.suggestFlag(d.path) orelse "" } };
             if (!schema.keys[k].flag) return .{ .err = .{ .kind = .table_key, .arg = d.flag } };
             const value = d.inline_value orelse blk: {
                 i += 1;
@@ -896,10 +900,10 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\         keeps running) or e (the session explorer); or Ctrl-C twice.
         \\         Stuck: Ctrl-C twice quits (exit 130).
         \\  Space is the leader (--input.leader): it opens the menu in every mode.
-        \\Game input needs key releases: the kitty keyboard protocol (Ghostty, kitty,
-        \\WezTerm, Rex, foot) or Windows. Elsewhere (tmux, Terminal.app) it is
-        \\disabled and play starts in TUI mode; try --keyboard kitty if detection
-        \\missed the protocol. --keyboard legacy is for automation: each key press
+        \\Game input needs a gamepad or key releases: the kitty keyboard protocol
+        \\(Ghostty, kitty, WezTerm, Rex, foot) or Windows. Elsewhere (tmux,
+        \\Terminal.app) only a gamepad plays, and without one play starts in TUI
+        \\mode; try --keyboard kitty if detection missed the protocol. --keyboard legacy is for automation: each key press
         \\holds its button for 100 ms; resend to keep holding. A paste is ignored,
         \\except in the command palette, and on Windows, where it arrives as key
         \\presses.
@@ -1710,6 +1714,7 @@ test "usage documents core" {
 
 test "dotted config flags: both value forms, in order" {
     const o = try expectCommand(&.{ "play", "g", "--emulation.speed", "2", "--audio.step=30", "--speed", "4", "--roms.open_last", "true", "--cores.buildbot_url=" }, .play);
+    try testing.expectEqualStrings("false", setText(&try expectCommand(&.{"--input.gamepad.enabled=false"}, .browse), "input.gamepad.enabled").?);
     const s = o.sets();
     try testing.expectEqual(5, s.len);
     try testing.expectEqualStrings("--emulation.speed", s[0].flag);
@@ -1727,6 +1732,8 @@ test "dotted config flags: unknown, table-valued and missing values" {
     try testing.expectEqualStrings("emulation.speed", parse(&.{"--emulation.sped=2"}).err.value);
     try testing.expectEqualStrings("", parse(&.{ "--bogus.key", "1" }).err.value);
     try expectErr(&.{ "--status_line.game", "x" }, .table_key, "--status_line.game");
+    try expectErr(&.{ "--input.gamepad", "false" }, .table_key, "--input.gamepad");
+    try testing.expectEqualStrings("input.gamepad.enabled", parse(&.{"--input.gamepad.enabeld=false"}).err.value);
     try expectErr(&.{"--log.level"}, .missing_value, "--log.level");
     try expectErr(&.{"--no.such"}, .unknown_key, "--no.such");
 }

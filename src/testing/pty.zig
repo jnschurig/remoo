@@ -6,6 +6,9 @@ const testing = std.testing;
 const Instances = @import("Instances.zig");
 
 const runtime_var = "REMOO_RUNTIME_DIR=";
+const kitty_query = @import("../term/session.zig").kitty_query;
+const kitty_answer = "\x1b[?15u\x1b[?62;22c";
+const gamepads_var = @import("../gamepad/Reader.zig").Source.env_name ++ "=";
 
 const glibc_2_28_pty = struct {
     extern "c" fn posix_openpt(flags: c_int) c_int;
@@ -81,6 +84,7 @@ pub const Spawn = struct {
     log_path: [:0]const u8,
     env: []const [:0]const u8 = &.{},
     cwd: ?[:0]const u8 = null,
+    answers_kitty_query: bool = false,
 };
 
 const PreparedChild = struct {
@@ -109,18 +113,26 @@ fn prepareChild(gpa: std.mem.Allocator, spawn: Spawn) !PreparedChild {
     std.debug.assert(spawn.args.len + 1 < p.argv.len);
     p.argv[0] = exe;
     for (spawn.args, 1..) |a, i| p.argv[i] = a.ptr;
-    std.debug.assert(spawn.env.len + 2 < p.envp.len);
+    std.debug.assert(spawn.env.len + 3 < p.envp.len);
     p.envp[0] = "TERM=xterm-256color";
     for (spawn.env, 1..) |e, i| p.envp[i] = e.ptr;
-    for (spawn.env) |e| {
-        if (std.mem.startsWith(u8, e, runtime_var)) return p;
+    var used = spawn.env.len + 1;
+    if (!has(spawn.env, gamepads_var)) {
+        p.envp[used] = gamepads_var ++ "none";
+        used += 1;
     }
+    if (has(spawn.env, runtime_var)) return p;
     var instances: Instances = try .init();
     errdefer instances.deinit();
     const env_entry = try gpa.printSentinel(runtime_var ++ "{s}", .{instances.path}, 0);
-    p.envp[spawn.env.len + 1] = env_entry.ptr;
+    p.envp[used] = env_entry.ptr;
     p.own_runtime = .{ .instances = instances, .env_entry = env_entry };
     return p;
+}
+
+fn has(env: []const [:0]const u8, name: []const u8) bool {
+    for (env) |e| if (std.mem.startsWith(u8, e, name)) return true;
+    return false;
 }
 
 const ChildPty = struct { master: c_int, slave: [:0]const u8, controlling: bool };
@@ -178,6 +190,7 @@ pub fn runRemoo(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
     var since = now();
     var next_step: usize = 0;
     var out_mark: ?usize = null;
+    var answered_to: usize = 0;
     var acting: ?Acting = null;
     defer if (acting) |*a| a.thread.join();
     while (true) {
@@ -214,6 +227,12 @@ pub fn runRemoo(gpa: std.mem.Allocator, spawn: Spawn, script: []const Step) !Run
             return error.Timeout;
         }
         if (out_mark == null) out_mark = std.mem.find(u8, out.items, "\x1b[?1049h");
+        if (spawn.answers_kitty_query and !exited and master >= 0) {
+            while (std.mem.findPos(u8, out.items, answered_to, kitty_query)) |at| {
+                answered_to = at + kitty_query.len;
+                if (c.write(master, kitty_answer, kitty_answer.len) != kitty_answer.len) return error.WriteFailed;
+            }
+        }
         if (!exited and acting == null and next_step < script.len) if (out_mark) |om| {
             const st = script[next_step];
             const out_ok = if (st.out) |want| std.mem.find(u8, out.items[om..], want) != null else true;

@@ -26,7 +26,7 @@ It ships as one binary for Linux, macOS and Windows on x86_64 and aarch64, with 
 
 ## Status
 
-Pre-alpha: remoo can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Exploring ROMs](#exploring-roms)), and play a game in the terminal with the keyboard and sound (see [Playing a game](#playing-a-game)). It can detach a game, attach to it again, and show it in several terminals (see [Sessions](#sessions)). A command palette runs the session commands from inside the TUI (see [Command palette](#command-palette)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The ROM explorer offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
+Pre-alpha: remoo can download and pin a core (see [Cores](#cores)), browse your ROMs and launch them (see [Exploring ROMs](#exploring-roms)), and play a game in the terminal with the keyboard or a gamepad, and sound (see [Playing a game](#playing-a-game) and [Gamepads](#gamepads)). It can detach a game, attach to it again, and show it in several terminals (see [Sessions](#sessions)). A command palette runs the session commands from inside the TUI (see [Command palette](#command-palette)). It keeps game saves and save states, and resumes a game where you quit it (see [Saves and states](#saves-and-states)). It also remembers the audio level, the last ROM, the last launch directory and the controls you remap (see [Controls](#controls)). Settings live in a Lua config file (see [Configuration](#configuration)). The ROM explorer offers to install a missing core; `play` doesn't. It can also run a core headless and dump frames to image files (see [Running a core headless](#running-a-core-headless)).
 
 - [Architecture decisions](docs/decisions.md): what was chosen and why (D1–D15).
 - [Roadmap](docs/roadmap.md): ordered work items, each with a seed prompt in [`docs/roadmap/`](docs/roadmap/).
@@ -45,10 +45,10 @@ zig build lint                            # every linter; comments are banned, e
 zig build bench                           # benchmarks: zig-out/bin/remoo-bench
 zig build bench-control                   # what the control server costs (about two minutes)
 zig build bench-memory                    # what reads by bus address cost (seconds)
-zig build bench-delay                     # key press to drawn frame (about a minute and a half)
+zig build bench-delay                     # key press to drawn frame (about a minute and a half; -- --input gamepad)
 ```
 
-The two macOS targets need the macOS SDK (for Core Audio's headers, used by miniaudio), so they build only on a Mac; `cross-macos` builds just those. Linux and Windows build from any host.
+The two macOS targets need the macOS SDK (for Core Audio's headers, used by miniaudio, and the frameworks SDL links), so they build only on a Mac; `cross-macos` builds just those. Linux and Windows build from any host.
 
 `remoo-bench encode` times each renderer backend without a terminal; `remoo-bench live` draws in the current terminal at a paced 60 fps and reports frame rate, frame-interval p99 and CPU ([enlarged frames](docs/bench/24-crisp-scaling.md)); `remoo-bench control` measures what the control server costs a headless run ([results](docs/bench/12-control.md)); `remoo-bench memory` times reads by bus address ([results](docs/bench/29-memory.md)). `remoo-bench --help` lists the options.
 
@@ -152,7 +152,7 @@ remoo play testdata/testcore.rom --core zig-out/lib/remoo_test_libretro.dylib --
 | `--mode-key <chord>` | The Ctrl chord that switches between game mode and TUI mode (default `ctrl-]`): `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too) |
 | `--option`, `--system-dir`, `--save-dir` | As for `run` |
 
-The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, or `GAME MODE DISABLED` in white on red), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
+The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, `GAME MODE DISABLED` in white on red, `GAMEPAD ONLY` where only a [gamepad](#gamepads) can play, or a yellow 󰌐, `NO GAME KEYS` without Nerd Font icons, once a game key is pressed on a keyboard that doesn't report key releases, such as an on-screen one; `:messages` says why), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
 
 ### Keys
 
@@ -197,7 +197,9 @@ Space `r` presses the console's reset button, after a confirmation (progress sin
 
 Space `q` opens the quit menu: `q` quits remoo, `x` ends the game, `d` detaches, leaving it running, and `e` opens the session explorer (see [Sessions](#sessions)). When remoo was started with no arguments, `x` and `d` go back to the empty screen, as does a game that ends by itself, with a notice saying what happened. Ctrl-C twice within 3 s also quits, from anywhere (the first shows a prompt; the game keeps running meanwhile). Quitting or closing writes a resume state, and the next launch picks up there (see [Saves and states](#saves-and-states)). If remoo stops responding (a core stuck in a loop, or a terminal that stopped reading), two Ctrl-Cs quit at once with exit code 130.
 
-**Game input needs key releases.** Holding a button means knowing when the key goes up, and only the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) (Ghostty, kitty, WezTerm, Rex, foot) and the Windows console report releases. Elsewhere (tmux, Terminal.app, a terminal reached over a slow link) game input is **disabled**: `play` starts in TUI mode with a red `GAME MODE DISABLED` flag, and `i`, Enter and the mode key ask the terminal for the protocol again: if it is there, game mode starts; if not, a notice says why. Everything else (pause, speed, stats, the menu, quitting) works. If your terminal has the protocol but detection missed it, try `--keyboard kitty`. If the protocol stops working mid-game (keys start arriving without releases), remoo asks the terminal whether the protocol is still on. If it is not, remoo releases every button, pauses, and says so in a box; `i` checks again later.
+**Game input needs key releases.** Holding a button means knowing when the key goes up, and only the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) (Ghostty, kitty, WezTerm, Rex, foot) and the Windows console report releases. Elsewhere (tmux, Terminal.app, a terminal reached over a slow link) only a [gamepad](#gamepads) can play, and without one game input is **disabled**: `play` starts in TUI mode with a red `GAME MODE DISABLED` flag, and `i`, Enter and the mode key ask the terminal for the protocol again: if it is there, game mode starts; if not, a notice says why. Everything else (pause, speed, stats, the menu, quitting) works. If your terminal has the protocol but detection missed it, try `--keyboard kitty`. If the protocol stops working mid-game (keys start arriving without releases), remoo asks the terminal whether the protocol is still on. If it is not, remoo releases every button, pauses, and says so in a box; `i` checks again later.
+
+**On-screen keyboards,** such as an iPad's in Rex, send letters without releases even where the protocol is on. They work in the ROM explorer, TUI mode, menus, prompts and the command palette, and in game mode for the leader and the speed keys, but they never press a game button. The first one that would have puts the yellow 󰌐 in the status line.
 
 **`--keyboard legacy`** is for automation, such as scripted key presses into a pty: game input works without releases, each key press holding its button for a fixed 100 ms. To keep holding, resend the key within 100 ms (a held key's auto-repeat does this, but only for the last key pressed, and only after the repeat delay). A `LEGACY` flag shows in the status line. Esc isn't the mode key on this path; use Ctrl-].
 
@@ -208,6 +210,38 @@ Holding and releasing keys was verified in Ghostty and Rex, and game input disab
 On exit remoo prints a summary (`N frames in S s: emu X fps, presented Y fps`, then an audio line with the device rate and the underrun and overrun counts). Resizing the terminal refits the picture. Anything a core prints to stdout or stderr goes to the log (as `core: stdio: …`), never to the screen; snes9x, for example, prints `Map_HiROMMap` while loading a HiROM game. Pacing and decoupling were measured in Ghostty and Rex: see [the verification results](docs/bench/05-play-loop.md).
 
 **Windows:** `play` is built and tested in CI only, not run in a real console. Pacing uses a high-resolution waitable timer, resizes come from console window events, and keys are read as console key events with real releases. Output that a core writes to stdout or stderr is **not** contained on Windows yet and can corrupt the display.
+
+## Gamepads
+
+Connect a gamepad, before or while remoo runs, and play. A notice names it and its controller (`DualSense: controller 1`). Keys and gamepads work at the same time.
+
+| Gamepad | Button |
+| --- | --- |
+| D-pad, left stick | Up, Down, Left, Right |
+| `south` (Xbox A, PlayStation ✕), `east` (B, ○) | B, A |
+| `west` (X, □), `north` (Y, △) | Y, X |
+| `l1`, `r1` | L, R |
+| `start`, `select` | Start, Select |
+
+These are the defaults for every controller of every system, which takes the buttons it has. Change them in the [controls screen](#controls) or in the [config](#configuration). Buttons are named by position, so a mapping means the same on every brand. Sticks and triggers act as buttons.
+
+**Controller numbers.** Each gamepad takes the lowest free number, and gets it back when it reconnects if it is still free. One beyond the system's controllers does nothing in games, and its notice says so: Game Boy starts with one controller, SNES and NES with two, and `a` in the [controls screen](#controls) adds more. Disconnecting releases its buttons, and the game runs on.
+
+**remoo's own functions.** A gamepad button can also switch to TUI mode and back, pause, step a frame, change the speed, quick save and load, or change the volume, in every system and in game and TUI mode. None is bound at first: bind them under **Global** in the controls screen. A button bound there no longer reaches games. Don't count on the Guide button (Xbox, PS): macOS takes it for itself, and Steam may too while it runs.
+
+**Without key releases** (Terminal.app, tmux) a gamepad still plays. The status line shows `GAMEPAD ONLY`, and keys bound to game buttons do nothing. A game starts in game mode if a gamepad is connected at the start and you haven't pressed a key yet. If you connect one later, press `i` to play.
+
+**Focus.** A gamepad acts only while remoo's terminal has focus. With `input.gamepad.accept_background_input = true` it always acts, in **every** open remoo at once: one press plays each one's game, and a button bound to TUI mode switches each one's mode. On Windows, a gamepad that only DirectInput supports works in one remoo at a time.
+
+**Unknown gamepads.** remoo knows the gamepads in SDL's built-in list. To add others, put a `gamecontrollerdb.txt` in SDL's format, such as the [community's](https://github.com/mdqinc/SDL_GameControllerDB), beside `config.lua`. It is read at the start, and the log names bad lines.
+
+**Limits.**
+- **SSH:** a gamepad must be connected to the machine remoo runs on, not to the one you sit at. One paired with an iPad doesn't reach remoo either.
+- **Linux:** you need permission to read `/dev/input/event*`, which a desktop login normally gives for gamepads. The log names a gamepad that can't be read.
+- **macOS:** wired Xbox 360 gamepads don't work.
+- Gamepads don't move through menus, the ROM explorer or panels, and there is no rumble.
+
+Tried by hand on macOS: a DualSense over USB, a DualShock 4 over Bluetooth, and an Xbox One S gamepad over both. On Linux and Windows only the automated tests have run, with virtual gamepads; no real one has been tried there. A press is drawn about 1 ms later than a key's ([results](docs/bench/15-gamepad.md)).
 
 ## Picture
 
@@ -389,7 +423,7 @@ Things to know:
 
 ## Controls
 
-Each system has its own controls: `snes`, `nes`, `gb` (Game Boy and Game Boy Color) and `retropad`, the full RetroPad, for a ROM whose extension remoo doesn't know, played with a core given as a path (the test core, for one). The system comes from `--core` when it names a system or a known core, else from the ROM's extension. A system has one or more **controllers**; controller 1 is the core's first port, controller 2 its second, and so on. Each button of a controller has at most one key, or none, and a key is bound to at most one button of a system.
+Each system has its own controls: `snes`, `nes`, `gb` (Game Boy and Game Boy Color) and `retropad`, the full RetroPad, for a ROM whose extension remoo doesn't know, played with a core given as a path (the test core, for one). The system comes from `--core` when it names a system or a known core, else from the ROM's extension. A system has one or more **controllers**; controller 1 is the core's first port, controller 2 its second, and so on. Each button of a controller has at most one key and one gamepad input. A key is bound to at most one button of a system, and a gamepad input to at most one button of a controller, since each controller has its own [gamepad](#gamepads).
 
 | System | Buttons | Controllers (default, max) |
 | --- | --- | --- |
@@ -398,26 +432,29 @@ Each system has its own controls: `snes`, `nes`, `gb` (Game Boy and Game Boy Col
 | `gb` | the same as `nes` | 1, 2 (SameBoy's link mode; with gambatte controller 2 does nothing) |
 | `retropad` | the same as `snes` | 1, 8 |
 
-Controller 1 starts with the keys above; the other controllers start unbound. A controller beyond the console's own count reaches the core's port, but whether the core reads it (snes9x's multitap, for one) is the core's choice: remoo doesn't select port devices yet.
+Controller 1 starts with the keys above; the other controllers start without keys. All of them start with the [default gamepad buttons](#gamepads). A controller beyond the console's own count reaches the core's port, but whether the core reads it (snes9x's multitap, for one) is the core's choice: remoo doesn't select port devices yet.
 
-**The controls screen.** Space `c` opens it, from the ROM explorer (at the list of systems) or over a game (at the game's system), drawn like the ROM explorer: a panel over a loaded game, which pauses while it is open and resumes on close if it was running. Closing it returns where it was opened. Every change applies at once, to the running game too, and is saved at once.
+**The controls screen.** Space `c` opens it, from the ROM explorer (at the list of systems) or over a game (at the game's system), drawn like the ROM explorer: a panel over a loaded game, which pauses while it is open and resumes on close if it was running. Closing it returns where it was opened. Each button has a **Key** and a **Gamepad** column, and the view names the gamepad connected to that controller. The list starts with **Global**, which binds gamepad buttons to remoo's own functions; it shows their keys too, which can't be changed there. Every change applies at once, to the running game too, and is saved at once.
 
 | Key | |
 | --- | --- |
 | `j` `k`, ↓ ↑ | Down, up |
-| `l`, →, Enter | Open the system (in the list) |
+| `l`, →, Enter | Open the system or Global (in the list) |
+| `l`, → and `h`, ← | The Gamepad column, the Key column (in a system) |
 | `H` `L`, Shift-Tab Tab | The previous, next controller (tabs across the top) |
-| Enter | Bind the selected button: press the key. Esc cancels |
-| Backspace, Delete | Unbind the selected button |
-| `a` | Add a controller, unbound (up to the system's maximum) |
+| Enter | Bind the selected button: press a key or a gamepad button, and it goes in its own column. Esc cancels |
+| Backspace, Delete | Unbind the selected key or gamepad button |
+| `a` | Add a controller, without keys (up to the system's maximum) |
 | `d` | Remove the last controller (asks first when it has bindings; at least one stays) |
-| `R` | Reset the system to the built-in controls, taking it out of `controls.lua` (asks first) |
-| `h`, ← | Back to the list of systems |
+| `R` | Reset the system, keys and gamepad, or Global to the built-in controls, taking it out of `controls.lua` (asks first) |
+| `h`, ← | Back to the list of systems (from the Key column) |
 | `?` | Help |
 | Esc | Back one layer; closes the screen from the list |
 | Space (the leader) | Close the screen, from anywhere but the binding prompt |
 
 In the binding prompt, a key that can't be bound is refused with the reason, and the prompt waits for another. Bindable: printable characters, Space (when it isn't the leader), Enter, Tab, Backspace, the arrows, Home, End, PgUp, PgDn, Insert, Delete, F1–F12, and Left and Right Shift. Not: Esc, Ctrl-C, the leader, the mode key, the speed keys (`+`, `=`, `-`, `0`), Ctrl, Alt, Super or Caps Lock alone, or a chord (a key with Ctrl, Alt or Super). A leader or mode key that is a Ctrl chord arriving as a plain key without the kitty keyboard protocol (Ctrl-I as Tab, Ctrl-M as Enter, …) also reserves that key. A key already bound to another button asks to move it there, leaving that button unbound. Left and Right Shift can be captured only where the terminal reports a modifier pressed alone (the kitty keyboard protocol, the Windows console), not on `--keyboard legacy`.
+
+Any connected gamepad can answer the prompt. A button or stick already held when it opens counts only once released and pressed again. One bound to another button of that controller asks to move it, and one that Global uses is refused. Binding a button in Global that games use is allowed: it is then marked `*` in those systems, which no longer get it.
 
 **`controls.lua`.** remoo saves the remaps to `controls.lua` beside the config in use (`config.lua`'s directory, or `--config`'s), a Lua module returning a table of the same shape as the config's `controls` section. `config.lua` loads it with `controls = require "controls"`; with no `config.lua` at all, remoo loads it itself. With `--no-config`, remaps last only until remoo quits, and the screen says so; it also warns when `config.lua` doesn't require `"controls"`, and marks a system whose `config.lua` value overrides `controls.lua`'s. remoo rewrites the file whole on each change, through a temporary file and a rename, keeping the values you edit by hand but not your comments. A save that fails (a read-only directory, a full disk) keeps the change for the session and says so in a box. Two remoo processes saving at once: the last write wins.
 
@@ -460,6 +497,10 @@ return {
 | `input.leader` | `"space"` | The key that opens the menu, in every mode. It always wins over other bindings, and any binding it shadows is named in a notice at startup. A key name: `space`, one printable character (`,`), `f1`–`f12`, `ctrl-<key>` or `ctrl-tab`, `ctrl-enter`, `ctrl-backspace`, `ctrl-esc`; not Esc, Enter, Ctrl-C or the mode key |
 | `input.mode_key` | `"ctrl-]"` | The Ctrl chord that switches between game mode and TUI mode: `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too). A chord with `i`, `h`, `j`, `m`, `[`, Tab, Enter, Backspace or Esc may already be a hotkey of your terminal or OS (Ctrl-Tab often switches tabs), or arrive as the plain key in terminals without the kitty keyboard protocol |
 | `input.quick_save`, `input.quick_load` | `"ctrl-s"`, `"ctrl-l"` | Quick save and quick load, in game and TUI mode: a Ctrl chord or `f1`–`f12`, different from the leader, the mode key and each other |
+| `input.gamepad.enabled` | `true` | `false`: [gamepads](#gamepads) are never looked for |
+| `input.gamepad.accept_background_input` | `false` | `true`: gamepads also act while the terminal doesn't have focus, in every open remoo at once |
+| `input.gamepad.stick_threshold` | `50` | How far a stick must be pushed to count as pressed, in percent, 10–90. Raise it if a worn stick presses by itself |
+| `input.gamepad.trigger_threshold` | `25` | How far L2 or R2 must be pulled to count as pressed, in percent, 10–90 |
 | `audio.volume` | `"last"` | `"last"`: the volume and mute from the last run. A number 0–100: start there, unmuted (changes are still remembered, for `"last"`) |
 | `audio.step` | `20` | Percent per volume up or down press, 1–100; the volume stops at 0 and 100 |
 | `audio.buffer_ms` | `24` | Milliseconds of sound kept buffered, 1–200. Less is a shorter delay; more survives longer hiccups. If the detailed stats count underruns, raise it. Below about half of `audio.period_ms` the sound can't play without gaps |
@@ -471,7 +512,8 @@ return {
 | `emulation.speed` | `1` | Starting speed: a multiple such as `0.25` or `4`, or `"max"` |
 | `status_line.icons` | `"auto"` | `"nerdfont"` (󰕾/󰖁 for the audio), `"ascii"`, or `"auto"`: Nerd Font icons in Ghostty, Rex, kitty 0.36+ and WezTerm, which ship the symbols |
 | `status_line.game`, `status_line.browser` | the layouts shown by `config init` | Component lists for `left`, `center` and `right` (a segment left out keeps its default): `mode`, `flags`, `clients` (how many terminals show the session, when it is more than one), `hint`, `game`, `saving` (whether progress is saved automatically), `audio`, `counts`, `detailed_stats`, `basic_stats` |
-| `controls.snes`, `controls.nes`, `controls.gb`, `controls.retropad` | the [defaults](#controls) | The system's controllers, a list of `{ keys = { button = key } }` (see below) |
+| `controls.snes`, `controls.nes`, `controls.gb`, `controls.retropad` | the [defaults](#controls) | The system's controllers, a list of `{ keys = { button = key }, pad = { button = gamepad input } }` (see below) |
+| `controls.global` | none bound | Gamepad inputs for remoo's own functions: `{ pad = { function = gamepad input } }` (see below) |
 | `saves.dir` | the data directory | Where game saves and save states live (see [Saves and states](#saves-and-states)). `~` is expanded; it must be absolute |
 | `saves.autosave_interval` | `10` | Seconds between checks that write a changed game save, 0–86400; `0`: only on reset, switching ROMs and quitting |
 | `saves.resume` | `true` | Quitting saves the game's state, and its next launch resumes there; quitting then needs no confirmation |
@@ -488,6 +530,22 @@ controls.nes = controls.nes or {
 }
 return { controls = controls }
 ```
+
+**Gamepad buttons** go in a controller's `pad` table, beside `keys`. Without one the controller has the [defaults](#gamepads); with one, a button it leaves out is unbound, and `pad = {}` unbinds them all. A left stick direction that isn't bound acts as the d-pad's. `controls.global.pad` binds remoo's functions: `mode` (TUI mode and back), `pause`, `faster`, `slower`, `normal_speed`, `step`, `quick_save`, `quick_load`, `mute`, `volume_up` and `volume_down`; holding `step` or a volume button repeats it.
+
+```lua
+local controls = require "controls"
+controls.global = controls.global or { pad = { mode = "r3", pause = "l3" } }
+controls.gb = controls.gb or {
+  {
+    keys = { up = "e", down = "d", left = "s", right = "f", a = "l", b = "k", start = "h", select = "g" },
+    pad = { up = "dpup", down = "dpdown", left = "dpleft", right = "dpright", a = "south", b = "west", start = "start", select = "select" },
+  },
+}
+return { controls = controls }
+```
+
+The inputs are `south`, `east`, `west`, `north`, `dpup`, `dpdown`, `dpleft`, `dpright`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3` (the sticks pressed in), `start`, `select`, `guide`, `lstick-up`, `lstick-down`, `lstick-left`, `lstick-right`, the same four for `rstick`, `paddle1`–`paddle4`, `touchpad` and `misc`. An unknown name, or one input on two buttons of a controller or on two functions, is an error naming the key path. An input that `config.lua` binds in `global` and that a game button also uses gives a warning.
 
 **`config init`** writes two files: `config.lua`, with every key at its default commented out and `controls = require "controls"` in effect, and `controls.lua`, with every system's defaults commented out and the reserved keys listed. If either exists, on a terminal it names them and asks once (`y` replaces, anything else changes nothing and exits 1); without a terminal it refuses (exit 1) unless you pass `--force`. Replacing renames each existing file to a backup first (`config.lua.bak`, or the first free `config.lua.1.bak`, `config.lua.2.bak`, …), so no backup is overwritten, and prints each backup's path.
 
