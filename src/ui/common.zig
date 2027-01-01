@@ -3,7 +3,7 @@ const keys = @import("../term/keys.zig");
 
 pub const Mode = enum { game, tui };
 
-pub const Flag = enum { none, legacy, game_disabled };
+pub const Flag = enum { none, legacy, game_disabled, gamepad_only };
 
 pub const Level = enum { info, warning, err };
 

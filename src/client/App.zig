@@ -475,7 +475,7 @@ fn show(a: *App, arena: ?std.heap.ArenaAllocator, meta: registry.Metadata, held:
     var h = held;
     errdefer h.letGo(a.io);
     const client = Client.open(a.gpa, a.io, &meta, a.clock, .{
-        .can_play = a.player.modes.path != .disabled,
+        .can_play = a.player.modes.hasControls(),
         .timeout = .fromSeconds(connect_timeout_s),
         .choice = a.term.choice,
         .output = .{ .writeFn = writeTerminal },
@@ -1032,15 +1032,15 @@ fn feedKeys(a: *App, wake: Events.Wake, t: i96) !?Closed {
 fn feedGamepads(a: *App, t: i96) !?Closed {
     while (a.gamepads.next()) |news| {
         const o = switch (news) {
-            .connected => |*pad| {
+            .connected => |*pad| here: {
                 if (pad.port) |n| a.panels.setGamepad(n, pad.identity);
                 try a.tellGamepad(.{ .pad = pad, .what = .connected, .system = a.system() }, t);
-                continue;
+                break :here try a.player.padConnected(a.remote(), !a.gamepads.scanned, t);
             },
             .disconnected => |*pad| gone: {
                 if (pad.port) |n| a.panels.setGamepad(n, null);
                 try a.tellGamepad(.{ .pad = pad, .what = .disconnected, .system = null }, t);
-                break :gone try a.player.padGone(a.remote(), pad.port, t);
+                break :gone try a.player.padGone(a.remote(), pad.port, a.gamepads.anyConnected(), t);
             },
             .input => |i| input: {
                 if (i.change == .pressed and !a.mayLeave()) continue;

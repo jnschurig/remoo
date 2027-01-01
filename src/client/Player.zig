@@ -61,6 +61,7 @@ completer: Completer,
 sync: Sync,
 early: [max_early]keys.Input = undefined,
 early_len: usize = 0,
+key_pressed: bool = false,
 paused_before: bool = false,
 asked: ?Asked = null,
 catching_up: ?CatchingUp = null,
@@ -98,6 +99,7 @@ pub fn deinit(p: *Player) void {
 
 pub fn begin(p: *Player) void {
     if (!p.palette.running) p.early_len = 0;
+    p.key_pressed = false;
     p.forget();
     p.modes.beginSession();
 }
@@ -246,6 +248,7 @@ pub fn view(p: *const Player) Modes.View {
 
 pub fn handle(p: *Player, r: ?*Remote, in: keys.Input, now: i96) Allocator.Error!Outcome {
     const ctrl_c = in == .key and in.key.isCtrlC();
+    if (in == .key and in.key.kind == .press) p.key_pressed = true;
     if (r) |x| if (x.status == null and !ctrl_c) {
         p.keep(in);
         return .{};
@@ -319,8 +322,15 @@ pub fn padInput(p: *Player, r: ?*Remote, port: ?u8, i: Input, change: Reader.Eve
     return p.apply(r, now);
 }
 
-pub fn padGone(p: *Player, r: ?*Remote, port: ?u8, now: i96) Allocator.Error!Outcome {
-    p.modes.padGone(port, &p.fx);
+pub fn padConnected(p: *Player, r: ?*Remote, at_start: bool, now: i96) Allocator.Error!Outcome {
+    const status = if (r) |x| x.status else null;
+    const mode = if (status) |s| s.mode else null;
+    p.modes.padConnected(mode orelse .game, at_start and !p.key_pressed, &p.fx);
+    return p.apply(r, now);
+}
+
+pub fn padGone(p: *Player, r: ?*Remote, port: ?u8, any_left: bool, now: i96) Allocator.Error!Outcome {
+    p.modes.padGone(port, any_left, &p.fx);
     return p.apply(r, now);
 }
 
@@ -842,7 +852,7 @@ test "gamepads press nothing before the first status, in the palette or behind a
 
     _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
     try testing.expect(down(&f.p));
-    _ = try f.p.padGone(&f.r, 0, 0);
+    _ = try f.p.padGone(&f.r, 0, false, 0);
     try testing.expect(!down(&f.p));
 }
 
@@ -893,11 +903,54 @@ test "a terminal that stops reporting key releases pauses the game of its only c
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
     try f.until("mode", .game);
-    f.p.modes.switchToDisabled(&f.p.fx);
+    f.p.modes.switchToDisabled(0, &f.p.fx);
     _ = try f.p.apply(&f.r, 0);
     try f.until("paused_by", .pause);
     try testing.expectEqual(proto.Mode.game, f.r.status.?.mode.?);
     try testing.expectEqual(proto.Mode.tui, f.p.modes.view().mode);
+}
+
+test "without key releases, a gamepad found at the start plays at once, unless a key was pressed or the session is in TUI mode" {
+    const logs = @import("../testing/logs.zig");
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    const Case = struct { at_start: bool = true, key: ?u8 = null, in_tui: bool = false, want: proto.Mode };
+    for ([_]Case{
+        .{ .want = .game },
+        .{ .key = 'o', .want = .tui },
+        .{ .at_start = false, .want = .tui },
+        .{ .in_tui = true, .want = .tui },
+    }) |c| {
+        errdefer std.debug.print("{any}\n", .{c});
+        var f: Rig = undefined;
+        try f.init(&.{ "--playable", "--rom", rom });
+        defer f.deinit();
+        f.p.modes = .init(.{ .path = .disabled });
+        f.r.can_play = false;
+        f.p.begin();
+        if (c.in_tui) {
+            var other: ControlClient = try .remote(f.entries.entries[0].meta.socket);
+            defer other.close();
+            try other.send("{\"id\":1,\"cmd\":\"join\"}\n{\"id\":2,\"cmd\":\"set_mode\",\"mode\":\"tui\"}\n");
+            try other.expect("\"clients\":");
+            try other.expect("\"mode\":\"tui\"");
+        }
+        const session: proto.Mode = if (c.in_tui) .tui else .game;
+        try f.until("mode", session);
+        try testing.expectEqual(proto.Mode.tui, f.p.modes.view().mode);
+        if (c.key) |k| _ = try f.key(.char(k));
+        _ = try f.p.padConnected(&f.r, c.at_start, 0);
+        try testing.expectEqual(c.want, f.p.modes.view().mode);
+        try testing.expect((try f.untilReply(.join)) == .ok);
+        try testing.expectEqual(session, f.r.status.?.mode.?);
+
+        _ = try f.key(.char('i'));
+        try f.settle();
+        try f.until("mode", .game);
+        try testing.expectEqual(proto.Mode.game, f.p.modes.view().mode);
+        _ = try f.p.padInput(&f.r, 0, .south, .pressed, 0);
+        try testing.expect((try f.untilReply(.hold)) == .ok);
+    }
 }
 
 test "the save and load menus: a slot restores its exact frame, and the menus know when it was saved" {

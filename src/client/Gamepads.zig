@@ -17,6 +17,7 @@ const Gamepads = @This();
 
 reader: ?Reader = null,
 known: Known = .{},
+scanned: bool = false,
 
 pub const Options = struct {
     config: Config.Gamepad,
@@ -70,8 +71,16 @@ pub fn setActive(g: *const Gamepads, active: bool) void {
 
 pub fn next(g: *Gamepads) ?News {
     const r = g.reader orelse return null;
-    while (r.next()) |e| if (g.known.take(e)) |news| return news;
+    while (r.next()) |e| if (g.known.take(e)) |news| {
+        if (news == .first_scan_done) g.scanned = true;
+        return news;
+    };
     return null;
+}
+
+pub fn anyConnected(g: *const Gamepads) bool {
+    for (&g.known.pads) |*slot| if (slot.* != null) return true;
+    return false;
 }
 
 pub const Notice = struct {
@@ -132,11 +141,11 @@ const Known = struct {
 const testing = std.testing;
 
 fn connect(k: *Known, id: u32, name: []const u8) Pad {
-    return k.take(.{ .connected = .{ .pad = @enumFromInt(id), .identity = .init(.{ .name = name }) } }).?.connected;
+    return k.take(.{ .connected = .{ .pad = @fromBackingInt(@intCast(id)), .identity = .init(.{ .name = name }) } }).?.connected;
 }
 
 fn portOf(k: *Known, id: u32) ?u8 {
-    return k.take(.{ .input = .{ .pad = @enumFromInt(id), .input = .south, .change = .pressed } }).?.input.port;
+    return k.take(.{ .input = .{ .pad = @fromBackingInt(@intCast(id)), .input = .south, .change = .pressed } }).?.input.port;
 }
 
 test "inputs carry the controller number their gamepad got, also after it reconnects" {
@@ -144,7 +153,7 @@ test "inputs carry the controller number their gamepad got, also after it reconn
     try testing.expectEqual(0, connect(&k, 11, "One").port);
     try testing.expectEqual(1, connect(&k, 12, "Two").port);
     try testing.expectEqual(1, portOf(&k, 12));
-    const gone = k.take(.{ .disconnected = @enumFromInt(11) }).?.disconnected;
+    const gone = k.take(.{ .disconnected = @fromBackingInt(@intCast(11)) }).?.disconnected;
     try testing.expectEqual(0, gone.port);
     try testing.expectEqual(1, portOf(&k, 12));
     try testing.expectEqual(0, connect(&k, 13, "One").port);
@@ -158,7 +167,7 @@ test "as many gamepads as the reader opens fit, those past the last controller w
         try testing.expectEqual(want, connect(&k, @intCast(i + 1), "Same").port);
         try testing.expectEqual(want, portOf(&k, @intCast(i + 1)));
     }
-    try testing.expectEqual(null, k.take(.{ .disconnected = @enumFromInt(Reader.max_pads) }).?.disconnected.port);
+    try testing.expectEqual(null, k.take(.{ .disconnected = @fromBackingInt(@intCast(Reader.max_pads)) }).?.disconnected.port);
 }
 
 test "notices name the gamepad and its controller, and say when it can't play" {

@@ -210,6 +210,7 @@ const Job = struct {
             break :blk null;
         } else null;
         defer if (fifo) |*f| f.close();
+        if (fifo) |*f| _ = f.runLine();
         job.poll(&fifo);
     }
 

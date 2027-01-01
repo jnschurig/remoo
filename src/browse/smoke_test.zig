@@ -3,8 +3,10 @@ const builtin = @import("builtin");
 const testing = std.testing;
 const dirs = @import("../fs/dirs.zig");
 const state = @import("../state.zig");
+const Reader = @import("../gamepad/Reader.zig");
 const pty = @import("../testing/pty.zig");
 const Instances = @import("../testing/Instances.zig");
+const TestPads = @import("../testing/TestPads.zig");
 const testcore = @import("testcore_spec");
 
 const Step = pty.Step;
@@ -21,6 +23,7 @@ const Tree = struct {
     env: [5][:0]u8,
     in: Instances,
     stall: [:0]const u8 = testcore.stall_key ++ "=0",
+    gamepads: [:0]const u8 = Reader.Source.env_name ++ "=none",
 
     fn init(gpa: std.mem.Allocator) !Tree {
         var tmp = testing.tmpDir(.{});
@@ -107,7 +110,7 @@ const Tree = struct {
         var args: [base.len + 2][:0]const u8 = undefined;
         @memcpy(args[0..extra.len], extra);
         @memcpy(args[extra.len..][0..base.len], &base);
-        const env = [_][:0]const u8{ t.env[0], t.env[1], t.env[2], t.env[3], t.env[4], t.stall };
+        const env = [_][:0]const u8{ t.env[0], t.env[1], t.env[2], t.env[3], t.env[4], t.stall, t.gamepads };
         return pty.runRemoo(gpa, .{ .args = args[0 .. extra.len + base.len], .log_path = t.log_path, .env = &env, .cwd = t.roms }, script);
     }
 
@@ -227,6 +230,30 @@ test "browser: roms.dir is the start directory without a saved one, and ~ goes b
     try expectContains(m.log_text, try std.mem.print(&buf, "warning(app): cannot read roms.dir {s}: no such directory; opening the working directory", .{gone}));
     try expectContains(m.log_text, try std.mem.print(&buf, "info(app): read {s}: 4 entries", .{t.roms}));
     try pty.expectBetween(m.out.items, 0, m.out.items.len, "Cannot read roms.dir ");
+}
+
+test "browser: without key releases, a game starts in game mode when a gamepad is connected" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    const pads: TestPads = try .init(&t.in);
+    defer pads.deinit();
+    try pads.write("connect 1\n");
+    t.gamepads = pads.env;
+
+    var r = try t.runWithCore(gpa, &.{
+        .{ .bytes = "", .out = "TUI  GAMEPAD ONLY" },
+        .{ .bytes = "e" },
+        .{ .bytes = "jj", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
+        .{ .bytes = " ", .out = "GAME  GAMEPAD ONLY" },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try expectContains(r.log_text, "info(input): new game: game mode");
 }
 
 test "browser: launches, returns with e, resumes with i, switches games, resets; the next run starts where it launched" {

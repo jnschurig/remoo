@@ -900,10 +900,10 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\         keeps running) or e (the session explorer); or Ctrl-C twice.
         \\         Stuck: Ctrl-C twice quits (exit 130).
         \\  Space is the leader (--input.leader): it opens the menu in every mode.
-        \\Game input needs key releases: the kitty keyboard protocol (Ghostty, kitty,
-        \\WezTerm, Rex, foot) or Windows. Elsewhere (tmux, Terminal.app) it is
-        \\disabled and play starts in TUI mode; try --keyboard kitty if detection
-        \\missed the protocol. --keyboard legacy is for automation: each key press
+        \\Game input needs a gamepad or key releases: the kitty keyboard protocol
+        \\(Ghostty, kitty, WezTerm, Rex, foot) or Windows. Elsewhere (tmux,
+        \\Terminal.app) only a gamepad plays, and without one play starts in TUI
+        \\mode; try --keyboard kitty if detection missed the protocol. --keyboard legacy is for automation: each key press
         \\holds its button for 100 ms; resend to keep holding. A paste is ignored,
         \\except in the command palette, and on Windows, where it arrives as key
         \\presses.

@@ -187,6 +187,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             .none => "",
             .legacy => "LEGACY",
             .game_disabled => "GAME MODE DISABLED",
+            .gamepad_only => "GAMEPAD ONLY",
         }),
         .clients => if (st.clients > 1) try w.print("{d} clients", .{st.clients}),
         .saving => try w.writeAll(switch (st.saving) {
@@ -425,6 +426,13 @@ test "the audio item: its four states, just before the stats" {
         .{ .mode = .tui, .flag = .legacy, .audio = audioOn(80, true), .game = game, .stats = steady },
         82,
     );
+}
+
+test "GAMEPAD ONLY is a flag without the alert color" {
+    var buf: [max_len]u8 = undefined;
+    const row = format(&buf, .{ .mode = .game, .flag = .gamepad_only, .game = game, .stats = steady }, default_layout, 80);
+    try testing.expectStringStartsWith(row.text, " GAME  GAMEPAD ONLY  ");
+    try testing.expectEqual(null, alertText(row));
 }
 
 test "the audio item beside the GAME MODE DISABLED alert" {
