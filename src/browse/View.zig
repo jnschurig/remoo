@@ -229,7 +229,7 @@ fn drawHelp(v: *View, w: *Writer, b: *Browser, area: Rect) Writer.Error![]const 
 
 fn drawStatus(v: *View, w: *Writer, b: *const Browser, overflow: []const []const u8) Writer.Error!void {
     var notice: [1][]const u8 = undefined;
-    const message: []const []const u8 = if (overflow.len > 0) overflow else if (b.noticeText() orelse v.notice) |t| blk: {
+    const message: []const []const u8 = if (overflow.len > 0) overflow else if (v.notice) |t| blk: {
         notice[0] = t;
         break :blk &notice;
     } else &.{};
@@ -278,7 +278,7 @@ const Harness = struct {
 
     fn start(h: *Harness, dir: []const u8, names: []const []const u8) !void {
         try h.b.open(dir, .first, 0, &h.out);
-        try h.b.listingReady(try Listing.fakeForTest(names), 0, &h.out);
+        try h.b.listingReady(try Listing.fakeForTest(names), &h.out);
         h.out.clear();
     }
 
@@ -426,14 +426,14 @@ test "list states: reading, cannot read, empty, no matches" {
     try testing.expect(!std.mem.endsWith(u8, h.line(8), "/0 "));
 
     try h.key(.char('h'));
-    try h.b.listingReady(try Listing.fakeForTest(&.{}), 0, &h.out);
+    try h.b.listingReady(try Listing.fakeForTest(&.{}), &h.out);
     try h.render();
     try testing.expectEqualStrings(" " ++ empty_text, h.trimmed(2));
     try testing.expectEqualStrings(" " ++ empty_hint, h.trimmed(3));
     try testing.expect(std.mem.endsWith(u8, h.line(8), " 0/0 "));
 
     try h.key(.char('R'));
-    try h.b.listingReady(try Listing.fakeForTest(&tree), 0, &h.out);
+    try h.b.listingReady(try Listing.fakeForTest(&tree), &h.out);
     try h.key(.char('/'));
     try h.typeStr("zzz");
     try h.render();
@@ -459,7 +459,7 @@ test "prompts: search and path rows, the cursor, completion candidates and messa
     try h.key(.char(':'));
     try h.typeStr("snes/Ma");
     try h.key(.named(.tab));
-    try h.b.listingReady(try Listing.fakeForTest(&.{ "Mario Kart.sfc", "Mario World.sfc", "Metroid.sfc" }), 0, &h.out);
+    try h.b.listingReady(try Listing.fakeForTest(&.{ "Mario Kart.sfc", "Mario World.sfc", "Metroid.sfc" }), &h.out);
     try h.render();
     try testing.expectEqualStrings(":snes/Mario", h.trimmed(7));
     try testing.expect(std.mem.startsWith(u8, h.line(8), " PATH "));
@@ -474,7 +474,7 @@ test "prompts: search and path rows, the cursor, completion candidates and messa
 
     try h.key(.char('x'));
     try h.key(.named(.tab));
-    try h.b.listingReady(try Listing.fakeForTest(&.{"a.gb"}), 0, &h.out);
+    try h.b.listingReady(try Listing.fakeForTest(&.{"a.gb"}), &h.out);
     try h.render();
     try testing.expectEqualStrings(":snes/Mario World.sfcx   no matches", h.trimmed(7));
 
@@ -591,7 +591,7 @@ test "status line: the loaded game, a notice, and the flag" {
     try h.render();
     try testing.expect(std.mem.startsWith(u8, h.line(6), " ROMS  LEGACY  ?: help"));
     try testing.expect(h.lineHas(6, "Zel\\eda · paused"));
-    h.b.setNotice(.warning, "saved dir /gone is missing", 0);
+    h.view.notice = "saved dir /gone is missing";
     try h.render();
     try testing.expect(std.mem.startsWith(u8, h.line(6), " ROMS  LEGACY  saved dir /gone is missing"));
 }

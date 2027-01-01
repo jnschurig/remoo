@@ -36,7 +36,6 @@ const Panels = @This();
 pub const Done = struct {
     closed: bool = false,
     handoff: ?keys.Event = null,
-    notice: ?struct { level: common.Level, text: []const u8 } = null,
     controls: bool = false,
     sessions: bool = false,
     command: bool = false,
@@ -66,7 +65,6 @@ messages_view: MessagesView,
 fx: Explorer.Effects = .{},
 waiting: ?Waiting = null,
 deleting: ?Link.Ticket = null,
-said: text.Message(256) = .{},
 shown: ?Shown = null,
 stale: bool = false,
 dirty: bool = false,
@@ -83,7 +81,7 @@ pub fn init(p: *Panels, gpa: Allocator, io: Io, env: ?dirs.Env, controls: Store,
         .states_view = .init(frame),
         .sram = .init(gpa, io, env, reserved.leader, frame),
         .sessions = .init(gpa, io, env, reserved.leader, frame),
-        .messages = .init(gpa),
+        .messages = .init(gpa, time.real(io)),
         .messages_view = .init(gpa, reserved.leader, frame),
         .out = .init(gpa),
     };
@@ -170,7 +168,9 @@ pub fn nextDeadline(p: *const Panels, now: i96) ?i96 {
 }
 
 fn romsDid(p: *Panels, did: Roms.Did) Allocator.Error!Done {
-    if (p.roms.?.browser.takeNews()) |n| try p.messages.notice(n.level, n.text);
+    const browser = &p.roms.?.browser;
+    for (browser.news.items) |n| try p.messages.say(n.level, "{s}", .{n.text});
+    browser.dropNews();
     if (did.closed) {
         app_log.info("back to the {s}", .{if (p.roms.?.browser.loaded == null) "empty screen" else if (p.was_running) "game, running" else "game, paused"});
         p.uncovered = true;
@@ -277,10 +277,9 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
     if (p.deleting != null and p.deleting.? == reply.ticket) {
         const name = if (p.states.selected()) |s| s.name else "";
         switch (reply.result) {
-            .ok => p.said.set("Deleted '{s}'", .{name}),
-            .failed => |f| p.said.set("Couldn't delete '{s}' ({s})", .{ name, f.message }),
+            .ok => try p.messages.say(.info, "Deleted '{s}'", .{name}),
+            .failed => |f| try p.messages.say(.err, "Couldn't delete '{s}' ({s})", .{ name, f.message }),
         }
-        try p.messages.notice(if (reply.result == .ok) .info else .err, p.said.message());
         return .{};
     }
     const w = p.waiting orelse return .{};
@@ -299,7 +298,7 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
     return p.applyStates(r);
 }
 
-fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Done {
+fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Allocator.Error!Done {
     const why = switch (result) {
         .ok => |ok| why: {
             if (!ok.list_states.supported) break :why "this core doesn't support save states";
@@ -313,8 +312,8 @@ fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Done {
         },
         .failed => |f| f.message,
     };
-    p.said.set("Can't {t}: {s}", .{ dir, why });
-    return .{ .closed = true, .notice = .{ .level = .err, .text = p.said.message() } };
+    try p.messages.say(.err, "Can't {t}: {s}", .{ dir, why });
+    return .{ .closed = true };
 }
 
 fn openListing(p: *Panels, dir: common.StateDir, named: []const proto.StateList.Named) Allocator.Error!void {
@@ -340,7 +339,6 @@ fn relist(p: *Panels, result: Link.Reply.Result) void {
         } else |_| p.outOfMemory(),
         .failed => |f| log.warn("no list of the named states: {s}", .{f.message}),
     }
-    p.states.setMessage(p.said.message(), &p.fx);
 }
 
 fn outOfMemory(p: *Panels) void {

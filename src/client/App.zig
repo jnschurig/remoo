@@ -54,7 +54,6 @@ const is_windows = builtin.os.tag == .windows;
 const App = @This();
 
 const connect_timeout_s = 5;
-const max_notice = 512;
 const last_words: Io.Duration = .fromMilliseconds(500);
 const gone_within: Io.Duration = .fromSeconds(2);
 const poll: Io.Duration = .fromMilliseconds(5);
@@ -327,7 +326,7 @@ fn shownWithRoms(
     if (last_rom) |l| {
         const now = a.clock.now();
         if (l.launch) try roms.launchAtStart(l, now) else {
-            try a.player.showNotice(.warning, l.notice, now);
+            try a.player.say(.warning, "{s}", .{l.notice}, now);
             try a.player.openRoms(null, now);
         }
     }
@@ -338,7 +337,16 @@ const Runtime = union(enum) { ok: Io.Dir, none: []const u8 };
 
 const Summary = text.Message(512);
 
-const Told = struct { code: u8 = 0, text: []const u8 = "" };
+const Told = struct {
+    code: u8 = 0,
+    text: []const u8 = "",
+
+    fn line(t: *const Told) []const u8 {
+        return std.mem.trim(u8, if (std.mem.startsWith(u8, t.text, prefix)) t.text[prefix.len..] else t.text, "\n");
+    }
+
+    const prefix = "remoo: ";
+};
 
 const Last = struct {
     told: Told,
@@ -401,10 +409,7 @@ fn init(
     if (roms) |r| a.panels.showRoms(r);
     a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null, .background_pads = opts.gamepad.accept_background_input }, &a.panels, .init(gpa, .init(gpa, io, dirs_env), opts), .init(gpa, io, dirs_env), dirs_env);
     errdefer a.deinit();
-    if (opts.startup_notice.len > 0) {
-        try a.panels.messages.notice(.warning, opts.startup_notice);
-        a.player.modes.showNotice(opts.startup_notice, clock.now());
-    }
+    if (opts.startup_notice.len > 0) try a.player.say(.warning, "{s}", .{opts.startup_notice}, clock.now());
     a.gamepads = try .start(gpa, io, .{
         .config = opts.gamepad,
         .source = .fromEnv(env.get(GamepadReader.Source.env_name)),
@@ -444,11 +449,17 @@ fn closeStore(store: *state.Store) void {
 }
 
 fn told(arena: Allocator, io: Io, closed: Closed, meta: *const registry.Metadata, logging: launch.Log) !Told {
+    const said = try toldOf(arena, io, closed, meta, logging);
+    if (said.text.len == 0) return said;
+    if (said.code == 0) log.info("{s}", .{said.line()}) else log.err("{s}", .{said.line()});
+    return said;
+}
+
+fn toldOf(arena: Allocator, io: Io, closed: Closed, meta: *const registry.Metadata, logging: launch.Log) !Told {
     const which: pick.Which = .{ .meta = meta };
     return switch (closed) {
         .ended => |end| ended: {
             const ending: Ending = .{ .meta = meta, .end = end, .log_path = try logging.ofSession(arena, io, meta.pid) };
-            if (ending.code() == 0) log.info("{f}", .{ending}) else log.err("{f}", .{ending});
             break :ended .{ .code = ending.code(), .text = try arena.print("remoo: {f}\n", .{ending}) };
         },
         .as_asked, .terminal_gone, .not_started => .{},
@@ -581,7 +592,7 @@ fn answerRunning(a: *App, answer: common.Running, now: i96) !?Closed {
                 1 => {
                     const ignored = p.game.state != null;
                     try a.attachTo(try .of(a.gpa, &found.sessions[0]));
-                    if (ignored) try a.player.showNotice(.warning, "Already running, so --state wasn't loaded", now);
+                    if (ignored) try a.player.say(.warning, "Already running, so --state wasn't loaded", .{}, now);
                 },
                 else => try a.player.chooseSession(found.place, now),
             }
@@ -621,7 +632,7 @@ fn goesOn(a: *App, closed: Closed) !bool {
     var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const said = try told(arena, a.io, closed, &s.meta, a.logOf(s));
+    const said = try toldOf(arena, a.io, closed, &s.meta, a.logOf(s));
     const name = try arena.dupe(u8, Io.Dir.path.stem(s.meta.rom));
     const id = s.id();
     const pid = s.held.pid;
@@ -637,7 +648,7 @@ fn goesOn(a: *App, closed: Closed) !bool {
     } else if (pid != null) a.logging.nth += 1;
     const now = a.clock.now();
     const switching = a.next != null and a.next.? == .attach and closed == .detached;
-    const ended = if (said.text.len > 0) std.mem.trim(u8, said.text["remoo: ".len..], "\n") else null;
+    const ended = if (said.text.len > 0) said.line() else null;
     const doing = if (a.player.commands.doing) |known| known.name else null;
     if (doing != null and a.next == null) {
         const kills = doing.? == .control;
@@ -649,8 +660,8 @@ fn goesOn(a: *App, closed: Closed) !bool {
     } else if (switching) {
         app_log.info("detached from {s}; it keeps running", .{id});
     } else if (ended) |why| {
-        try a.player.showNotice(if (said.code == 0) .info else .err, why, now);
-    } else if (a.next == null) try a.player.showNotice(.info, try arena.print("Ended {s}", .{name}), now);
+        try a.player.say(if (said.code == 0) .info else .err, "{s}", .{why}, now);
+    } else if (a.next == null) try a.player.say(.info, "Ended {s}", .{name}, now);
     const next = a.next orelse return true;
     a.next = null;
     switch (next) {
@@ -749,7 +760,7 @@ fn attachTo(a: *App, t: SessionsPanel.Target) !void {
         defer a.diag.* = .{};
         const now = a.clock.now();
         if (a.player.commands.isSwitching()) return a.player.conclude(null, false, a.diag.message(), null, now);
-        return a.player.showNotice(.err, a.diag.message(), now);
+        return a.player.say(.err, "{s}", .{a.diag.message()}, now);
     };
     app_log.info("attached to {s}", .{target.meta.id});
     if (a.roms) |roms| try roms.launched(target.meta.rom);
@@ -867,7 +878,7 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
         switch (e) {
             .status => |st| {
                 s.last_frame = st.stats.frame;
-                if (s.leaving == null) if (st.notice) |n| try a.player.showNotice(null, n, now);
+                if (s.leaving == null) if (st.notice) |n| try a.player.say(.info, "{s}", .{n}, now);
             },
             .exit => |x| {
                 s.last_frame = x.frame;
@@ -1034,12 +1045,13 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
         const o = switch (news) {
             .connected => |*pad| here: {
                 if (pad.port) |n| a.panels.setGamepad(n, pad.identity);
-                try a.tellGamepad(.{ .pad = pad, .what = .connected, .mapping = if (a.system()) |s| a.panels.controls.mapping(s) else null }, t);
+                const mapping = if (a.system()) |s| a.panels.controls.mapping(s) else null;
+                try a.player.say(.info, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .connected, .mapping = mapping }}, t);
                 break :here try a.player.padConnected(a.remote(), !a.gamepads.scanned, t);
             },
             .disconnected => |*pad| gone: {
                 if (pad.port) |n| a.panels.setGamepad(n, null);
-                try a.tellGamepad(.{ .pad = pad, .what = .disconnected, .mapping = null }, t);
+                try a.player.say(.info, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .disconnected, .mapping = null }}, t);
                 break :gone try a.player.padGone(a.remote(), pad.port, a.gamepads.anyConnected(), t);
             },
             .input => |i| input: {
@@ -1051,13 +1063,6 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
         if (try a.act(o, t)) |closed| return closed;
     }
     return null;
-}
-
-fn tellGamepad(a: *App, notice: Gamepads.Notice, t: i96) Allocator.Error!void {
-    var buf: [max_notice]u8 = undefined;
-    var w: Io.Writer = .fixed(&buf);
-    w.print("{f}", .{notice}) catch {};
-    try a.player.tellGamepad(w.buffered(), t);
 }
 
 fn system(a: *App) ?map.System {
@@ -1129,7 +1134,7 @@ fn keepWaiting(a: *App, s: *Shown, now: i96) !?Closed {
     switch (l.due(now)) {
         .nothing => {},
         .show => {
-            try a.player.holdNotice(if (l.stopped) .warning else .info, l.text());
+            try a.player.sayAndHold(if (l.stopped) .warning else .info, l.text(), now);
             s.client.picture.viewer.statusChanged();
         },
         .stop => {
@@ -1219,7 +1224,7 @@ fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) Allocator.Error!?Cl
                 return .detached;
             }
             s.leaving = null;
-            a.player.modes.holdNotice(null);
+            a.player.modes.dropNotice();
             if (a.player.commands.doing != null) {
                 const refused: command.Refused = .{ .meta = &s.meta, .action = &.{ .ask = .{ .kill = .{} } }, .refusal = f };
                 const why = try a.gpa.print("{f}", .{refused});
@@ -1240,14 +1245,12 @@ fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) Allocator.Error!?Cl
     };
     switch (reply.cmd) {
         .kill, .pause, .@"resume", .step, .set_speed, .reset => {
-            var buf: [max_notice]u8 = undefined;
-            var w: Io.Writer = .fixed(&buf);
-            w.print("Can't {s}: {s}", .{ switch (reply.cmd) {
+            const what = switch (reply.cmd) {
                 .kill => "end the session",
                 .set_speed => "change the speed",
                 else => |c| @tagName(c),
-            }, f.message }) catch {};
-            try a.player.showNotice(.err, w.buffered(), now);
+            };
+            try a.player.say(.err, "Can't {s}: {s}", .{ what, f.message }, now);
         },
         else => log.debug("{t} refused: {s}", .{ reply.cmd, f.message }),
     }

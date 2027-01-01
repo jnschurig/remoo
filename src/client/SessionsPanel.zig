@@ -51,6 +51,7 @@ dirty: bool = false,
 next_at: i96 = 0,
 target: ?Target = null,
 only: ?SameSaves.Place = null,
+list_failed: bool = false,
 
 pub fn init(gpa: Allocator, io: Io, env: ?dirs.Env, lead: leader.Key, frame: panel.Frame) SessionsPanel {
     return .{ .gpa = gpa, .list = .{ .lead = lead }, .view = .init(frame), .lister = .init(gpa, io, env) };
@@ -106,29 +107,29 @@ pub fn tick(p: *SessionsPanel, messages: *Messages, now: i96) Allocator.Error!vo
     p.fx.clear();
     if (p.lister.takeEnded()) |ended| {
         if (p.isOpen()) {
-            p.list.ended(ended, &p.fx);
-            if (ended.outcome != .in_use) try messages.notice(switch (ended.outcome) {
-                .ended, .gone => .info,
-                .no_answer => .warning,
-                .refused, .in_use => .err,
-            }, p.list.message().?);
+            if (p.list.ended(ended, &p.fx)) |n| try messages.say(n.level, "{s}", .{n.text});
         }
         p.next_at = now;
     }
     if (p.lister.takeToggled()) |toggled| {
-        if (p.isOpen()) p.list.toggled(toggled, &p.fx);
+        if (p.isOpen()) if (p.list.toggled(toggled, &p.fx)) |n| try messages.say(n.level, "{s}", .{n.text});
         p.next_at = now;
     }
     if (p.lister.takeListing()) |got| switch (got) {
         .listing => |l| {
             var listing = l;
+            p.list_failed = false;
             if (p.isOpen()) {
                 errdefer listing.deinit();
                 if (p.only) |place| try keepOnly(&listing, place);
                 p.list.setListing(listing, &p.fx);
             } else listing.deinit();
         },
-        .failed => |why| if (p.isOpen()) p.list.listFailed(why.message(), &p.fx),
+        .failed => |why| if (p.isOpen()) {
+            p.list.listFailed(why.message(), &p.fx);
+            if (!p.list_failed) try messages.say(.err, "{s}", .{p.list.message().?});
+            p.list_failed = true;
+        },
     };
     if (p.isOpen() and now >= p.next_at and !p.lister.listing.busy) {
         p.lister.list();

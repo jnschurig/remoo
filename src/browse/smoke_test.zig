@@ -196,7 +196,7 @@ test "browser: a saved directory that is gone opens the working directory with a
 
     var buf: [1024]u8 = undefined;
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): starting in the saved directory {s}\n", .{gone}));
-    try expectContains(r.log_text, try std.mem.print(&buf, "warning(app): cannot read the saved directory {s}: no such directory; opening the working directory", .{gone}));
+    try expectContains(r.log_text, try std.mem.print(&buf, "warning(messages): Cannot read {s}: no such directory; showing the working directory", .{gone}));
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): read {s}: 4 entries", .{t.roms}));
     try pty.expectBetween(r.out.items, 0, r.out.items.len, "Cannot read ");
 }
@@ -234,7 +234,7 @@ test "browser: roms.dir is the start directory without a saved one, and ~ goes b
     });
     defer m.deinit(gpa);
     try m.expectExit(0);
-    try expectContains(m.log_text, try std.mem.print(&buf, "warning(app): cannot read roms.dir {s}: no such directory; opening the working directory", .{gone}));
+    try expectContains(m.log_text, try std.mem.print(&buf, "warning(messages): Cannot read roms.dir {s}: no such directory; showing the working directory", .{gone}));
     try expectContains(m.log_text, try std.mem.print(&buf, "info(app): read {s}: 4 entries", .{t.roms}));
     try pty.expectBetween(m.out.items, 0, m.out.items.len, "Cannot read roms.dir ");
 }
@@ -488,7 +488,7 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
     });
     defer m.deinit(gpa);
     try m.expectExit(0);
-    try expectContains(m.log_text, try std.mem.print(&buf, "warning(app): roms.open_last: the last ROM {s} is missing; opening its directory", .{gone}));
+    try expectContains(m.log_text, "warning(messages): Last ROM gone.sfc is missing; showing its directory");
     try expectContains(m.log_text, try std.mem.print(&buf, "info(app): read {s}/beta: 1 entries", .{t.roms}));
     try pty.expectCount(m.log_text, "info(app): launched ", 2);
     try pty.expectBetween(m.out.items, 0, m.out.items.len, "Last ROM gone.sfc is missing");

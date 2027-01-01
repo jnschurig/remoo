@@ -23,7 +23,6 @@ const log = std.log.scoped(.browse);
 const Browser = @This();
 
 pub const reading_notice_ns: i96 = 250 * std.time.ns_per_ms;
-const notice_ns: i96 = 3 * std.time.ns_per_s;
 
 const busy_text = "Still reading another directory; try again in a moment";
 const truncated_text = std.fmt.comptimePrint(
@@ -226,11 +225,7 @@ const Pending = struct {
     }
 };
 
-const Notice = struct {
-    level: common.Level,
-    len: usize,
-    until: i96,
-};
+pub const News = struct { level: common.Level, text: []u8 };
 
 pub const Loaded = struct {
     path: []u8,
@@ -281,9 +276,7 @@ visible: std.ArrayList(usize) = .empty,
 cursor: ListCursor = .{},
 filter: std.ArrayList(u8) = .empty,
 pending: ?Pending = null,
-notice: ?Notice = null,
-notice_buf: [512]u8 = undefined,
-has_news: bool = false,
+news: std.ArrayList(News) = .empty,
 loaded: ?Loaded = null,
 launch_path: ?[]u8 = null,
 search: ?Search = null,
@@ -310,6 +303,8 @@ pub fn deinit(b: *Browser) void {
     b.dropBox();
     b.dropSearch();
     b.dropPathPrompt();
+    b.dropNews();
+    b.news.deinit(b.gpa);
     if (b.launch_path) |p| b.gpa.free(p);
     b.* = undefined;
 }
@@ -319,7 +314,7 @@ pub fn open(b: *Browser, dir: []const u8, select: Select, now: i96, out: *Effect
     try b.requestRead(try b.gpa.dupe(u8, dir), select, now, out);
 }
 
-pub fn listingReady(b: *Browser, listing: Listing, now: i96, out: *Effects) Allocator.Error!void {
+pub fn listingReady(b: *Browser, listing: Listing, out: *Effects) Allocator.Error!void {
     const p = b.pending.?;
     if (p.completion != null) return b.completionReady(listing, out);
     if (p.path_enter) {
@@ -341,7 +336,7 @@ pub fn listingReady(b: *Browser, listing: Listing, now: i96, out: *Effects) Allo
     b.cursor.clamp(b.visible.items.len);
     if (listing.truncated) {
         log.warn("{f}: too many entries, read the first {d}", .{ text.escaped(b.dir.?), listing.entries.len });
-        b.setNotice(.warning, truncated_text, now);
+        try b.tell(.warning, truncated_text, .{});
     }
     out.push(.redraw);
 }
@@ -372,10 +367,10 @@ pub fn dropRead(b: *Browser, out: *Effects) void {
     out.push(.redraw);
 }
 
-pub fn readBusy(b: *Browser, now: i96, out: *Effects) void {
+pub fn readBusy(b: *Browser, out: *Effects) Allocator.Error!void {
     log.info("reader busy: not reading {f}", .{text.escaped(b.pending.?.path)});
     b.dropPending();
-    b.setNotice(.warning, busy_text, now);
+    try b.tell(.warning, busy_text, .{});
     out.push(.redraw);
 }
 
@@ -413,11 +408,15 @@ fn pathEnterFailed(b: *Browser, err: anyerror, out: *Effects) Allocator.Error!vo
     }
 }
 
-pub fn setNotice(b: *Browser, level: common.Level, msg: []const u8, now: i96) void {
-    const cut = text.utf8Cut(msg, b.notice_buf.len);
-    @memcpy(b.notice_buf[0..cut.len], cut);
-    b.notice = .{ .len = cut.len, .until = now + notice_ns, .level = level };
-    b.has_news = true;
+pub fn tell(b: *Browser, level: common.Level, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+    const said = try b.gpa.print(fmt, args);
+    errdefer b.gpa.free(said);
+    try b.news.append(b.gpa, .{ .level = level, .text = said });
+}
+
+pub fn dropNews(b: *Browser) void {
+    for (b.news.items) |n| b.gpa.free(n.text);
+    b.news.clearRetainingCapacity();
 }
 
 pub fn askInstall(b: *Browser, core: []const u8, unsigned: bool, out: *Effects) Allocator.Error!void {
@@ -533,10 +532,6 @@ fn repeats(a: Action) bool {
 }
 
 pub fn tick(b: *Browser, now: i96, out: *Effects) void {
-    if (b.notice) |n| if (now >= n.until) {
-        b.notice = null;
-        out.push(.redraw);
-    };
     if (b.ctrl_c_until) |u| if (now >= u) {
         b.ctrl_c_until = null;
         out.push(.redraw);
@@ -548,9 +543,8 @@ pub fn tick(b: *Browser, now: i96, out: *Effects) void {
 }
 
 pub fn nextDeadline(b: *const Browser) ?i96 {
-    const notice = if (b.notice) |n| n.until else null;
     const reading_due = if (b.pending) |p| if (!p.shown) p.since + reading_notice_ns else null else null;
-    return time.earliest(time.earliest(notice, b.ctrl_c_until), reading_due);
+    return time.earliest(b.ctrl_c_until, reading_due);
 }
 
 fn run(b: *Browser, a: Action, e: keys.Event, now: i96, out: *Effects) Allocator.Error!void {
@@ -850,8 +844,7 @@ pub fn reread(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
 
 fn goRomsDir(b: *Browser, now: i96, out: *Effects) Allocator.Error!void {
     const dir = b.config.roms_dir orelse {
-        log.info("~: no roms.dir set", .{});
-        b.setNotice(.warning, no_roms_dir_text, now);
+        try b.tell(.warning, no_roms_dir_text, .{});
         out.push(.redraw);
         return;
     };
@@ -1011,18 +1004,6 @@ pub fn entryCount(b: *const Browser) usize {
 pub fn readingNotice(b: *const Browser) ?u32 {
     const p = b.pending orelse return null;
     return if (p.shown) p.entries else null;
-}
-
-pub const News = struct { level: common.Level, text: []const u8 };
-
-pub fn takeNews(b: *Browser) ?News {
-    defer b.has_news = false;
-    return if (b.has_news) .{ .level = b.notice.?.level, .text = b.noticeText().? } else null;
-}
-
-pub fn noticeText(b: *const Browser) ?[]const u8 {
-    const n = b.notice orelse return null;
-    return b.notice_buf[0..n.len];
 }
 
 pub fn menu(b: *const Browser) []const MenuItem {
@@ -1267,7 +1248,7 @@ const Harness = struct {
 
     fn ready(h: *Harness, names: []const []const u8) !void {
         h.out.clear();
-        try h.b.listingReady(try Listing.fakeForTest(names), 0, &h.out);
+        try h.b.listingReady(try Listing.fakeForTest(names), &h.out);
     }
 
     fn expectAsked(h: *const Harness, want: []const u8) !void {
@@ -1478,7 +1459,7 @@ test "~ goes to roms.dir, from the keys and the menu; unset, a notice says how t
 
     const none = try h.key(tilde, 0);
     try testing.expect(!has(none, .read_dir));
-    try testing.expectEqualStrings(no_roms_dir_text, h.b.noticeText().?);
+    try testing.expectEqualStrings(no_roms_dir_text, h.b.news.items[0].text);
 
     h.b.config.roms_dir = "/home/u/roms";
     try testing.expect(has(try h.key(tilde, 10), .read_dir));
@@ -1563,20 +1544,17 @@ test "reading: the notice after 250 ms, Esc abandons and keeps the listing" {
     try testing.expect(has(try h.key(.char('l'), 1700), .read_dir));
 }
 
-test "busy: the read is dropped and a notice shows for 3 s" {
+test "busy: the read is dropped, with a message" {
     var h: Harness = .init();
     defer h.deinit();
     try h.start("/roms", &.{"d/"});
     _ = try h.key(.char('l'), 0);
     h.out.clear();
-    h.b.readBusy(0, &h.out);
-    try testing.expectEqualStrings(busy_text, h.b.noticeText().?);
+    try h.b.readBusy(&h.out);
+    try testing.expectEqualStrings(busy_text, h.b.news.items[0].text);
     try testing.expectEqual(@as(?u32, null), h.b.readingNotice());
     try testing.expectEqualStrings("/roms", h.b.dir.?);
     try testing.expect(has(try h.key(.char('l'), 1000), .read_dir));
-    h.out.clear();
-    h.b.tick(3000 * ms, &h.out);
-    try testing.expectEqual(@as(?Notice, null), h.b.notice);
 }
 
 test "a directory change clears the filter; a re-read keeps it" {
@@ -1595,7 +1573,7 @@ test "a directory change clears the filter; a re-read keeps it" {
     try testing.expectEqualStrings("", h.b.filter.items);
 }
 
-test "a truncated listing shows a notice" {
+test "a truncated listing says so once" {
     var h: Harness = .init();
     defer h.deinit();
     try h.b.open("/big", .first, 0, &h.out);
@@ -1603,12 +1581,11 @@ test "a truncated listing shows a notice" {
     l.truncated = true;
     const lv = logs.quiet();
     defer logs.restore(lv);
-    const slow = 10 * std.time.ns_per_s;
-    try h.b.listingReady(l, slow, &h.out);
-    h.b.tick(slow, &h.out);
-    try testing.expectEqualStrings(truncated_text, h.b.noticeText().?);
-    try testing.expectEqualStrings(truncated_text, h.b.takeNews().?.text);
-    try testing.expectEqual(null, h.b.takeNews());
+    try h.b.listingReady(l, &h.out);
+    try testing.expectEqual(1, h.b.news.items.len);
+    try testing.expectEqualStrings(truncated_text, h.b.news.items[0].text);
+    h.b.dropNews();
+    try testing.expectEqual(0, h.b.news.items.len);
 }
 
 fn typeStr(h: *Harness, s: []const u8) !void {

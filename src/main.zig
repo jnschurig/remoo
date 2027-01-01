@@ -127,8 +127,10 @@ fn runCommand(init: std.process.Init) !u8 {
     startup.logStartup(&started);
 
     startup.applyTo(&started, &opts);
-    if (opts.command == .play or opts.command == .attach or opts.command == .browse)
-        opts.startup_notice = try startup.startupNotice(init.arena.allocator(), &started);
+    switch (opts.command) {
+        .play, .attach, .browse => opts.startup_notice = try startup.startupNotice(init.arena.allocator(), &started),
+        else => startup.logWarnings(&started),
+    }
 
     const config_path = try config_load.resolvePath(init.arena.allocator(), .{ .explicit = opts.config_path, .env = env });
     const code: u8 = switch (opts.command) {

@@ -464,7 +464,7 @@ const Harness = struct {
 
     fn init(cols: u32, rows: u32) Harness {
         return .{
-            .m = .init(testing.allocator),
+            .m = .initForTest(null),
             .v = .init(testing.allocator, .space, .{ .cols = cols, .rows = rows }),
             .screen = .init(cols, rows),
             .bytes = .init(testing.allocator),
@@ -553,9 +553,9 @@ test "commands with their answers, notices with their icons, and what still runs
     defer h.deinit();
     try h.open(null);
     try h.expectBody(&.{ " " ++ none_text, "" });
-    try h.m.notice(.info, "Ended mario");
-    try h.m.notice(.warning, "unknown key x");
-    try h.m.notice(null, "Saved slot 3");
+    try h.m.say(.info, "Ended mario", .{});
+    try h.m.say(.warning, "unknown key x", .{});
+    try h.m.say(.info, "Saved slot 3", .{});
     _ = try h.answer("pause @bot", .{ .ok = true, .text = "paused", .session = "bot" });
     _ = try h.answer("speed 2", .{ .ok = false, .text = "the session is ending", .session = "bot" });
     _ = try h.m.command("step 900", "bot");
@@ -563,7 +563,7 @@ test "commands with their answers, notices with their icons, and what still runs
     const shown = [_][]const u8{
         " i Ended mario",
         " ! unknown key x",
-        "   Saved slot 3",
+        " i Saved slot 3",
         "   :pause @bot  · bot",
         "     paused",
         "   :speed 2  · bot",
@@ -577,7 +577,7 @@ test "commands with their answers, notices with their icons, and what still runs
 
     h.v.frame.icons = .nerdfont;
     try h.render();
-    try h.expectBody(&(.{ " \u{F02FC} Ended mario", " \u{F0026} unknown key x" } ++ shown[2..6].* ++ .{"   \u{F0159} the session is ending"}));
+    try h.expectBody(&(.{ " \u{F02FC} Ended mario", " \u{F0026} unknown key x", " \u{F02FC} Saved slot 3" } ++ shown[3..6].* ++ .{"   \u{F0159} the session is ending"}));
     h.v.frame.basic_color = true;
     try h.render();
     for ([_][]const u8{ sgr.info_fg, sgr.caution_fg, sgr.warning_fg }) |c| try testing.expect(std.mem.find(u8, h.bytes.written(), c) == null);
@@ -604,7 +604,7 @@ test "a long answer is folded unless the view was opened at it, and Enter switch
     try testing.expectEqualStrings("     … 3 more lines (Enter)", h.body(6));
     try testing.expectEqual(6, h.v.cursor.sel);
 
-    for (0..30) |_| try h.m.notice(null, "news");
+    for (0..30) |i| try h.m.say(.info, "news {d}", .{i});
     try h.open(first);
     try h.expectBody(&.{ "   :ls", "     1", "     2", "     3", "     4", "     5", "     6" });
     try testing.expectEqual(0, h.v.cursor.sel);
@@ -614,16 +614,16 @@ test "r switches an answer between text and raw JSON, which is folded too" {
     var h: Harness = .init(60, 24);
     defer h.deinit();
     _ = try h.answer("pause", .{ .ok = true, .text = "paused", .reply = "{\"id\":1,\"ok\":true}" });
-    try h.m.notice(null, "news");
+    try h.m.say(.info, "news", .{});
     try h.open(null);
     _ = try h.key(.char('r'));
-    try h.expectBody(&.{ "   :pause", "     paused", "   news" });
+    try h.expectBody(&.{ "   :pause", "     paused", " i news" });
     _ = try h.key(.char('k'));
     _ = try h.key(.char('r'));
-    try h.expectBody(&.{ "   :pause", "     {\"id\":1,\"ok\":true}", "   news" });
+    try h.expectBody(&.{ "   :pause", "     {\"id\":1,\"ok\":true}", " i news" });
     try testing.expectEqual(1, h.v.cursor.sel);
     _ = try h.key(.char('r'));
-    try h.expectBody(&.{ "   :pause", "     paused", "   news" });
+    try h.expectBody(&.{ "   :pause", "     paused", " i news" });
 
     var long: [1000]u8 = undefined;
     @memset(&long, 'f');
@@ -637,9 +637,9 @@ test "a bracket joins the lines of a block, also one that scrolls, and the selec
     var h: Harness = .init(60, 24);
     defer h.deinit();
     _ = try h.answer("info", .{ .ok = true, .text = "1\n2" });
-    try h.m.notice(.info, "Saved slot 3");
+    try h.m.say(.info, "Saved slot 3", .{});
     _ = try h.answer("pause", .{ .ok = true, .text = "paused" });
-    try h.m.notice(null, "a notice that is much too long to fit into one line of the box");
+    try h.m.say(.info, "a notice that is much too long to fit into one line of the box", .{});
     try h.open(null);
     try h.expectBrackets("┌│└ ┌└┌└ ", &.{ 6, 7 });
     for (0..2) |_| _ = try h.key(.char('k'));
@@ -666,7 +666,7 @@ test "y copies the line and Y the block, unwrapped and unfolded, with control ch
     try h.expectCopied('y', ":ls  · bot");
     for (0..3) |_| _ = try h.key(.char('j'));
     try h.expectCopied('y', "a line that is long enough to be wrapped\\e");
-    try h.m.notice(.info, "Saved slot 3");
+    try h.m.say(.info, "Saved slot 3", .{});
     try h.render();
     _ = try h.key(.char('G'));
     for ([_]u8{ 'y', 'Y' }) |c| try h.expectCopied(c, "Saved slot 3");
@@ -681,14 +681,14 @@ test "y copies the line and Y the block, unwrapped and unfolded, with control ch
 test "long lines wrap, at a space if there is one, and control characters are escaped" {
     var h: Harness = .init(42, 24);
     defer h.deinit();
-    try h.m.notice(.err, "Can't reach the session because it crashed");
-    try h.m.notice(null, "a\x1b[2Jb\nc\x07");
+    try h.m.say(.err, "Can't reach the session because it crashed", .{});
+    try h.m.say(.info, "a\x1b[2Jb\nc\x07", .{});
     _ = try h.answer("raw", .{ .ok = true, .text = "aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd\n\nend\x1b]0;t\x07" });
     try h.open(null);
     try h.expectBody(&.{
         " x Can't reach the session",
         "   because it crashed",
-        "   a\\e[2Jb\\nc\\x07",
+        " i a\\e[2Jb\\nc\\x07",
         "   :raw",
         "     aaaaaaaaaabbbbbbbbbbccc",
         "     cccccccdddddddddd",
@@ -705,19 +705,18 @@ test "the cursor follows new messages from the last line only, and stays on its 
     var h: Harness = .init(60, 14);
     defer h.deinit();
     for (0..40) |i| {
-        var buf: [64]u8 = undefined;
-        try h.m.notice(null, try std.mem.print(&buf, "message {d} is long enough to be wrapped when narrow", .{i}));
+        try h.m.say(.info, "message {d} is long enough to be wrapped when narrow", .{i});
     }
     try h.open(null);
     try testing.expectEqual(40, h.v.cursor.sel + 1 - (h.v.rows.items.len - 40));
-    try h.m.notice(null, "newest");
+    try h.m.say(.info, "newest", .{});
     try h.render();
     try testing.expectEqual(h.v.rows.items.len - 1, h.v.cursor.sel);
-    try testing.expectEqualStrings("   newest", h.body(h.v.cursor.rows - 1));
+    try testing.expectEqualStrings(" i newest", h.body(h.v.cursor.rows - 1));
 
     _ = try h.key(.named(.page_up));
     const at = h.v.selected().?.id;
-    try h.m.notice(null, "even newer");
+    try h.m.say(.info, "even newer", .{});
     try h.render();
     try testing.expectEqual(at, h.v.selected().?.id);
     for ([_][2]u32{ .{ 34, 14 }, .{ 20, 5 }, .{ 160, 30 } }) |size| {
@@ -725,9 +724,9 @@ test "the cursor follows new messages from the last line only, and stays on its 
         try testing.expectEqual(at, h.v.selected().?.id);
     }
     _ = try h.key(.char('G'));
-    try testing.expectEqualStrings("   even newer", h.body(h.v.cursor.rows - 1));
+    try testing.expectEqualStrings(" i even newer", h.body(h.v.cursor.rows - 1));
     _ = try h.key(.named(.home));
-    try testing.expect(std.mem.startsWith(u8, h.body(0), "   message 0 "));
+    try testing.expect(std.mem.startsWith(u8, h.body(0), " i message 0 "));
 }
 
 test "a small window shows it full-screen, and one too small says so" {

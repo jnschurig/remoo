@@ -173,7 +173,7 @@ test "only the status line, with the keys; drawn again only when something chang
     for (1..24) |row| try testing.expectEqualStrings("", std.mem.trim(u8, s.screen.line(&buf, @intCast(row)), " "));
     try testing.expect(std.mem.find(u8, s.screen.line(&buf, 24), "o: open ROM  ?: help  Space: menu") != null);
     try testing.expect(!try s.drawn());
-    s.m.showNotice("Ended mario", 0);
+    s.m.showNotice(.info, "Ended mario", 0);
     try testing.expect(try s.drawn());
     try testing.expect(s.has("Ended mario"));
     s.e.stale = true;

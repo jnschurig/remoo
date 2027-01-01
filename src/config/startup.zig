@@ -196,14 +196,12 @@ fn noticeText(warnings: []const []const u8, lead: leader.Key, mappings: *const m
     }
     const found = conflicts.find(lead, mappings);
     if (found.len == 0) return;
-    for (found.slice()) |c| {
-        var buf: [256]u8 = undefined;
-        var cw: Writer = .fixed(&buf);
-        conflicts.formatConflict(c, &cw) catch {};
-        log.warn("input.leader {f} shadows {s}", .{ leader.fmt(lead), cw.buffered() });
-    }
     if (warnings.len > 0) try w.writeAll("; ");
     try conflicts.formatConflicts(lead, found.slice(), w);
+}
+
+pub fn logWarnings(s: *const Startup) void {
+    for (s.warnings) |w| log.warn("{s}", .{w});
 }
 
 pub fn logStartup(s: *const Startup) void {
@@ -218,7 +216,6 @@ pub fn logStartup(s: *const Startup) void {
     }
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, s.output, "\n"), '\n');
     if (s.output.len > 0) while (lines.next()) |line| log.info("output: {s}", .{line});
-    for (s.warnings) |w| log.warn("{s}", .{w});
     for (schema.keys, 0..) |k, i| {
         var buf: [2048]u8 = undefined;
         var w: Writer = .fixed(&buf);

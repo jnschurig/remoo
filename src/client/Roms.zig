@@ -88,10 +88,8 @@ pub fn openLast(arena: Allocator, io: Io, saved: ?state.LastRom, core_flag: bool
     var l: OpenLast = .{ .dir = try arena.dupe(u8, dir), .rom = try arena.dupe(u8, lr.path), .core = try arena.dupe(u8, lr.core), .launch = false };
     const name = Io.Dir.path.basename(lr.path);
     if (try missing(arena, io, lr.path)) |why| {
-        log.warn("roms.open_last: the last ROM {f} {s}; opening its directory", .{ text.escaped(lr.path), why });
         l.notice = try arena.print("Last ROM {s} {s}; showing its directory", .{ name, why });
     } else if (if (core_flag) null else try missing(arena, io, lr.core)) |why| {
-        log.warn("roms.open_last: the core {f} of {f} {s}; opening its directory", .{ text.escaped(lr.core), text.escaped(lr.path), why });
         l.notice = try arena.print("Last ROM {s}: its core {s} {s}; showing its directory", .{ name, Io.Dir.path.basename(lr.core), why });
     } else l.launch = true;
     return l;
@@ -352,7 +350,7 @@ fn applyEffects(r: *Roms, t: i96) Allocator.Error!Did {
                 log.info("launch of {f} dropped: {s} not installed", .{ text.escaped(pl.rom), pl.core });
                 r.dropPendingLaunch();
             },
-            .cancel_install => r.cancelInstall(t),
+            .cancel_install => try r.cancelInstall(),
             .running => |answer| r.answered(answer),
             .quit => did.quit = true,
         };
@@ -428,7 +426,7 @@ fn startInstall(r: *Roms) Allocator.Error!void {
         .busy => {
             log.info("install of {s} not started: a cancelled one is still ending", .{pl.core});
             r.dropPendingLaunch();
-            r.browser.setNotice(.warning, "A cancelled install is still ending; try again in a moment", Io.Clock.awake.now(r.io).nanoseconds);
+            try r.browser.tell(.warning, "A cancelled install is still ending; try again in a moment", .{});
             r.dirty = true;
         },
     }
@@ -448,12 +446,12 @@ fn getInstaller(r: *Roms, why: *text.Message(256)) ?*Installer {
     return &r.installer.?;
 }
 
-fn cancelInstall(r: *Roms, t: i96) void {
+fn cancelInstall(r: *Roms) Allocator.Error!void {
     if (r.installer) |*inst| inst.cancel();
     const pl = r.pending_launch orelse return;
     log.info("install of {s} cancelled; {f} not launched", .{ pl.core, text.escaped(pl.rom) });
     r.dropPendingLaunch();
-    r.browser.setNotice(.info, "Install cancelled", t);
+    try r.browser.tell(.info, "Install cancelled", .{});
     r.dirty = true;
 }
 
@@ -508,7 +506,7 @@ fn startRead(r: *Roms, p: []const u8, opts: Listing.Options, t: i96) Allocator.E
     switch (started) {
         .started => r.read_since = t,
         .readopted => log.info("waiting for the earlier read of {f}", .{text.escaped(p)}),
-        .busy => r.browser.readBusy(t, &r.fx),
+        .busy => try r.browser.readBusy(&r.fx),
     }
 }
 
@@ -523,7 +521,7 @@ fn pollReader(r: *Roms, t: i96) Allocator.Error!void {
                 if (listing.truncated) " (truncated)" else "", @divTrunc(t - r.read_since, ns_per_ms),
             });
             if (r.startup.active()) _ = try r.startupEvent(.done, t);
-            try r.browser.listingReady(listing, t, &r.fx);
+            try r.browser.listingReady(listing, &r.fx);
         },
         .failed => |err| {
             if (r.startup.active()) {
@@ -543,26 +541,21 @@ fn startupEvent(r: *Roms, ev: Startup.Event, t: i96) Allocator.Error!bool {
             const f = r.cfg.first.?;
             const dir = f.path;
             const what: []const u8 = if (f.what == .roms_dir) "roms.dir " else "";
-            var msg: text.Message(256) = .{};
             switch (why) {
                 .slow => {
                     r.reader.abandon();
                     r.browser.dropRead(&r.fx);
-                    log.warn("{s} {f} didn't answer within 3 s; opening the working directory", .{ f.label(), text.escaped(dir) });
-                    msg.set("{s}{s} didn't answer within 3 s; showing the working directory", .{ what, dir });
+                    try r.browser.tell(.warning, "{s}{s} didn't answer within 3 s; showing the working directory", .{ what, dir });
                 },
                 .failed => {
                     r.browser.dropRead(&r.fx);
                     const reason = Listing.reason(r.startup_err);
-                    log.warn("cannot read {s} {f}: {s}; opening the working directory", .{ f.label(), text.escaped(dir), reason });
-                    msg.set("Cannot read {s}{s}: {s}; showing the working directory", .{ what, dir, reason });
+                    try r.browser.tell(.warning, "Cannot read {s}{s}: {s}; showing the working directory", .{ what, dir, reason });
                 },
                 .abandoned => {
-                    log.info("stopped reading {s} {f}; opening the working directory", .{ f.label(), text.escaped(dir) });
-                    msg.set("Stopped reading {s}{s}; showing the working directory", .{ what, dir });
+                    try r.browser.tell(.warning, "Stopped reading {s}{s}; showing the working directory", .{ what, dir });
                 },
             }
-            r.browser.setNotice(.warning, msg.message(), t);
             try r.browser.open(r.cfg.cwd, .first, t, &r.fx);
         },
         .give_up => {

@@ -239,11 +239,6 @@ pub fn setListing(x: *Explorer, listing: []Entry, out: *Effects) Allocator.Error
     out.push(.redraw);
 }
 
-pub fn setMessage(x: *Explorer, msg: []const u8, out: *Effects) void {
-    x.msg.set("{s}", .{msg});
-    out.push(.redraw);
-}
-
 pub fn setListRows(x: *Explorer, rows: usize) void {
     x.cursor.setRows(rows, x.visible.items.len);
 }
@@ -1048,12 +1043,6 @@ test "delete asks first, then the host's new listing keeps the selection" {
     try testing.expectEqualStrings("new", h.selName());
     try h.setListing(&.{});
     try testing.expectEqual(@as(?Entry, null), h.x.selected());
-
-    h.out.clear();
-    h.x.setMessage("could not delete 'x': AccessDenied", &h.out);
-    try testing.expectEqualStrings("could not delete 'x': AccessDenied", h.msg());
-    _ = try h.char('j');
-    try testing.expectEqualStrings("", h.msg());
 }
 
 test "an empty list: Enter and d do nothing" {

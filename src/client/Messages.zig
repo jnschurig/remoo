@@ -1,6 +1,10 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Level = @import("../ui/common.zig").Level;
+const text = @import("../term/text.zig");
+const time = @import("../time.zig");
+
+const log = std.log.scoped(.messages);
 
 const Messages = @This();
 
@@ -16,10 +20,26 @@ pub const Answer = struct {
     session: ?[]const u8 = null,
 };
 
+pub const Log = struct {
+    ctx: ?*anyopaque = null,
+    writeFn: *const fn (?*anyopaque, Level, []const u8) void = toLogFile,
+
+    fn toLogFile(_: ?*anyopaque, level: Level, said: []const u8) void {
+        switch (level) {
+            .info => log.info("{f}", .{text.escaped(said)}),
+            .warning => log.warn("{f}", .{text.escaped(said)}),
+            .err => log.err("{f}", .{text.escaped(said)}),
+        }
+    }
+};
+
 pub const Entry = struct {
     id: Id,
     level: ?Level = null,
     head: []u8,
+    at: i96 = 0,
+    times: u32 = 1,
+    said: u64 = 0,
     command: ?Command = null,
 
     pub fn answer(e: *const Entry) []const u8 {
@@ -56,13 +76,16 @@ pub const Command = struct {
 pub const running_text = "running…";
 
 gpa: Allocator,
+clock: time.Clock,
+to_log: Log = .{},
 entries: std.ArrayList(Entry) = .empty,
 lines: usize = 0,
 last_id: Id = 0,
 version: u64 = 0,
+said: u64 = 0,
 
-pub fn init(gpa: Allocator) Messages {
-    return .{ .gpa = gpa };
+pub fn init(gpa: Allocator, clock: time.Clock) Messages {
+    return .{ .gpa = gpa, .clock = clock };
 }
 
 pub fn deinit(m: *Messages) void {
@@ -71,11 +94,45 @@ pub fn deinit(m: *Messages) void {
     m.* = undefined;
 }
 
-pub fn notice(m: *Messages, level: ?Level, said: []const u8) Allocator.Error!void {
-    const head = try m.gpa.dupe(u8, said);
-    errdefer m.gpa.free(head);
-    _ = try m.add(.{ .id = undefined, .level = level, .head = head });
+pub fn say(m: *Messages, level: Level, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+    const head = try m.gpa.print(fmt, args);
+    if (m.lastIf(level, head)) |last| {
+        m.gpa.free(head);
+        last.times += 1;
+        last.at = m.clock.now();
+        last.said = m.said + 1;
+        m.version += 1;
+    } else {
+        errdefer m.gpa.free(head);
+        _ = try m.add(.{ .id = undefined, .level = level, .head = head, .said = m.said + 1 });
+    }
+    m.said += 1;
+    m.to_log.writeFn(m.to_log.ctx, level, m.entries.items[m.entries.items.len - 1].head);
 }
+
+fn lastIf(m: *const Messages, level: Level, head: []const u8) ?*Entry {
+    if (m.entries.items.len == 0) return null;
+    const last = &m.entries.items[m.entries.items.len - 1];
+    return if (last.command == null and last.level == level and std.mem.eql(u8, last.head, head)) last else null;
+}
+
+pub fn after(m: *const Messages, said: u64) After {
+    return .{ .entries = m.entries.items, .said = said };
+}
+
+pub const After = struct {
+    entries: []const Entry,
+    said: u64,
+
+    pub fn next(a: *After) ?*const Entry {
+        while (a.entries.len > 0) {
+            const e = &a.entries[0];
+            a.entries = a.entries[1..];
+            if (e.said > a.said) return e;
+        }
+        return null;
+    }
+};
 
 pub fn command(m: *Messages, typed: []const u8, session: ?[]const u8) Allocator.Error!Id {
     const own = try m.gpa.dupe(u8, typed);
@@ -129,6 +186,7 @@ fn add(m: *Messages, entry: Entry) Allocator.Error!Id {
     m.version += 1;
     var e = entry;
     e.id = m.last_id;
+    e.at = m.clock.now();
     m.entries.appendAssumeCapacity(e);
     m.lines += e.lines();
     m.trim(e.id);
@@ -181,6 +239,41 @@ pub fn switchRaw(m: *Messages, id: Id) bool {
 
 const testing = std.testing;
 
+pub const TestLog = struct {
+    buf: [4096]u8 = undefined,
+    len: usize = 0,
+
+    pub fn log(t: *TestLog) Log {
+        return .{ .ctx = t, .writeFn = write };
+    }
+
+    fn write(ctx: ?*anyopaque, level: Level, said: []const u8) void {
+        const t: *TestLog = @ptrCast(@alignCast(ctx.?));
+        const line = std.mem.print(t.buf[t.len..], "{t}: {s}\n", .{ level, said }) catch return;
+        t.len += line.len;
+    }
+
+    pub fn written(t: *const TestLog) []const u8 {
+        return t.buf[0..t.len];
+    }
+};
+
+pub fn initForTest(to_log: ?*TestLog) Messages {
+    var m: Messages = .init(testing.allocator, testClock());
+    m.to_log = if (to_log) |t| t.log() else .{ .writeFn = struct {
+        fn ignore(_: ?*anyopaque, _: Level, _: []const u8) void {}
+    }.ignore };
+    return m;
+}
+
+fn testClock() time.Clock {
+    return .{ .custom = .{ .nowFn = struct {
+        fn zero(_: ?*anyopaque) i96 {
+            return 0;
+        }
+    }.zero } };
+}
+
 fn repeated(part: []const u8, n: usize) ![]u8 {
     var w: std.Io.Writer.Allocating = .init(testing.allocator);
     errdefer w.deinit();
@@ -189,10 +282,10 @@ fn repeated(part: []const u8, n: usize) ![]u8 {
 }
 
 test "a command is running until it is answered, and then names its session" {
-    var m: Messages = .init(testing.allocator);
+    var m: Messages = .initForTest(null);
     defer m.deinit();
     const step = try m.command("step 60", null);
-    try m.notice(.info, "Saved slot 3");
+    try m.say(.info, "Saved slot 3", .{});
     const pause = try m.command("pause @bot", "bot");
     try testing.expectEqualStrings(":step 60", m.get(step).?.head);
     try testing.expectEqualStrings(running_text, m.get(step).?.answer());
@@ -209,14 +302,14 @@ test "a command is running until it is answered, and then names its session" {
 }
 
 test "the oldest lines go first, but not a command that still runs" {
-    var m: Messages = .init(testing.allocator);
+    var m: Messages = .initForTest(null);
     defer m.deinit();
     const running = try m.command("step 100000", null);
-    try m.notice(.warning, "first");
-    for (0..max_lines - 3) |_| try m.notice(null, "news");
+    try m.say(.warning, "first", .{});
+    for (0..max_lines - 3) |i| try m.say(.info, "news {d}", .{i});
     try testing.expectEqual(max_lines, m.lines);
     try testing.expect(m.get(2) != null);
-    try m.notice(null, "one more");
+    try m.say(.info, "one more", .{});
     try testing.expectEqual(max_lines, m.lines);
     try testing.expect(m.get(2) == null and m.get(running) != null);
 
@@ -226,12 +319,12 @@ test "the oldest lines go first, but not a command that still runs" {
     try testing.expect(m.lines <= max_lines);
     try testing.expect(m.get(running) != null);
     try testing.expectEqualStrings("one more", m.entries.items[m.entries.items.len - 1].head);
-    try m.notice(null, "and more");
+    try m.say(.info, "and more", .{});
     try testing.expect(m.get(running) == null);
 }
 
 test "an answer of too many lines is cut, with a note" {
-    var m: Messages = .init(testing.allocator);
+    var m: Messages = .initForTest(null);
     defer m.deinit();
     const id = try m.command("read-ram", null);
     const long = try repeated("x\n", max_lines);
@@ -240,4 +333,41 @@ test "an answer of too many lines is cut, with a note" {
     const said = m.get(id).?.answer();
     try testing.expect(std.mem.endsWith(u8, said, "x\n" ++ cut_note));
     try testing.expectEqual(max_lines / 2 + 1, countLines(said));
+}
+
+test "a message has its level and time, and is logged; the same one again only counts" {
+    var tl: TestLog = .{};
+    var clock: time.FakeClock = .{ .t = 100 };
+    var m: Messages = .init(testing.allocator, clock.clock());
+    defer m.deinit();
+    m.to_log = tl.log();
+    try m.say(.warning, "Saving is off: {s}", .{"disk full"});
+    clock.t = 200;
+    try m.say(.warning, "Saving is off: disk full", .{});
+    try testing.expectEqual(1, m.entries.items.len);
+    const e = &m.entries.items[0];
+    try testing.expectEqual(2, e.times);
+    try testing.expectEqual(200, e.at);
+    try testing.expectEqual(.warning, e.level.?);
+    try testing.expectEqual(1, m.lines);
+
+    try m.say(.err, "Saving is off: disk full", .{});
+    try m.say(.warning, "Saving is off: disk full", .{});
+    _ = try m.command("pause", null);
+    try m.say(.warning, "Saving is off: disk full", .{});
+    try testing.expectEqual(5, m.entries.items.len);
+    try testing.expectEqual(1, m.entries.items[4].times);
+    try testing.expectEqualStrings(
+        \\warning: Saving is off: disk full
+        \\warning: Saving is off: disk full
+        \\err: Saving is off: disk full
+        \\warning: Saving is off: disk full
+        \\warning: Saving is off: disk full
+        \\
+    , tl.written());
+
+    var new = m.after(3);
+    try testing.expectEqual(4, new.next().?.said);
+    try testing.expectEqual(5, new.next().?.said);
+    try testing.expectEqual(null, new.next());
 }

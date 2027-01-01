@@ -383,7 +383,7 @@ test "play: a configured leader opens the menu and names itself; one that shadow
         var r = try runPlay(gpa, &.{ "--duration", "0.5", "--input.leader", "k" }, &.{});
         defer r.deinit(gpa);
         try r.expectExit(0);
-        try expectContains(r.log_text, "warning(config): input.leader k shadows b (game)");
+        try expectContains(r.log_text, "warning(messages): Leader k shadows");
         try expectContains(r.out.items, "Leader k shadows");
     }
 }
@@ -736,7 +736,7 @@ test "play: the sync menu drives play and two detached runs, each from its own s
     });
     defer r.deinit(gpa);
     try r.expectExit(0);
-    try expectContains(r.log_text, "info(play): Sync: paused 3 instances\n");
+    try expectContains(r.log_text, "info(messages): Sync: paused 3 instances\n");
     try expectContains(r.out.items, "sync every instance");
 }
 

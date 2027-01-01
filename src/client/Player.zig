@@ -70,6 +70,8 @@ passed_over: bool = false,
 panel_elsewhere: ?bool = null,
 slots: [9]States.Slot = @splat(.empty),
 shown: [max_notice]u8 = undefined,
+flashed: u64 = 0,
+redraw: bool = false,
 
 pub fn init(modes: Modes.Config, panels: *Panels, commands: Commands, sync: Sync, env: ?dirs.Env) Player {
     const palette: Palette.Config = .{
@@ -179,43 +181,50 @@ fn takeSlots(p: *Player, result: Link.Reply.Result) void {
     };
 }
 
-pub fn showNotice(p: *Player, level: ?common.Level, notice: []const u8, now: i96) Allocator.Error!void {
-    try p.panels.messages.notice(level, notice);
-    p.showUnlisted(notice, now);
+pub fn say(p: *Player, level: common.Level, comptime fmt: []const u8, args: anytype, now: i96) Allocator.Error!void {
+    try p.panels.messages.say(level, fmt, args);
+    p.flashNew(now);
 }
 
-pub fn holdNotice(p: *Player, level: common.Level, notice: []const u8) Allocator.Error!void {
-    try p.panels.messages.notice(level, notice);
-    p.modes.holdNotice(notice);
+pub fn sayAndHold(p: *Player, level: common.Level, said: []const u8, now: i96) Allocator.Error!void {
+    try p.say(level, "{s}", .{said}, now);
+    p.modes.holdNotice(level, p.keepShown(said));
 }
 
-pub fn showUnlisted(p: *Player, notice: []const u8, now: i96) void {
-    var w: Io.Writer = .fixed(&p.shown);
-    if (p.modes.notice) |old| {
-        const at = @intFromPtr(old.text.ptr);
-        const ours = at >= @intFromPtr(&p.shown) and at < @intFromPtr(&p.shown) + p.shown.len;
-        if (!ours) w.print("{s}; ", .{text.utf8Cut(old.text, p.shown.len / 2)}) catch unreachable;
+fn flashNew(p: *Player, now: i96) void {
+    const m = &p.panels.messages;
+    if (p.flashed == m.said) return;
+    var new = m.after(p.flashed);
+    p.flashed = m.said;
+    while (new.next()) |e| {
+        if (e.level.? == .info and p.modes.showsProblem()) continue;
+        p.flash(e.level.?, e.head, now);
     }
-    w.writeAll(text.utf8Cut(notice, p.shown.len - w.end)) catch unreachable;
-    p.modes.showNotice(w.buffered(), now);
-    p.panels.dirty = true;
 }
 
-pub fn tellGamepad(p: *Player, said: []const u8, now: i96) Allocator.Error!void {
-    if (p.modes.notice) |n| if (n.until == null) return p.panels.messages.notice(.info, said);
-    try p.showNotice(.info, said, now);
+fn flash(p: *Player, level: common.Level, said: []const u8, now: i96) void {
+    if (p.modes.holdsNotice()) return;
+    p.modes.showNotice(level, p.keepShown(said), now);
+}
+
+fn keepShown(p: *Player, said: []const u8) []const u8 {
+    const cut = text.utf8Cut(said, p.shown.len);
+    @memcpy(p.shown[0..cut.len], cut);
+    p.panels.dirty = true;
+    p.redraw = true;
+    return p.shown[0..cut.len];
 }
 
 const News = enum { none, game_mode, tui_mode, panel };
 
 fn tell(p: *Player, news: News, now: i96) Allocator.Error!void {
-    if (p.modes.notice) |n| if (n.until == null) return;
-    try p.showNotice(.info, switch (news) {
+    const said = switch (news) {
         .none => return,
         .game_mode => "Another client switched to game mode",
         .tui_mode => "Another client switched to TUI mode",
         .panel => "Another client opened a panel",
-    }, now);
+    };
+    try p.say(.info, "{s}", .{said}, now);
 }
 
 fn follow(p: *Player, r: *const Remote, newer: ?proto.Mode) News {
@@ -364,7 +373,7 @@ fn settle(p: *Player, r: ?*Remote, done: *Commands.Finished, now: i96) Allocator
         if (shown != null and done.isFor(shown.?)) try p.catchUp(r.?, true, now);
         if (done.isLong()) return p.showMessages(done.entry);
     }
-    p.showUnlisted(try done.notice(shown), now);
+    p.flash(if (done.result.ok) .info else .err, try done.notice(shown), now);
     p.fx.push(.layers_changed);
 }
 
@@ -431,8 +440,8 @@ pub fn nextEarly(p: *Player, r: ?*const Remote) ?keys.Input {
 }
 
 fn afterPanel(p: *Player, r: ?*Remote, done: Panels.Done, now: i96) Allocator.Error!Outcome {
-    if (done.notice) |n| try p.showNotice(n.level, n.text, now);
-    if (done.said) |s| p.showUnlisted(s, now);
+    p.flashNew(now);
+    if (done.said) |s| p.flash(.info, s, now);
     if (done.closed or done.leave == .detach) try p.uncover(r);
     if (done.show_reset and p.paused_before) if (r) |x| {
         _ = try x.askKnown(.{ .step = .{ .n = 1 } });
@@ -459,13 +468,13 @@ fn uncover(p: *Player, r: ?*Remote) Allocator.Error!void {
 }
 
 fn openStates(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.Error!void {
-    if (!r.has(.list_states)) return p.showNotice(.err, "This session can't list its named states", now);
+    if (!r.has(.list_states)) return p.say(.err, "This session can't list its named states", .{}, now);
     try p.cover(r);
     try p.panels.openStates(r, dir, p.modes.config.game_name);
 }
 
 fn openSram(p: *Player, r: *Remote, dir: common.StateDir, now: i96) Allocator.Error!void {
-    if (!r.has(if (dir == .save) .export_sram else .import_sram)) return p.showNotice(.err, "This session can't move SRAM in or out", now);
+    if (!r.has(if (dir == .save) .export_sram else .import_sram)) return p.say(.err, "This session can't move SRAM in or out", .{}, now);
     const gpa = p.panels.gpa;
     const file = if (r.session.saves) |own| try gpa.dupe(u8, own) else file: {
         const in = if (fs_path.parent(r.session.rom, os)) |at| at.dir else "";
@@ -519,12 +528,10 @@ pub fn openRoms(p: *Player, r: ?*Remote, now: i96) Allocator.Error!void {
 pub fn tick(p: *Player, r: ?*Remote, now: i96) Allocator.Error!Outcome {
     p.sync.start(false);
     if (p.sync.take()) |result| {
-        log.info("{f}", .{result});
-        var buf: [160]u8 = undefined;
-        try p.showNotice(if (result.failed > 0 or result.alone) .warning else .info, std.mem.print(&buf, "{f}", .{result}) catch unreachable, now);
-        p.fx.push(.layers_changed);
+        try p.say(if (result.failed > 0 or result.alone) .warning else .info, "{f}", .{result}, now);
     }
     const done = try p.panels.tick(now);
+    p.flashNew(now);
     if (done.closed or done.leave != null or done.controls or done.sessions) return p.afterPanel(r, done, now);
     if (p.catching_up) |c| if (now >= c.until) {
         p.catching_up = null;
@@ -545,6 +552,7 @@ pub fn nextDeadline(p: *const Player, now: i96) ?i96 {
 
 pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
     defer p.fx.clear();
+    defer p.redraw = false;
     const r = remote orelse return p.applyEmpty(now);
     var out: Outcome = .{};
     for (p.fx.slice()) |e| switch (e) {
@@ -570,7 +578,8 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
                 try p.askPause(r, .{ .pause = .{} }, true);
             }
         },
-        .no_releases => try p.panels.messages.notice(.warning, Modes.no_releases_text),
+        .no_releases => try p.say(.warning, Modes.no_releases_text, .{}, now),
+        .releases_lost => try p.say(.warning, Modes.releases_lost_text, .{}, now),
         .layers_changed => out.redraw = true,
         .toggle_stats => out.toggle_stats = true,
         .force_present => out.force_present = true,
@@ -597,6 +606,7 @@ pub fn apply(p: *Player, remote: ?*Remote, now: i96) Allocator.Error!Outcome {
         .open_browser => try p.openRoms(r, now),
         .open_sessions => try p.openSessions(r, now),
     };
+    if (p.redraw) out.redraw = true;
     return out;
 }
 
@@ -623,6 +633,10 @@ fn askPause(p: *Player, remote: ?*Remote, args: proto.Args, then_paused: bool) A
 const testing = std.testing;
 const wait = @import("../testing/wait.zig");
 const Instances = @import("../testing/Instances.zig");
+const Roms = @import("Roms.zig");
+const caps = @import("../term/caps.zig");
+const panel = @import("../ui/panel.zig");
+const Rect = @import("../render/layout.zig").Rect;
 const client = @import("../control/client.zig");
 const Driven = @import("../testing/Driven.zig");
 const ControlClient = @import("../testing/ControlClient.zig");
@@ -639,6 +653,7 @@ const Rig = struct {
     cfg: Config,
     controls_path: []u8,
     panels: Panels,
+    tl: Messages.TestLog,
     p: Player,
 
     fn init(f: *Rig, args: []const []const u8) !void {
@@ -655,6 +670,8 @@ const Rig = struct {
         errdefer f.cfg.deinit();
         f.controls_path = try Io.Dir.path.join(testing.allocator, &.{ Io.Dir.path.dirname(f.in.path).?, "controls.lua" });
         f.panels.init(testing.allocator, testing.io, f.in.env(), .init(&f.cfg, f.controls_path), .{}, .{ .cols = 80, .rows = 24 });
+        f.tl = .{};
+        f.panels.messages.to_log = f.tl.log();
         f.p = .init(.{ .path = .kitty }, &f.panels, .init(testing.allocator, .init(testing.allocator, testing.io, f.in.env()), &.{ .no_config = true }), .init(testing.allocator, testing.io, f.in.env()), f.in.env());
         f.p.sync.timeout = wait.default_timeout;
         f.p.completer.patience_ns = std.math.maxInt(i64);
@@ -680,7 +697,7 @@ const Rig = struct {
 
     fn took(f: *Rig, e: Remote.Event) !void {
         try f.p.take(&f.r, e, 0);
-        if (e == .status) if (e.status.notice) |n| try f.p.showNotice(null, n, 0);
+        if (e == .status) if (e.status.notice) |n| try f.p.say(.info, "{s}", .{n}, 0);
         while (f.p.nextEarly(&f.r)) |in| _ = try f.p.handle(&f.r, in, 0);
     }
 
@@ -904,7 +921,7 @@ test "a terminal that stops reporting key releases pauses the game of its only c
     try f.init(&.{ "--playable", "--rom", rom });
     defer f.deinit();
     try f.until("mode", .game);
-    f.p.modes.switchToDisabled(0, &f.p.fx);
+    f.p.modes.switchToDisabled(&f.p.fx);
     _ = try f.p.apply(&f.r, 0);
     try f.until("paused_by", .pause);
     try testing.expectEqual(proto.Mode.game, f.r.status.?.mode.?);
@@ -1072,29 +1089,113 @@ test "the framerate menu stays open: speed, pause and step; the audio and video 
     try testing.expect(f.p.modes.view().video_menu and !f.p.paused(&f.r));
 }
 
-test "a notice is shown after one that isn't the session's, and replaces one that is" {
-    var cfg: Config = try .init(testing.allocator);
-    defer cfg.deinit();
-    var panels: Panels = undefined;
-    panels.init(testing.allocator, testing.io, null, .init(&cfg, null), .{}, .{ .cols = 80, .rows = 24 });
-    defer panels.deinit();
-    var p: Player = .init(.{ .path = .kitty }, &panels, .init(testing.allocator, .init(testing.allocator, testing.io, .{}), &.{}), .init(testing.allocator, testing.io, null), null);
-    defer p.deinit();
-    p.modes.showNotice("config.lua: unknown key x", 0);
-    try p.showNotice(.info, "first", 0);
-    try testing.expectEqualStrings("config.lua: unknown key x; first", p.modes.view().notice.?);
-    try p.showNotice(.info, "second", 0);
-    try testing.expectEqualStrings("second", p.modes.view().notice.?);
-    p.showUnlisted("frame 60", 0);
-    try p.holdNotice(.warning, "Saving…");
-    try testing.expectEqualStrings("Saving…", p.modes.view().notice.?);
-    const listed_ones = panels.messages.entries.items;
-    try testing.expectEqual(3, listed_ones.len);
-    for ([_][]const u8{ "first", "second", "Saving…" }, listed_ones) |want, e| try testing.expectEqualStrings(want, e.head);
-    try testing.expectEqual(.warning, listed_ones[2].level.?);
-    p.modes.showNotice(rep("é", 400), 0);
-    try p.showNotice(.info, rep("ü", 400), 0);
+const Alone = struct {
+    cfg: Config,
+    panels: Panels,
+    tl: Messages.TestLog,
+    p: Player,
+
+    fn init(a: *Alone) !void {
+        a.cfg = try .init(testing.allocator);
+        a.panels.init(testing.allocator, testing.io, null, .init(&a.cfg, null), .{}, .{ .cols = 80, .rows = 24 });
+        a.tl = .{};
+        a.panels.messages.to_log = a.tl.log();
+        a.p = .init(.{ .path = .kitty }, &a.panels, .init(testing.allocator, .init(testing.allocator, testing.io, .{}), &.{}), .init(testing.allocator, testing.io, null), null);
+    }
+
+    fn deinit(a: *Alone) void {
+        a.p.deinit();
+        a.panels.deinit();
+        a.cfg.deinit();
+    }
+
+    fn behind(a: *Alone) panel.Behind {
+        return .{ .ctx = a, .drawFn = struct {
+            fn nothing(_: *anyopaque, _: ?Rect, _: ?caps.WinSize) anyerror!void {}
+        }.nothing };
+    }
+
+    fn expectShown(a: *const Alone, want: ?[]const u8) !void {
+        const shown = a.p.modes.view().notice;
+        if (want) |w| try testing.expectEqualStrings(w, shown orelse "(nothing)") else try testing.expectEqual(null, shown);
+    }
+
+    fn expectListed(a: *const Alone, want: []const []const u8) !void {
+        const all = a.panels.messages.entries.items;
+        try testing.expectEqual(want.len, all.len);
+        for (want, all) |w, e| try testing.expectEqualStrings(w, e.head);
+    }
+};
+
+test "every message is listed and logged; the status line keeps a problem over news, and a held one over all" {
+    var a: Alone = undefined;
+    try a.init();
+    defer a.deinit();
+    const p = &a.p;
+    try p.say(.info, "Saved slot {d}", .{1}, 0);
+    try a.expectShown("Saved slot 1");
+    try p.say(.warning, "Saving is off", .{}, 0);
+    try a.expectShown("Saving is off");
+    try p.say(.info, "Saved slot 2", .{}, 0);
+    try a.expectShown("Saving is off");
+    try p.say(.err, "Can't load", .{}, 0);
+    try p.say(.warning, "Sound stopped", .{}, 0);
+    try a.expectShown("Sound stopped");
+
+    _ = try p.tick(null, Modes.status_notice_ns);
+    try a.expectShown(null);
+    try p.say(.info, "Saved slot 3", .{}, Modes.status_notice_ns);
+    try a.expectShown("Saved slot 3");
+
+    try p.sayAndHold(.info, "Saving…", 0);
+    try p.say(.err, "Can't pause", .{}, 0);
+    p.flash(.info, "frame 60", 0);
+    _ = try p.tick(null, 10 * Modes.status_notice_ns);
+    try a.expectShown("Saving…");
+    try a.expectListed(&.{ "Saved slot 1", "Saving is off", "Saved slot 2", "Can't load", "Sound stopped", "Saved slot 3", "Saving…", "Can't pause" });
+    try testing.expectEqualStrings(
+        \\info: Saved slot 1
+        \\warning: Saving is off
+        \\info: Saved slot 2
+        \\err: Can't load
+        \\warning: Sound stopped
+        \\info: Saved slot 3
+        \\info: Saving…
+        \\err: Can't pause
+        \\
+    , a.tl.written());
+}
+
+test "a repeated message is shown again, and a long one is cut between characters" {
+    var a: Alone = undefined;
+    try a.init();
+    defer a.deinit();
+    const p = &a.p;
+    try p.say(.info, "Reset", .{}, 0);
+    _ = try p.tick(null, Modes.status_notice_ns);
+    try a.expectShown(null);
+    try p.say(.info, "Reset", .{}, Modes.status_notice_ns);
+    try a.expectShown("Reset");
+    try a.expectListed(&.{"Reset"});
+    try p.say(.info, "{s}", .{rep("ü", 400)}, 0);
     try testing.expect(std.unicode.utf8ValidateSlice(p.modes.view().notice.?));
+}
+
+test "what a panel reports is listed, logged and shown in its status line" {
+    var a: Alone = undefined;
+    try a.init();
+    defer a.deinit();
+    var roms: Roms = .init(testing.allocator, testing.io, .{ .env = undefined, .browser = .{}, .core = "", .cores_path = null, .buildbot_url = null, .first = null, .cwd = "/" });
+    defer roms.deinit();
+    a.panels.showRoms(&roms);
+    roms.is_open = true;
+    try roms.browser.tell(.warning, "Still reading", .{});
+    try roms.browser.tell(.warning, "No ROM directory", .{});
+    _ = try a.p.tick(null, 0);
+    try a.expectListed(&.{ "Still reading", "No ROM directory" });
+    try testing.expectEqualStrings("warning: Still reading\nwarning: No ROM directory\n", a.tl.written());
+    const drawn = (try a.panels.draw(.{ .behind = a.behind() }, a.p.view(), null)).?;
+    try testing.expect(std.mem.find(u8, drawn, "No ROM directory") != null);
 }
 
 test "named states from game mode: keys typed before the session answers count; a name saves that frame" {
@@ -1167,7 +1268,7 @@ test "named states from TUI mode: the game stays paused; delete; Ctrl-C reaches 
     try testing.expect(!std.mem.eql(u8, first, f.panels.states.entries[0].name));
     const deleted = try testing.allocator.print("Deleted '{s}'", .{first});
     defer testing.allocator.free(deleted);
-    try testing.expectEqualStrings(deleted, f.panels.states.message().?);
+    try testing.expectEqualStrings(deleted, f.p.modes.view().notice.?);
     _ = try f.key(.named(.escape));
     try testing.expect(!f.panels.isOpen());
     try f.until("paused_by", .mode);
@@ -1378,7 +1479,7 @@ test "another client's switches and panels are told, this one's own and those be
     try f.until("panel_elsewhere", false);
     try testing.expectEqual(null, f.p.modes.view().notice);
 
-    f.p.modes.holdNotice("Saving…");
+    f.p.modes.holdNotice(.info, "Saving…");
     try other.send("{\"id\":7,\"cmd\":\"set_mode\",\"mode\":\"tui\"}\n");
     try f.until("mode", .tui);
     try testing.expectEqualStrings("Saving…", f.p.modes.view().notice.?);
@@ -1434,7 +1535,7 @@ test "the message view leaves the game running, with its buttons released, and i
     const all = f.panels.messages.entries.items;
     const e = all[all.len - 1];
     try testing.expectEqualStrings(said, e.head);
-    try testing.expectEqual(null, e.level);
+    try testing.expectEqual(.info, e.level.?);
 
     _ = try f.key(.named(.escape));
     try testing.expect(!f.panels.isOpen() and f.panels.uncovered and f.p.asked == null);
@@ -1502,6 +1603,11 @@ test "the session explorer pauses the game while it is open; sessions appear and
     _ = try f.typed("x");
     try testing.expectEqual(null, (try f.key(.named(.enter))).leave);
     try f.listed("the other session to end", @as(usize, 1), thisMany);
+    const told: wait.Deadline = .start(testing.io, "the message that it ended");
+    while (std.mem.find(u8, f.tl.written(), "info: Ended ") == null) : (try told.tick()) try f.pump();
+    const all = f.panels.messages.entries.items;
+    try testing.expectStringStartsWith(all[all.len - 1].head, "Ended ");
+    try testing.expectStringStartsWith(f.p.modes.view().notice.?, "Ended ");
 
     const again = try f.in.start(&.{ "--rom", rom, "--speed", "1" });
     try testing.expect(!std.mem.eql(u8, &other, &again));

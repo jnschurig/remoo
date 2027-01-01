@@ -1,6 +1,7 @@
 const std = @import("std");
 const Writer = std.Io.Writer;
 const keys = @import("../term/keys.zig");
+const common = @import("../ui/common.zig");
 const text = @import("../term/text.zig");
 const leader = @import("../ui/leader.zig");
 const keytable = @import("../ui/keytable.zig");
@@ -78,6 +79,8 @@ pub const help_sections = [_]HelpSection{
     .{ .title = "Help (?)", .bindings = &help_keys },
 };
 
+pub const News = struct { level: common.Level, text: []const u8 };
+
 const Confirm = struct { id: Id, others: u32 };
 
 pub const Overlay = union(enum) { confirm: Confirm, help };
@@ -90,6 +93,7 @@ cursor: ListCursor = .{},
 overlay: ?Overlay = null,
 help_scroll: usize = 0,
 msg: text.Message(256) = .{},
+news: text.Message(256) = .{},
 
 pub fn deinit(s: *Sessions) void {
     s.dropListing();
@@ -138,25 +142,47 @@ pub fn listFailed(s: *Sessions, why: []const u8, out: *Effects) void {
     out.push(.redraw);
 }
 
-pub fn ended(s: *Sessions, e: Lister.Ended, out: *Effects) void {
+pub fn ended(s: *Sessions, e: Lister.Ended, out: *Effects) ?News {
     out.push(.redraw);
+    s.msg.clear();
     switch (e.outcome) {
-        .ended, .gone => if (s.indexOf(e.id)) |i| {
-            s.msg.set("Ended {f}", .{Title{ .meta = s.items()[i].meta }});
-        } else s.msg.set("Ended {s}", .{e.id}),
-        .in_use => |n| s.askEnd(e.id, n, out),
-        .refused => |why| s.msg.set("Can't end {s}: {s}", .{ e.id, why.message() }),
-        .no_answer => s.msg.set("{s} doesn't answer, so it may still be running", .{e.id}),
+        .ended, .gone => {
+            if (s.indexOf(e.id)) |i| {
+                s.news.set("Ended {f}", .{Title{ .meta = s.items()[i].meta }});
+            } else s.news.set("Ended {s}", .{e.id});
+            return .{ .level = .info, .text = s.news.message() };
+        },
+        .in_use => |n| {
+            s.askEnd(e.id, n, out);
+            return null;
+        },
+        .refused => |why| {
+            s.news.set("Can't end {s}: {s}", .{ e.id, why.message() });
+            return .{ .level = .err, .text = s.news.message() };
+        },
+        .no_answer => {
+            s.news.set("{s} doesn't answer, so it may still be running", .{e.id});
+            return .{ .level = .warning, .text = s.news.message() };
+        },
     }
 }
 
-pub fn toggled(s: *Sessions, t: Lister.Toggled, out: *Effects) void {
+pub fn toggled(s: *Sessions, t: Lister.Toggled, out: *Effects) ?News {
     out.push(.redraw);
     switch (t.outcome) {
-        .paused, .resumed => {},
-        .gone => s.msg.set("That session has ended", .{}),
-        .refused => |why| s.msg.set("Can't pause or resume {s}: {s}", .{ t.id, why.message() }),
-        .no_answer => s.msg.set("{s} doesn't answer", .{t.id}),
+        .paused, .resumed => return null,
+        .gone => {
+            s.news.set("That session has ended", .{});
+            return .{ .level = .info, .text = s.news.message() };
+        },
+        .refused => |why| {
+            s.news.set("Can't pause or resume {s}: {s}", .{ t.id, why.message() });
+            return .{ .level = .err, .text = s.news.message() };
+        },
+        .no_answer => {
+            s.news.set("{s} doesn't answer", .{t.id});
+            return .{ .level = .warning, .text = s.news.message() };
+        },
     }
 }
 
@@ -525,8 +551,9 @@ test "p pauses or resumes the selected session, shown here or not, and says why 
         try h.expectMessage(want);
     }
     h.out.clear();
-    h.s.toggled(.{ .id = "bbbbbb".*, .outcome = .no_answer }, &h.out);
-    try h.expectMessage("bbbbbb doesn't answer");
+    const news = h.s.toggled(.{ .id = "bbbbbb".*, .outcome = .no_answer }, &h.out).?;
+    try testing.expectEqual(.warning, news.level);
+    try testing.expectEqualStrings("bbbbbb doesn't answer", news.text);
 }
 
 test "x asks first, and names those who show it; only Enter ends it" {
@@ -562,18 +589,21 @@ test "what became of an end: asked again when someone shows it by now; a session
     var h: Harness = try .opened(null, &.{ .{ .id = "aaaaaa" }, .{ .id = "bbbbbb" } });
     defer h.s.deinit();
     h.out.clear();
-    h.s.ended(.{ .id = "aaaaaa".*, .outcome = .{ .in_use = 1 } }, &h.out);
+    try testing.expectEqual(null, h.s.ended(.{ .id = "aaaaaa".*, .outcome = .{ .in_use = 1 } }, &h.out));
     try h.expectConfirm("End mario (aaaaaa)?|1 client shows it.");
     try h.list(&.{.{ .id = "bbbbbb" }});
     try testing.expectEqual(null, h.s.overlay);
     try h.expectMessage("That session has ended");
     h.out.clear();
-    h.s.ended(.{ .id = "aaaaaa".*, .outcome = .{ .in_use = 1 } }, &h.out);
+    try testing.expectEqual(null, h.s.ended(.{ .id = "aaaaaa".*, .outcome = .{ .in_use = 1 } }, &h.out));
     try testing.expectEqual(null, h.s.overlay);
-    h.s.ended(.{ .id = "bbbbbb".*, .outcome = .no_answer }, &h.out);
-    try h.expectMessage("bbbbbb doesn't answer, so it may still be running");
-    h.s.ended(.{ .id = "bbbbbb".*, .outcome = .ended }, &h.out);
-    try h.expectMessage("Ended mario (bbbbbb)");
+    const silent = h.s.ended(.{ .id = "bbbbbb".*, .outcome = .no_answer }, &h.out).?;
+    try testing.expectEqual(.warning, silent.level);
+    try testing.expectEqualStrings("bbbbbb doesn't answer, so it may still be running", silent.text);
+    const over = h.s.ended(.{ .id = "bbbbbb".*, .outcome = .ended }, &h.out).?;
+    try testing.expectEqual(.info, over.level);
+    try testing.expectEqualStrings("Ended mario (bbbbbb)", over.text);
+    try h.expectMessage("");
 }
 
 test "d detaches only a session shown here; help, the leader, Esc and Ctrl-C" {
