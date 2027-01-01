@@ -112,11 +112,22 @@ pub const Frame = struct {
     }
 
     pub fn drawBottom(f: Frame, w: *Writer) Writer.Error!void {
+        return f.drawBottomWith(w, "");
+    }
+
+    pub fn drawBottomWith(f: Frame, w: *Writer, said: []const u8) Writer.Error!void {
         const g = f.geom();
         if (!g.framed) return;
         try sgr.cup(w, g.outer.row + g.outer.rows - 1, g.outer.col);
         try w.writeAll(sgr.reset ++ "└");
-        for (0..g.inner()) |_| try w.writeAll("─");
+        var l: Line = .{ .w = w, .cols = g.inner(), .pad = "─" };
+        if (said.len > 0) {
+            try l.padTo(l.cols -| (text.width(said) + 3));
+            try l.plain(" ");
+            try l.plain(said);
+            try l.plain(" ");
+        }
+        try l.padTo(l.cols);
         try w.writeAll("┘");
     }
 
@@ -135,6 +146,7 @@ pub const Frame = struct {
 pub const too_small_text = "terminal too small";
 pub const more_above = "↑ more";
 pub const more_below = "↓ more";
+pub const more_both = "↑↓ more";
 const help_too_small = [_][]const u8{"Help needs a wider window"};
 
 pub const min_rows = 3;

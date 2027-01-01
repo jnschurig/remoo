@@ -8,6 +8,7 @@ const common = @import("../ui/common.zig");
 const keytable = @import("../ui/keytable.zig");
 const leader = @import("../ui/leader.zig");
 const ListCursor = @import("../ui/ListCursor.zig");
+const localtime = @import("../saves/localtime.zig");
 const panel = @import("../ui/panel.zig");
 const statusline = @import("../ui/statusline.zig");
 const Messages = @import("Messages.zig");
@@ -20,8 +21,10 @@ const folded_rows = 5;
 const copy_start = "\x1b]52;c;";
 const copy_end = "\x1b\\";
 const none_text = "No messages yet";
+const no_matches_text = "no matches";
+const title = "─ Messages ";
 
-const Action = enum { down, up, page_down, page_up, first, last, fold, raw, copy_line, copy_block, command, help, close, back, ctrl_c };
+const Action = enum { down, up, page_down, page_up, first, last, fold, raw, copy_line, copy_block, search, command, help, close, back, ctrl_c, type, backspace, clear, accept };
 
 const Keys = keytable.KeyTable(Action);
 
@@ -36,9 +39,23 @@ const list_keys = [_]Keys.Binding{
     .{ .keys = &.{.{ .char = 'r' }}, .label = "the answer as text or raw JSON", .action = .raw },
     .{ .keys = &.{.{ .char = 'y' }}, .label = "copy the line", .action = .copy_line },
     .{ .keys = &.{.{ .char = 'Y' }}, .label = "copy the block", .action = .copy_block },
+    .{ .keys = &.{.{ .char = '/' }}, .label = "search", .action = .search },
     .{ .keys = &.{.{ .char = ':' }}, .label = "command", .action = .command },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
-    .{ .keys = &.{ .leader, .{ .named = .escape } }, .label = "close", .action = .close },
+    .{ .keys = &.{.{ .named = .escape }}, .label = "clear the filter / close", .action = .back },
+    .{ .keys = &.{.leader}, .label = "close", .action = .close },
+};
+
+const search_keys = [_]Keys.Binding{
+    .{ .keys = &.{.printable}, .label = "type (Space separates terms)", .action = .type },
+    .{ .keys = &.{.{ .named = .backspace }}, .label = "delete a character", .action = .backspace },
+    .{ .keys = &.{.{ .ctrl = 'u' }}, .label = "clear", .action = .clear },
+    .{ .keys = &.{.{ .named = .enter }}, .label = "keep the filter", .action = .accept },
+    .{ .keys = &.{.{ .named = .escape }}, .label = "clear the filter", .action = .back },
+    .{ .keys = &.{.{ .named = .down }}, .label = "down", .action = .down },
+    .{ .keys = &.{.{ .named = .up }}, .label = "up", .action = .up },
+    .{ .keys = &.{.{ .named = .page_down }}, .label = "page down", .action = .page_down },
+    .{ .keys = &.{.{ .named = .page_up }}, .label = "page up", .action = .page_up },
 };
 
 const common_keys = [_]Keys.Binding{
@@ -57,6 +74,7 @@ const help_keys = [_]Keys.Binding{
 
 const help_sections = [_]Keys.HelpSection{
     .{ .title = "Messages", .bindings = &(list_keys ++ common_keys) },
+    .{ .title = "Search (/)", .bindings = &search_keys },
     .{ .title = "Help (?)", .bindings = &help_keys },
 };
 
@@ -68,6 +86,18 @@ pub const Did = struct {
 };
 
 const bracket_cols = 2;
+const clock_cols = 1 + @typeInfo(localtime.ClockBuf).array.len;
+const min_cols_with_clock = 36;
+
+fn clockCols(cols: usize) usize {
+    return if (cols < min_cols_with_clock) 0 else clock_cols;
+}
+
+const CountBuf = [16]u8;
+
+fn countText(buf: *CountBuf, times: u32) []const u8 {
+    return std.mem.print(buf, "  ×{d}", .{times}) catch unreachable;
+}
 
 const Part = enum {
     head,
@@ -85,6 +115,7 @@ const Row = struct {
     start: usize,
     end: usize = 0,
     hidden: usize = 0,
+    counted: bool = false,
 };
 
 const Spot = struct {
@@ -117,6 +148,9 @@ dirty: bool = false,
 rows: std.ArrayList(Row) = .empty,
 arranged: ?Arranged = null,
 target: ?Target = null,
+filter: std.ArrayList(u8) = .empty,
+searching: bool = false,
+before_search: Target = .newest,
 clip: []u8 = &.{},
 cursor: ListCursor = .{},
 help: bool = false,
@@ -130,6 +164,7 @@ pub fn init(gpa: Allocator, lead: leader.Key, frame: panel.Frame) View {
 
 pub fn deinit(v: *View) void {
     v.rows.deinit(v.gpa);
+    v.filter.deinit(v.gpa);
     v.gpa.free(v.clip);
     v.* = undefined;
 }
@@ -138,6 +173,8 @@ pub fn open(v: *View, m: *Messages, at: ?Messages.Id) void {
     if (!v.is_open) log.info("messages opened", .{});
     v.is_open = true;
     v.help = false;
+    v.searching = false;
+    v.filter.clearRetainingCapacity();
     v.dirty = true;
     v.target = if (at) |id| .{ .answer = id } else .newest;
     if (at) |id| m.fold(id, false);
@@ -171,7 +208,7 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
         v.close();
         return .{ .closed = true, .handoff = e };
     }
-    if (leader.matches(v.lead, e)) {
+    if (leader.matches(v.lead, e) and !(v.searching and leader.printable(v.lead))) {
         if (e.kind != .press) return .{};
         v.close();
         return .{ .closed = true };
@@ -180,7 +217,7 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
         v.helpKey(e);
         return .{};
     }
-    const a = Keys.actionFor(&list_keys, e) orelse return .{};
+    const a = (if (v.searching) Keys.actionFor(&search_keys, e) else Keys.actionFor(&list_keys, e)) orelse return .{};
     if (e.kind == .repeat and !repeats(a)) return .{};
     try v.arrange(m);
     const page: isize = @intCast(v.cursor.rows);
@@ -196,17 +233,35 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
         .raw => v.switchRaw(m),
         .copy_line => return .{ .said = if (try v.copy(m, .line)) "Line copied" else null },
         .copy_block => return .{ .said = if (try v.copy(m, .block)) "Block copied" else null },
+        .search => search: {
+            v.searching = true;
+            v.before_search = v.here();
+            break :search true;
+        },
+        .type => try v.typeChar(e.produced().?),
+        .backspace => v.cutFilter(text.lastCodePointStart(v.filter.items)),
+        .clear => v.cutFilter(0),
+        .accept => accept: {
+            v.searching = false;
+            break :accept true;
+        },
         .command => return .{ .command = true },
         .help => help: {
             v.help = true;
             v.help_scroll = 0;
             break :help true;
         },
-        .close => {
-            v.close();
-            return .{ .closed = true };
+        .back => back: {
+            if (!v.searching and v.filter.items.len == 0) {
+                v.close();
+                return .{ .closed = true };
+            }
+            v.target = if (v.searching) v.before_search else v.here();
+            v.searching = false;
+            v.filter.clearRetainingCapacity();
+            break :back true;
         },
-        .back, .ctrl_c => unreachable,
+        .close, .ctrl_c => unreachable,
     };
     if (moved) v.dirty = true;
     return .{};
@@ -214,9 +269,37 @@ pub fn handle(v: *View, m: *Messages, in: keys.Input) Allocator.Error!Did {
 
 fn repeats(a: Action) bool {
     return switch (a) {
-        .down, .up, .page_down, .page_up => true,
+        .down, .up, .page_down, .page_up, .type, .backspace => true,
         else => false,
     };
+}
+
+fn here(v: *const View) Target {
+    return if (v.selected()) |r| .{ .spot = .of(r) } else .newest;
+}
+
+fn typeChar(v: *View, c: u21) Allocator.Error!bool {
+    var buf: [4]u8 = undefined;
+    const n = std.unicode.utf8Encode(c, &buf) catch return false;
+    try v.filter.appendSlice(v.gpa, buf[0..n]);
+    v.refilter();
+    return true;
+}
+
+fn cutFilter(v: *View, keep: usize) bool {
+    if (keep == v.filter.items.len) return false;
+    v.filter.shrinkRetainingCapacity(keep);
+    v.refilter();
+    return true;
+}
+
+fn refilter(v: *View) void {
+    v.target = if (v.selected() == null) v.before_search else v.here();
+}
+
+fn shows(v: *const View, e: *const Messages.Entry) bool {
+    const c = &(e.command orelse return text.matches(v.filter.items, e.head));
+    return text.matchesIn(v.filter.items, &.{ e.head, c.text, e.answer() });
 }
 
 fn helpKey(v: *View, e: keys.Event) void {
@@ -296,6 +379,10 @@ fn geom(v: *const View) panel.Geom {
     return f.geom();
 }
 
+fn listRows(v: *const View, g: panel.Geom) u32 {
+    return g.bodyRows() -| @intFromBool(v.searching);
+}
+
 fn arrange(v: *View, m: *const Messages) Allocator.Error!void {
     const g = v.geom();
     const now: Arranged = .{ .version = m.version, .last_id = m.last_id, .cols = g.inner() };
@@ -304,13 +391,13 @@ fn arrange(v: *View, m: *const Messages) Allocator.Error!void {
         const above = v.cursor.sel - v.cursor.scroll;
         v.arranged = null;
         v.rows.clearRetainingCapacity();
-        for (m.entries.items) |*e| try v.addEntry(e, now.cols);
+        for (m.entries.items) |*e| if (v.shows(e)) try v.addEntry(e, now.cols);
         v.arranged = now;
         v.target = null;
         v.cursor.sel = v.find(target);
         v.cursor.scroll = if (target == .answer) v.cursor.sel else v.cursor.sel -| above;
     }
-    v.cursor.setRows(g.bodyRows(), v.rows.items.len);
+    v.cursor.setRows(v.listRows(g), v.rows.items.len);
 }
 
 fn stay(v: *const View, m: *const Messages) Target {
@@ -335,6 +422,7 @@ fn find(v: *const View, target: Target) usize {
 
 fn addEntry(v: *View, e: *const Messages.Entry, cols: usize) Allocator.Error!void {
     try v.wrap(e.id, .head, e.head, 0, cols);
+    if (e.times > 1) try v.addCount(e, cols);
     const c = &(e.command orelse return);
     const answer = e.answer();
     if (answer.len == 0) return;
@@ -352,8 +440,21 @@ fn addEntry(v: *View, e: *const Messages.Entry, cols: usize) Allocator.Error!voi
     try v.rows.append(v.gpa, .{ .id = e.id, .part = .more, .start = first_hidden.start, .hidden = n - folded_rows });
 }
 
+fn addCount(v: *View, e: *const Messages.Entry, cols: usize) Allocator.Error!void {
+    var buf: CountBuf = undefined;
+    const last = &v.rows.items[v.rows.items.len - 1];
+    const used = text.escapedWidth(e.head[last.start..last.end], .{}) + text.width(countText(&buf, e.times));
+    if (used <= roomFor(.head, cols)) {
+        last.counted = true;
+    } else try v.rows.append(v.gpa, .{ .id = e.id, .part = .head, .start = e.head.len, .end = e.head.len, .counted = true });
+}
+
+fn roomFor(part: Part, cols: usize) usize {
+    return @max(cols -| (clockCols(cols) + part.column()), 1);
+}
+
 fn wrap(v: *View, id: Messages.Id, part: Part, line: []const u8, start: usize, cols: usize) Allocator.Error!void {
-    const room = @max(cols -| part.column(), 1);
+    const room = roomFor(part, cols);
     var at: usize = 0;
     while (true) {
         const n = text.wrapFit(line[at..], room);
@@ -368,54 +469,95 @@ pub fn draw(v: *View, w: *Writer, m: *const Messages) (Allocator.Error || Writer
     try v.arrange(m);
     if (try v.frame.drawTooSmall(w)) return;
     const g = v.frame.geom();
-    var header = try v.frame.beginHeader(w);
-    try header.plain("─ Messages ");
-    try v.frame.endHeader(&header);
-    for (0..g.bodyRows()) |r| {
+    const above = v.cursor.scroll > 0;
+    const below = v.cursor.scroll + v.listRows(g) < v.rows.items.len;
+    try v.drawHeader(w, if (above and below and !g.framed)
+        panel.more_both
+    else if (above)
+        panel.more_above
+    else if (below and !g.framed)
+        panel.more_below
+    else
+        "");
+    const clock = clockCols(g.inner());
+    for (0..v.listRows(g)) |r| {
         var l: panel.Line = try .body(w, g, g.firstRow() + @as(u32, @intCast(r)));
         const i = v.cursor.scroll + r;
         if (i < v.rows.items.len) {
             if (i == v.cursor.sel) try w.writeAll(sgr.reverse);
-            try v.drawBracket(&l, i);
-            try v.drawRow(&l, m.get(v.rows.items[i].id).?, v.rows.items[i]);
+            const e = m.get(v.rows.items[i].id).?;
+            if (clock > 0 and v.rows.items[i].part == .head and v.rows.items[i].start == 0) try drawClock(&l, e.at);
+            try v.drawBracket(&l, i, clock);
+            try v.drawRow(&l, e, v.rows.items[i], clock);
         } else if (i == 0) {
-            try l.padTo(bracket_cols + 1);
-            try l.plain(none_text);
+            try l.padTo(clock + bracket_cols + 1);
+            try l.plain(if (v.filter.items.len > 0) no_matches_text else none_text);
         }
         try l.end();
     }
-    try v.frame.drawBottom(w);
+    if (v.searching) try panel.drawPrompt(w, g, g.firstRow() + g.bodyRows() - 1, "/", v.filter.items, null);
+    try v.frame.drawBottomWith(w, if (below) panel.more_below else "");
     var said: []const []const u8 = if (v.notice) |*n| @as(*const [1][]const u8, n) else &.{};
     if (v.help) {
         const all = panel.helpText(&help_sections, v.lead, &v.help_buf, &v.help_lines);
         const overflow = try panel.drawScrolled(w, all, v.frame.boxArea(), v, v.frame.basic_color);
         if (overflow.len > 0) said = overflow;
     }
-    try v.frame.drawStatus(w, .{ .mode = .messages, .leader = v.lead, .message = said }, v.game);
+    try v.frame.drawStatus(w, .{ .mode = if (v.searching) .search else .messages, .leader = v.lead, .message = said }, v.game);
 }
 
-fn drawBracket(v: *const View, l: *panel.Line, i: usize) Writer.Error!void {
+fn drawHeader(v: *const View, w: *Writer, more: []const u8) Writer.Error!void {
+    var l = try v.frame.beginHeader(w);
+    try l.plain(title);
+    const kept: []const u8 = if (v.searching) "" else v.filter.items;
+    const more_cells = if (more.len > 0) text.width(more) + 2 else 0;
+    const room = l.cols -| (text.width(title) + more_cells + 1);
+    const kept_cells = if (kept.len > 0) @min(text.escapedWidth(kept, .{}) + 3, room) else 0;
+    try l.padTo(l.cols -| (kept_cells + more_cells + 1));
+    if (kept_cells > 3) {
+        try l.plain(" /");
+        try l.escaped(kept, kept_cells - 3, false);
+        try l.plain(" ");
+    }
+    if (more.len > 0) {
+        try l.plain(" ");
+        try l.plain(more);
+        try l.plain(" ");
+    }
+    try v.frame.endHeader(&l);
+}
+
+fn drawClock(l: *panel.Line, at: i96) Writer.Error!void {
+    var buf: localtime.ClockBuf = undefined;
+    const unix_s = std.math.lossyCast(i64, @divFloor(at, std.time.ns_per_s));
+    try l.padTo(1);
+    try l.w.writeAll(sgr.dim);
+    try l.plain(localtime.clock(&buf, unix_s));
+    try l.w.writeAll(sgr.no_dim);
+}
+
+fn drawBracket(v: *const View, l: *panel.Line, i: usize, clock: usize) Writer.Error!void {
     const all = v.rows.items;
     const id = all[i].id;
     const starts = i == 0 or all[i - 1].id != id;
     const ends = i + 1 == all.len or all[i + 1].id != id;
     if (starts and ends) return;
     const faint = v.selected().?.id != id;
-    try l.padTo(bracket_cols - 1);
+    try l.padTo(clock + bracket_cols - 1);
     if (faint) try l.w.writeAll(sgr.dim);
     try l.plain(if (starts) "┌" else if (ends) "└" else "│");
     if (faint) try l.w.writeAll(sgr.no_dim);
 }
 
-fn drawRow(v: *const View, l: *panel.Line, e: *const Messages.Entry, r: Row) Writer.Error!void {
+fn drawRow(v: *const View, l: *panel.Line, e: *const Messages.Entry, r: Row, clock: usize) Writer.Error!void {
     const has_icon = r.start == 0 and r.part == if (e.command == null) Part.head else Part.answer;
     if (has_icon) if (e.level()) |level| {
-        try l.padTo(r.part.column() - 2);
+        try l.padTo(clock + r.part.column() - 2);
         if (!v.frame.basic_color) try l.w.writeAll(color(level));
         try l.plain(icon(level, v.frame.icons));
         if (!v.frame.basic_color) try l.w.writeAll(sgr.default_fg);
     };
-    try l.padTo(r.part.column());
+    try l.padTo(clock + r.part.column());
     const faint = r.part == .more or r.part == .answer and e.command.?.running;
     if (faint) try l.w.writeAll(sgr.dim);
     switch (r.part) {
@@ -427,6 +569,12 @@ fn drawRow(v: *const View, l: *panel.Line, e: *const Messages.Entry, r: Row) Wri
         },
     }
     if (faint) try l.w.writeAll(sgr.no_dim);
+    if (r.counted) {
+        var buf: CountBuf = undefined;
+        try l.w.writeAll(sgr.dim);
+        try l.plain(countText(&buf, e.times));
+        try l.w.writeAll(sgr.no_dim);
+    }
 }
 
 fn color(level: common.Level) []const u8 {
@@ -515,7 +663,8 @@ const Harness = struct {
 
     fn body(h: *Harness, r: usize) []const u8 {
         const g = h.v.frame.geom();
-        const line = h.screen.span(&h.line_buf, g.firstRow() + @as(u32, @intCast(r)), g.col() + bracket_cols, g.inner() - bracket_cols);
+        const left: u32 = @intCast(clockCols(g.inner()) + bracket_cols);
+        const line = h.screen.span(&h.line_buf, g.firstRow() + @as(u32, @intCast(r)), g.col() + left, g.inner() - left);
         return std.mem.trimEnd(u8, line, " ");
     }
 
@@ -525,7 +674,7 @@ const Harness = struct {
         var r: u32 = 0;
         while (it.nextCodepoint()) |cp| : (r += 1) {
             errdefer std.debug.print("row {d}\n", .{r});
-            const cell = h.screen.at(g.firstRow() + r, g.col() + bracket_cols - 1);
+            const cell = h.screen.at(g.firstRow() + r, g.col() + @as(u32, @intCast(clockCols(g.inner()))) + bracket_cols - 1);
             try testing.expectEqual(cp, cell.cp);
             if (cp != ' ') try testing.expectEqual(std.mem.findScalar(usize, bright, r) == null, cell.dim);
         }
@@ -765,4 +914,208 @@ test "help, closing, and a status line that says paused only for a paused game" 
     try h.open(null);
     const did = try h.key(.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } });
     try testing.expect(did.closed and did.handoff.?.isCtrlC());
+}
+
+fn expectClock(h: *Harness, r: usize, at_s: ?i64) !void {
+    const g = h.v.frame.geom();
+    var buf: localtime.ClockBuf = undefined;
+    var line_buf: [64]u8 = undefined;
+    const got = h.screen.span(&line_buf, g.firstRow() + @as(u32, @intCast(r)), g.col() + 1, clock_cols - 1);
+    try testing.expectEqualStrings(if (at_s) |t| localtime.clock(&buf, t) else "     ", got);
+    if (at_s != null) try testing.expect(h.screen.at(g.firstRow() + @as(u32, @intCast(r)), g.col() + 1).dim);
+}
+
+test "each message and command shows when it happened, in the order they came, also past midnight" {
+    var h: Harness = .init(80, 24);
+    defer h.deinit();
+    var clock: @import("../time.zig").FakeClock = .{};
+    h.m.clock = clock.clock();
+    const start = 1_800_000_000;
+    const day = 24 * 60 * 60;
+    const times = [_]i64{ start, start + day - 60, start + day + 60, start - 3600 };
+    for (times, 0..) |t, i| {
+        clock.t = @as(i96, t) * std.time.ns_per_s;
+        try h.m.say(.news, "message {d}", .{i});
+    }
+    clock.t = @as(i96, start) * std.time.ns_per_s;
+    _ = try h.answer("pause", .{ .ok = true, .text = "paused" });
+    try h.open(null);
+    try h.expectBody(&.{ " i message 0", " i message 1", " i message 2", " i message 3", "   :pause", "     paused" });
+    for (times, 0..) |t, i| try expectClock(&h, i, t);
+    try expectClock(&h, 4, start);
+    try expectClock(&h, 5, null);
+}
+
+test "a wrapped line goes on under its text, and a narrow window has no times" {
+    var h: Harness = .init(60, 24);
+    defer h.deinit();
+    try h.m.say(.news, "a message that is much too long to fit into one line of the box", .{});
+    try h.open(null);
+    try h.expectBody(&.{ " i a message that is much too long", "   to fit into one line of the box", "" });
+    try expectClock(&h, 0, 0);
+    try expectClock(&h, 1, null);
+    try h.resize(42, 24);
+    const g = h.v.frame.geom();
+    try testing.expect(g.inner() < min_cols_with_clock);
+    try testing.expectEqual('i', h.screen.at(g.firstRow(), g.col() + bracket_cols + 1).cp);
+}
+
+test "a repeated message shows how often it came, and copying leaves the count and the time out" {
+    var h: Harness = .init(60, 24);
+    defer h.deinit();
+    for (0..5) |_| try h.m.say(.warning, "Can't save", .{});
+    try h.open(null);
+    try h.expectBody(&.{ " ! Can't save  ×5", "" });
+    for ([_]u8{ 'y', 'Y' }) |c| try h.expectCopied(c, "Can't save");
+    try h.m.say(.warning, "Can't save", .{});
+    try h.render();
+    try h.expectBody(&.{ " ! Can't save  ×6", "" });
+
+    const g = h.v.frame.geom();
+    const full: [64]u8 = @splat('x');
+    const fits = full[0..roomFor(.head, g.inner())];
+    for (0..2) |_| try h.m.say(.news, "{s}", .{fits});
+    try h.render();
+    try testing.expectEqualStrings("     ×2", h.body(2));
+    try testing.expectEqual(2, h.v.cursor.sel);
+    try h.expectCopied('y', fits);
+}
+
+fn topRow(h: *Harness) []const u8 {
+    return h.screen.line(&h.line_buf, h.v.frame.geom().outer.row);
+}
+
+fn bottomRow(h: *Harness) []const u8 {
+    const g = h.v.frame.geom();
+    return h.screen.line(&h.line_buf, g.outer.row + g.outer.rows - 1);
+}
+
+test "the frame says when there is more above or below" {
+    var h: Harness = .init(80, 24);
+    defer h.deinit();
+    try h.m.say(.news, "first", .{});
+    try h.open(null);
+    try testing.expect(std.mem.find(u8, topRow(&h), "more") == null and std.mem.find(u8, bottomRow(&h), "more") == null);
+    for (0..60) |i| try h.m.say(.news, "news {d}", .{i});
+    try h.render();
+    try testing.expect(std.mem.find(u8, topRow(&h), "─ " ++ panel.more_above ++ " ─┐") != null);
+    try testing.expect(std.mem.find(u8, bottomRow(&h), "more") == null);
+    _ = try h.key(.named(.page_up));
+    _ = try h.key(.named(.page_up));
+    try testing.expect(std.mem.find(u8, topRow(&h), panel.more_above) != null);
+    try testing.expect(std.mem.find(u8, bottomRow(&h), "─ " ++ panel.more_below ++ " ─┘") != null);
+    _ = try h.key(.char('g'));
+    try testing.expect(std.mem.find(u8, topRow(&h), "more") == null);
+    try testing.expect(std.mem.find(u8, bottomRow(&h), panel.more_below) != null);
+
+    try h.resize(24, 8);
+    try testing.expect(!h.v.frame.geom().framed);
+    try testing.expect(std.mem.find(u8, h.screen.line(&h.line_buf, 1), " " ++ panel.more_below ++ " ─") != null);
+    for (0..10) |_| _ = try h.key(.char('j'));
+    try testing.expect(std.mem.find(u8, h.screen.line(&h.line_buf, 1), " " ++ panel.more_both ++ " ─") != null);
+    _ = try h.key(.char('G'));
+    try testing.expect(std.mem.find(u8, h.screen.line(&h.line_buf, 1), " " ++ panel.more_above ++ " ─") != null);
+}
+
+fn search(h: *Harness, typed: []const u8) !void {
+    _ = try h.key(.char('/'));
+    for (typed) |c| _ = try h.key(.char(c));
+}
+
+test "a search shows whole messages and whole commands, and messages that come meanwhile" {
+    var h: Harness = .init(80, 24);
+    defer h.deinit();
+    try h.m.say(.news, "Saved slot 3", .{});
+    _ = try h.answer("info", .{ .ok = true, .text = "id 7\nslots 2\nspeed 1", .session = "bot" });
+    try h.m.say(.news, "Reset", .{});
+    _ = try h.answer("pause", .{ .ok = true, .text = "paused" });
+    try h.open(null);
+    try search(&h, "SLOT");
+    try testing.expect(std.mem.startsWith(u8, h.status(), " SEARCH "));
+    const found = [_][]const u8{ " i Saved slot 3", "   :info  · bot", "     id 7", "     slots 2", "     speed 1", "" };
+    try h.expectBody(&found);
+    const g = h.v.frame.geom();
+    try testing.expect(std.mem.find(u8, h.screen.line(&h.line_buf, g.firstRow() + g.bodyRows() - 1), "│/SLOT ") != null);
+
+    try h.m.say(.news, "Saved mario", .{});
+    try h.m.say(.news, "Loaded slot 1", .{});
+    try h.render();
+    try h.expectBody(&(found[0..5].* ++ .{ " i Loaded slot 1", "" }));
+
+    for (" bot") |c| _ = try h.key(.char(c));
+    try h.expectBody(&(found[1..5].* ++ .{""}));
+    _ = try h.key(.char('z'));
+    try h.expectBody(&.{ " " ++ no_matches_text, "" });
+    _ = try h.key(.named(.backspace));
+    try h.expectBody(&(found[1..5].* ++ .{""}));
+    _ = try h.key(.{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true } });
+    try testing.expect(h.v.searching);
+    try testing.expectEqualStrings(" i Saved slot 3", h.body(0));
+    try testing.expectEqualStrings(" i Reset", h.body(5));
+}
+
+test "Enter keeps the filter, Esc clears it and keeps the selection, and Esc again closes" {
+    var h: Harness = .init(80, 24);
+    defer h.deinit();
+    for (0..60) |i| {
+        try h.m.say(.news, "news {d}", .{i});
+        if (i % 20 == 0) try h.m.say(.news, "Saved slot {d}", .{i});
+    }
+    try h.open(null);
+    try search(&h, "saved");
+    _ = try h.key(.named(.enter));
+    try testing.expect(!h.v.searching);
+    try h.expectBody(&.{ " i Saved slot 0", " i Saved slot 20", " i Saved slot 40", "" });
+    try testing.expect(std.mem.find(u8, topRow(&h), " /saved ─┐") != null);
+    try h.m.say(.news, "other", .{});
+    try h.m.say(.news, "Saved slot 9", .{});
+    try h.render();
+    try testing.expectEqualStrings(" i Saved slot 9", h.body(3));
+
+    _ = try h.key(.char('k'));
+    _ = try h.key(.char('k'));
+    const at = h.v.selected().?.id;
+    try testing.expect(!(try h.key(.named(.escape))).closed);
+    try testing.expectEqual(at, h.v.selected().?.id);
+    try testing.expectEqual(65, h.v.rows.items.len);
+    try testing.expectEqualStrings(" i Saved slot 20", h.body(h.v.cursor.sel - h.v.cursor.scroll));
+    try testing.expect((try h.key(.named(.escape))).closed);
+
+    try h.open(null);
+    _ = try h.key(.char('g'));
+    const before = h.v.selected().?.id;
+    try search(&h, "40");
+    try testing.expect(h.v.selected().?.id != before);
+    try testing.expect(!(try h.key(.named(.escape))).closed);
+    try testing.expectEqual(before, h.v.selected().?.id);
+
+    try search(&h, "saved");
+    try h.open(null);
+    try testing.expectEqual(65, h.v.rows.items.len);
+}
+
+test "a printable leader is typed in a search, and another one closes the view" {
+    var h: Harness = .init(80, 24);
+    defer h.deinit();
+    try h.m.say(.news, "Saved slot 3", .{});
+    try h.open(null);
+    try search(&h, "slot saved");
+    try testing.expectEqualStrings("slot saved", h.v.filter.items);
+    try testing.expectEqualStrings(" i Saved slot 3", h.body(0));
+    h.v.lead = .{ .ctrl = 'g' };
+    try testing.expect((try h.key(leader.event(h.v.lead))).closed);
+}
+
+test "a search in any window size, down to none" {
+    var h: Harness = .init(80, 24);
+    defer h.deinit();
+    for (0..30) |i| try h.m.say(.news, "news {d}", .{i});
+    try h.open(null);
+    try search(&h, "a filter that is longer than most windows are wide");
+    for ([_][2]u32{ .{ 46, 10 }, .{ 24, 8 }, .{ 20, 3 }, .{ 6, 4 }, .{ 1, 3 }, .{ 0, 0 } }) |size| {
+        try h.resize(size[0], size[1]);
+        _ = try h.key(.named(.enter));
+        _ = try h.key(.char('/'));
+        _ = try h.key(.named(.page_up));
+    }
 }

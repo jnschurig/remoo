@@ -276,9 +276,15 @@ pub fn escaped(s: []const u8) Escaped {
 }
 
 pub fn matches(query: []const u8, name: []const u8) bool {
+    return matchesIn(query, &.{name});
+}
+
+pub fn matchesIn(query: []const u8, parts: []const []const u8) bool {
     var terms = std.mem.tokenizeAny(u8, query, " \t");
     while (terms.next()) |t| {
-        if (std.ascii.findIgnoreCase(name, t) == null) return false;
+        for (parts) |p| {
+            if (std.ascii.findIgnoreCase(p, t) != null) break;
+        } else return false;
     }
     return true;
 }
@@ -501,6 +507,8 @@ test "search terms" {
     try testing.expect(matches("usa .sfc", name));
     try testing.expect(!matches("mario zelda", name));
     try testing.expect(!matches("mariow", name));
+    try testing.expect(matchesIn("zelda MARIO", &.{ name, "Zelda" }));
+    try testing.expect(!matchesIn("zelda metroid", &.{ name, "Zelda" }));
 }
 
 test "lastCodePointStart steps back over a whole UTF-8 sequence" {
