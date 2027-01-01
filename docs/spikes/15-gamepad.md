@@ -26,7 +26,7 @@ These two targets ran the spike, without a gamepad. The other four were only bui
 
 ## Found later, while building item 15
 
-- **Real targets:** the tests run SDL with virtual gamepads on Linux and Windows (x86_64 and aarch64) and on macOS x86_64 in CI ([run](https://github.com/jnschurig/remoo/actions/runs/53020709467)), and on macOS aarch64 locally. CI's macOS aarch64 runner wasn't available.
+- **Real targets:** the tests run SDL with virtual gamepads on all six targets in CI ([run](https://github.com/jnschurig/remoo/actions/runs/53091460852)).
 - **Real gamepads, macOS only:** a DualSense over USB, a DualShock 4 over Bluetooth, and an Xbox One S gamepad over both work, and macOS asks for no permission. It takes the Guide button for itself, so no function is bound to it by default.
 - **Wired Xbox One gamepads on macOS** sent nothing until SDL's GIP driver was turned off. macOS cuts their reports to 18 bytes, which that driver discards as too short; SDL's Xbox One driver accepts them.
 - **SDL's Linux driver can't be turned off,** unlike the others. In tests, remoo ignores every gamepad there that isn't virtual.
