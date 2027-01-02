@@ -887,8 +887,8 @@ const global_example = "{ pad = { mode = \"r3\", pause = \"l3\" } }";
 const function_list = term_text.joinList(@typeInfo(map.Function).@"enum".field_names, " or ");
 const input_list = blk: {
     var names: []const []const u8 = &.{};
-    for (std.enums.values(gamepad.Input)) |i| names = names ++ &[_][]const u8{i.configName()};
-    break :blk term_text.joinList(names, " or ");
+    for (gamepad.positions) |i| names = names ++ &[_][]const u8{i.configName()};
+    break :blk term_text.joinList(names ++ &[_][]const u8{ "j01 to j32", "axis1- to axis8+", "hat1-up to hat4-left" }, " or ");
 };
 
 fn applyGlobal(ctx: *Ctx, v: Value) Fail!void {
@@ -1672,6 +1672,8 @@ test "controls: every error, with its key path" {
         .{ "{ gb = { {}, { pad = { x = 'south' } } } }", "controls.gb[2].pad.x: gb has no x button; it has up, down, left, right, a, b, start or select" },
         .{ "{ snes = { { pad = { a = 'sotuh' } } } }", "controls.snes[1].pad.a: unknown gamepad input \"sotuh\" (did you mean \"south\"?)" },
         .{ "{ snes = { { pad = { a = 'a' } } } }", "controls.snes[1].pad.a: expected a gamepad input (" ++ input_list ++ "), got \"a\"" },
+        .{ "{ snes = { { pad = { a = 'j3' } } } }", "controls.snes[1].pad.a: unknown gamepad input \"j3\" (did you mean \"j03\"?)" },
+        .{ "{ snes = { { pad = { a = 'j03', b = 'j03' } } } }", "controls.snes[1].pad.b: \"j03\" is also on controls.snes[1].pad.a; an input presses one button of a controller" },
         .{ "{ snes = { { pad = { a = 1 } } } }", "controls.snes[1].pad.a: expected a gamepad input (" ++ input_list ++ "), got 1" },
         .{ "{ snes = { {}, { pad = { a = 'east', b = 'East' } } } }", "controls.snes[2].pad.b: \"east\" is also on controls.snes[2].pad.a; an input presses one button of a controller" },
         .{ "{ global = 'r3' }", "controls.global: expected a table such as " ++ global_example ++ ", got \"r3\"" },

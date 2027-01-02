@@ -7,6 +7,17 @@ typedef struct {
    Sint16 axes[SDL_GAMEPAD_AXIS_COUNT];
 } remoo_sdl_state;
 
+#define MAX_BUTTONS 32
+#define MAX_AXES 8
+#define MAX_HATS 4
+
+typedef struct {
+   Uint32 buttons;
+   Sint16 axes[MAX_AXES];
+   Sint16 rest[MAX_AXES];
+   Uint8 hats[MAX_HATS];
+} remoo_sdl_joystick_state;
+
 typedef struct {
    Uint8 type;
    Uint8 driver;
@@ -82,6 +93,19 @@ void remoo_sdl_read(SDL_Gamepad *gamepad, remoo_sdl_state *state)
       state->axes[i] = SDL_GetGamepadAxis(gamepad, (SDL_GamepadAxis)i);
 }
 
+void remoo_sdl_read_joystick(SDL_Joystick *joystick, remoo_sdl_joystick_state *state)
+{
+   SDL_zerop(state);
+   for (int i = 0; i < SDL_min(SDL_GetNumJoystickButtons(joystick), MAX_BUTTONS); i++)
+      if (SDL_GetJoystickButton(joystick, i))
+         state->buttons |= 1U << i;
+   for (int i = 0; i < SDL_min(SDL_GetNumJoystickAxes(joystick), MAX_AXES); i++)
+      if (SDL_GetJoystickAxisInitialState(joystick, i, &state->rest[i]))
+         state->axes[i] = SDL_GetJoystickAxis(joystick, i);
+   for (int i = 0; i < SDL_min(SDL_GetNumJoystickHats(joystick), MAX_HATS); i++)
+      state->hats[i] = SDL_GetJoystickHat(joystick, i);
+}
+
 static Uint8 *number_of(remoo_sdl_description *to, const SDL_GamepadBinding *binding)
 {
    if (binding->output_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
@@ -130,5 +154,19 @@ SDL_JoystickID remoo_sdl_attach_virtual(const char *name, Uint16 vendor, Uint16 
    desc.product_id = product;
    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+   return SDL_AttachVirtualJoystick(&desc);
+}
+
+SDL_JoystickID remoo_sdl_attach_virtual_joystick(const char *name, Uint16 vendor, Uint16 product, Uint16 buttons)
+{
+   SDL_VirtualJoystickDesc desc;
+   SDL_INIT_INTERFACE(&desc);
+   desc.type = SDL_JOYSTICK_TYPE_UNKNOWN;
+   desc.name = name;
+   desc.vendor_id = vendor;
+   desc.product_id = product;
+   desc.nbuttons = buttons;
+   desc.naxes = MAX_AXES;
+   desc.nhats = MAX_HATS;
    return SDL_AttachVirtualJoystick(&desc);
 }

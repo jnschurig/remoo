@@ -10,11 +10,16 @@ const VirtualPad = @This();
 
 virtual: sdl.Virtual,
 
+const joystick_buttons = 40;
 const pushed = std.math.maxInt(i16);
 const pulled_back = std.math.minInt(i16);
 
 pub fn connect(identity: sdl.Virtual.Identity) sdl.Error!VirtualPad {
     return .{ .virtual = try .attach(identity) };
+}
+
+pub fn connectJoystick(identity: sdl.Virtual.Identity) sdl.Error!VirtualPad {
+    return .{ .virtual = try .attachJoystick(identity, joystick_buttons) };
 }
 
 pub fn disconnect(p: VirtualPad) sdl.Error!void {
@@ -23,6 +28,7 @@ pub fn disconnect(p: VirtualPad) sdl.Error!void {
 
 pub fn set(p: VirtualPad, input: Input, down: bool) sdl.Error!void {
     const v = p.virtual;
+    if (input.isNumbered()) return p.setNumbered(input, down);
     switch (input) {
         .l2 => try v.setAxis(.left_trigger, if (down) pushed else pulled_back),
         .r2 => try v.setAxis(.right_trigger, if (down) pushed else pulled_back),
@@ -36,6 +42,20 @@ pub fn set(p: VirtualPad, input: Input, down: bool) sdl.Error!void {
         .rstick_right => try v.setAxis(.right_x, if (down) pushed else 0),
         else => try v.setButton(inputs.toButton(input).?, down),
     }
+}
+
+fn setNumbered(p: VirtualPad, input: Input, down: bool) sdl.Error!void {
+    const v = p.virtual;
+    for (0..inputs.max_buttons) |n| if (input == inputs.numberedButton(n)) return v.setNumberedButton(n, down);
+    for (0..inputs.max_axes) |n| for (std.enums.values(inputs.AxisEnd)) |end| {
+        if (input != inputs.numberedAxis(n, end)) continue;
+        const end_value: i16 = if (end == .positive) pushed else pulled_back;
+        return v.setNumberedAxis(n, if (down) end_value else 0);
+    };
+    for (0..inputs.max_hats) |n| for (std.enums.values(inputs.HatDirection)) |d| {
+        if (input == inputs.numberedHat(n, d)) return v.setHat(n, if (down) @as(u8, 1) << @backingInt(d) else 0);
+    };
+    unreachable;
 }
 
 pub const Fifo = struct {
@@ -79,12 +99,12 @@ pub const Fifo = struct {
 
     fn run(f: *Fifo, line: []const u8) !void {
         var words = std.mem.tokenizeScalar(u8, line, ' ');
-        const Verb = enum { connect, disconnect, press, release };
+        const Verb = enum { connect, joystick, disconnect, press, release };
         const verb = std.meta.stringToEnum(Verb, words.next() orelse return) orelse return error.UnknownVerb;
         const number = try std.fmt.parseUnsigned(u16, words.next() orelse return error.NoGamepad, 10);
         if (number < 1 or number > max_pads) return error.NoSuchGamepad;
         const slot = &f.pads[number - 1];
-        if (verb == .connect) {
+        if (verb == .connect or verb == .joystick) {
             if (slot.* != null) return error.AlreadyConnected;
             var name_buf: [64]u8 = undefined;
             const rest = std.mem.trim(u8, words.rest(), " ");
@@ -92,12 +112,13 @@ pub const Fifo = struct {
                 try std.mem.printSentinel(&name_buf, "{s}", .{rest}, 0)
             else
                 try std.mem.printSentinel(&name_buf, "Test Pad {d}", .{number}, 0);
-            slot.* = try .connect(.{ .name = name, .vendor = vendor, .product = number });
+            const identity: sdl.Virtual.Identity = .{ .name = name, .vendor = vendor, .product = number };
+            slot.* = if (verb == .connect) try .connect(identity) else try .connectJoystick(identity);
             return;
         }
         const pad = slot.* orelse return error.NotConnected;
         switch (verb) {
-            .connect => unreachable,
+            .connect, .joystick => unreachable,
             .disconnect => {
                 slot.* = null;
                 try pad.disconnect();
@@ -112,6 +133,7 @@ pub const Fifo = struct {
 
 const testing = std.testing;
 const Analog = @import("Analog.zig");
+const Numbered = @import("Numbered.zig");
 
 fn everyInput() !void {
     try sdl.start(.virtual_only);
@@ -121,7 +143,7 @@ fn everyInput() !void {
     const gamepad: sdl.Gamepad = try .open(pad.virtual.id);
     defer gamepad.close();
     var analog: Analog = .{};
-    for (std.enums.values(Input)) |i| {
+    for (inputs.positions) |i| {
         try pad.set(i, true);
         sdl.poll();
         const down = gamepad.read();
@@ -135,4 +157,26 @@ fn everyInput() !void {
 
 test "every input of a virtual gamepad can be pressed and released" {
     try sdl.for_tests.onAnotherThread(everyInput);
+}
+
+fn everyNumberedInput() !void {
+    try sdl.start(.virtual_only);
+    defer sdl.stop();
+    const pad: VirtualPad = try .connectJoystick(.{});
+    sdl.poll();
+    const joystick: sdl.Joystick = try .open(pad.virtual.id);
+    defer joystick.close();
+    var numbered: Numbered = .{};
+    for (inputs.numbered) |i| {
+        try pad.set(i, true);
+        sdl.poll();
+        try testing.expectEqual(inputs.Set.initOne(i), numbered.update(joystick.read(), 50));
+        try pad.set(i, false);
+        sdl.poll();
+        try testing.expectEqual(0, numbered.update(joystick.read(), 50).count());
+    }
+}
+
+test "every numbered input of a virtual joystick can be pressed and released" {
+    try sdl.for_tests.onAnotherThread(everyNumberedInput);
 }

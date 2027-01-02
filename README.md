@@ -229,6 +229,8 @@ Until 2027 every controller started with built-in gamepad buttons. Ones saved in
 
 **Unknown gamepads.** remoo knows the gamepads in SDL's built-in list. To add others, put a `gamecontrollerdb.txt` in SDL's format, such as the [community's](https://github.com/mdqinc/SDL_GameControllerDB), beside `config.lua`. It is read at the start, and the log names bad lines.
 
+Any other gamepad or joystick works too, but remoo doesn't know where its buttons are, so they have numbers: `j01` to `j32`, `axis1-` and `axis1+` to `axis8+` for sticks, and `hat1-up`, `hat1-right`, `hat1-down` and `hat1-left` to `hat4-left` for d-pads. It gets a controller number when one of its buttons is first pressed, since some other devices also report themselves as joysticks. Numbers fit one model only: another one may number its buttons differently, and so may another operating system.
+
 **Limits.**
 - **SSH:** a gamepad must be connected to the machine remoo runs on, not to the one you sit at. One paired with an iPad doesn't reach remoo either.
 - **Linux:** you need permission to read `/dev/input/event*`, which a desktop login normally gives for gamepads. The log names a gamepad that can't be read.

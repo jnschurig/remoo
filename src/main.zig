@@ -387,6 +387,7 @@ test {
     _ = @import("gamepad/input.zig");
     _ = @import("gamepad/labels.zig");
     _ = @import("gamepad/Analog.zig");
+    _ = @import("gamepad/Numbered.zig");
     _ = @import("gamepad/Ports.zig");
     _ = @import("gamepad/Reader.zig");
     _ = @import("gamepad/VirtualPad.zig");

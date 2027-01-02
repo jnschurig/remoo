@@ -1,18 +1,21 @@
 const std = @import("std");
 const Labels = @import("labels.zig").Labels;
+const input = @import("input.zig");
 
 const log = std.log.scoped(.gamepad);
 
 const Handle = opaque {};
-const Joystick = opaque {};
+const JoystickHandle = opaque {};
 
 const LogFn = *const fn (priority: c_int, message: [*:0]const u8) callconv(.c) void;
 
 extern fn remoo_sdl_start(log_fn: LogFn, hardware: bool) callconv(.c) bool;
 extern fn remoo_sdl_poll() callconv(.c) void;
 extern fn remoo_sdl_read(gamepad: *Handle, state: *State) callconv(.c) void;
+extern fn remoo_sdl_read_joystick(joystick: *JoystickHandle, state: *Joystick.State) callconv(.c) void;
 extern fn remoo_sdl_describe(gamepad: *Handle, description: *Description) callconv(.c) void;
 extern fn remoo_sdl_attach_virtual(name: [*:0]const u8, vendor: u16, product: u16) callconv(.c) u32;
+extern fn remoo_sdl_attach_virtual_joystick(name: [*:0]const u8, vendor: u16, product: u16, buttons: u16) callconv(.c) u32;
 
 extern fn SDL_Quit() callconv(.c) void;
 extern fn SDL_GetError() callconv(.c) [*:0]const u8;
@@ -21,10 +24,12 @@ extern fn SDL_LockJoysticks() callconv(.c) void;
 extern fn SDL_UnlockJoysticks() callconv(.c) void;
 extern fn SDL_DelayNS(ns: u64) callconv(.c) void;
 extern fn SDL_free(memory: ?*anyopaque) callconv(.c) void;
-extern fn SDL_GetGamepads(count: *c_int) callconv(.c) ?[*]u32;
+extern fn SDL_GetJoysticks(count: *c_int) callconv(.c) ?[*]u32;
+extern fn SDL_IsGamepad(id: u32) callconv(.c) bool;
 extern fn SDL_OpenGamepad(id: u32) callconv(.c) ?*Handle;
 extern fn SDL_CloseGamepad(gamepad: *Handle) callconv(.c) void;
 extern fn SDL_GetGamepadNameForID(id: u32) callconv(.c) ?[*:0]const u8;
+extern fn SDL_GetJoystickNameForID(id: u32) callconv(.c) ?[*:0]const u8;
 extern fn SDL_GetGamepadName(gamepad: *Handle) callconv(.c) ?[*:0]const u8;
 extern fn SDL_GetGamepadSerial(gamepad: *Handle) callconv(.c) ?[*:0]const u8;
 extern fn SDL_GetGamepadVendor(gamepad: *Handle) callconv(.c) u16;
@@ -32,12 +37,19 @@ extern fn SDL_GetGamepadProduct(gamepad: *Handle) callconv(.c) u16;
 extern fn SDL_AddGamepadMapping(mapping: [*:0]const u8) callconv(.c) c_int;
 extern fn SDL_SetGamepadMapping(id: u32, mapping: [*:0]const u8) callconv(.c) bool;
 extern fn SDL_IsJoystickVirtual(id: u32) callconv(.c) bool;
-extern fn SDL_GetGamepadJoystick(gamepad: *Handle) callconv(.c) ?*Joystick;
-extern fn SDL_GetJoystickName(joystick: *Joystick) callconv(.c) ?[*:0]const u8;
-extern fn SDL_OpenJoystick(id: u32) callconv(.c) ?*Joystick;
-extern fn SDL_CloseJoystick(joystick: *Joystick) callconv(.c) void;
-extern fn SDL_SetJoystickVirtualButton(joystick: *Joystick, button: c_int, down: bool) callconv(.c) bool;
-extern fn SDL_SetJoystickVirtualAxis(joystick: *Joystick, axis: c_int, value: i16) callconv(.c) bool;
+extern fn SDL_GetGamepadJoystick(gamepad: *Handle) callconv(.c) ?*JoystickHandle;
+extern fn SDL_GetJoystickName(joystick: *JoystickHandle) callconv(.c) ?[*:0]const u8;
+extern fn SDL_OpenJoystick(id: u32) callconv(.c) ?*JoystickHandle;
+extern fn SDL_CloseJoystick(joystick: *JoystickHandle) callconv(.c) void;
+extern fn SDL_GetJoystickSerial(joystick: *JoystickHandle) callconv(.c) ?[*:0]const u8;
+extern fn SDL_GetJoystickVendor(joystick: *JoystickHandle) callconv(.c) u16;
+extern fn SDL_GetJoystickProduct(joystick: *JoystickHandle) callconv(.c) u16;
+extern fn SDL_GetNumJoystickButtons(joystick: *JoystickHandle) callconv(.c) c_int;
+extern fn SDL_GetNumJoystickAxes(joystick: *JoystickHandle) callconv(.c) c_int;
+extern fn SDL_GetNumJoystickHats(joystick: *JoystickHandle) callconv(.c) c_int;
+extern fn SDL_SetJoystickVirtualButton(joystick: *JoystickHandle, button: c_int, down: bool) callconv(.c) bool;
+extern fn SDL_SetJoystickVirtualAxis(joystick: *JoystickHandle, axis: c_int, value: i16) callconv(.c) bool;
+extern fn SDL_SetJoystickVirtualHat(joystick: *JoystickHandle, hat: c_int, value: u8) callconv(.c) bool;
 extern fn SDL_DetachVirtualJoystick(id: u32) callconv(.c) bool;
 
 pub const Error = error{Sdl};
@@ -177,22 +189,34 @@ pub fn poll() void {
     remoo_sdl_poll();
 }
 
-pub fn list(buffer: []Id) []Id {
+pub const Found = struct {
+    id: Id,
+    kind: Kind,
+
+    pub const Kind = enum { gamepad, joystick };
+
+    pub fn name(f: Found) []const u8 {
+        const given = switch (f.kind) {
+            .gamepad => SDL_GetGamepadNameForID(@backingInt(f.id)),
+            .joystick => SDL_GetJoystickNameForID(@backingInt(f.id)),
+        };
+        return std.mem.span(given orelse return @tagName(f.kind));
+    }
+};
+
+pub fn list(buffer: []Found) []Found {
     var count: c_int = 0;
-    const ids = SDL_GetGamepads(&count) orelse return buffer[0..0];
+    const ids = SDL_GetJoysticks(&count) orelse return buffer[0..0];
     defer SDL_free(ids);
     var kept: usize = 0;
-    for (ids[0..@intCast(count)]) |id| {
+    for ([_]Found.Kind{ .gamepad, .joystick }) |kind| for (ids[0..@intCast(count)]) |id| {
         if (kept == buffer.len) break;
+        if (SDL_IsGamepad(id) != (kind == .gamepad)) continue;
         if (hardware == .virtual_only and !SDL_IsJoystickVirtual(id)) continue;
-        buffer[kept] = @fromBackingInt(id);
+        buffer[kept] = .{ .id = @fromBackingInt(id), .kind = kind };
         kept += 1;
-    }
+    };
     return buffer[0..kept];
-}
-
-pub fn nameOf(id: Id) []const u8 {
-    return std.mem.span(SDL_GetGamepadNameForID(@backingInt(id)) orelse return "gamepad");
 }
 
 pub fn addMapping(line: [:0]const u8) Error!void {
@@ -244,9 +268,82 @@ pub const Gamepad = struct {
     }
 };
 
+pub const Joystick = struct {
+    handle: *JoystickHandle,
+
+    pub const State = extern struct {
+        buttons: u32 = 0,
+        axes: [input.max_axes]i16 = @splat(0),
+        rest: [input.max_axes]i16 = @splat(0),
+        hats: [input.max_hats]u8 = @splat(0),
+    };
+
+    pub const Counts = struct { buttons: usize, axes: usize, hats: usize };
+
+    pub fn open(id: Id) Error!Joystick {
+        return .{ .handle = SDL_OpenJoystick(@backingInt(id)) orelse return error.Sdl };
+    }
+
+    pub fn close(joystick: Joystick) void {
+        SDL_CloseJoystick(joystick.handle);
+    }
+
+    pub fn name(joystick: Joystick) []const u8 {
+        return std.mem.span(SDL_GetJoystickName(joystick.handle) orelse return "joystick");
+    }
+
+    pub fn serial(joystick: Joystick) ?[]const u8 {
+        return std.mem.span(SDL_GetJoystickSerial(joystick.handle) orelse return null);
+    }
+
+    pub fn vendor(joystick: Joystick) u16 {
+        return SDL_GetJoystickVendor(joystick.handle);
+    }
+
+    pub fn product(joystick: Joystick) u16 {
+        return SDL_GetJoystickProduct(joystick.handle);
+    }
+
+    pub fn labels(_: Joystick) Labels {
+        return .positions;
+    }
+
+    pub fn counts(joystick: Joystick) Counts {
+        return .{
+            .buttons = @intCast(@max(0, SDL_GetNumJoystickButtons(joystick.handle))),
+            .axes = @intCast(@max(0, SDL_GetNumJoystickAxes(joystick.handle))),
+            .hats = @intCast(@max(0, SDL_GetNumJoystickHats(joystick.handle))),
+        };
+    }
+
+    pub fn read(joystick: Joystick) Joystick.State {
+        var state: Joystick.State = .{};
+        remoo_sdl_read_joystick(joystick.handle, &state);
+        return state;
+    }
+};
+
+pub const Device = union(Found.Kind) {
+    gamepad: Gamepad,
+    joystick: Joystick,
+
+    pub fn open(found: Found) Error!Device {
+        return switch (found.kind) {
+            .gamepad => .{ .gamepad = try .open(found.id) },
+            .joystick => .{ .joystick = try .open(found.id) },
+        };
+    }
+
+    pub fn close(device: Device) void {
+        switch (device) {
+            inline else => |d| d.close(),
+        }
+    }
+};
+
 pub const Virtual = struct {
     id: Id,
-    joystick: *Joystick,
+    joystick: *JoystickHandle,
 
     pub const Identity = struct {
         name: [:0]const u8 = "Virtual Gamepad",
@@ -255,7 +352,18 @@ pub const Virtual = struct {
     };
 
     pub fn attach(identity: Identity) Error!Virtual {
-        const id = remoo_sdl_attach_virtual(identity.name, identity.vendor, identity.product);
+        return .opened(remoo_sdl_attach_virtual(identity.name, identity.vendor, identity.product));
+    }
+
+    pub fn attachJoystick(identity: Identity, buttons: u16) Error!Virtual {
+        const virtual: Virtual = try .opened(remoo_sdl_attach_virtual_joystick(identity.name, identity.vendor, identity.product, buttons));
+        errdefer virtual.detach() catch {};
+        for (0..input.max_axes) |axis| try virtual.setNumberedAxis(axis, 0);
+        poll();
+        return virtual;
+    }
+
+    fn opened(id: u32) Error!Virtual {
         if (id == 0) return error.Sdl;
         errdefer _ = SDL_DetachVirtualJoystick(id);
         return .{ .id = @fromBackingInt(id), .joystick = SDL_OpenJoystick(id) orelse return error.Sdl };
@@ -267,11 +375,23 @@ pub const Virtual = struct {
     }
 
     pub fn setButton(virtual: Virtual, button: Button, down: bool) Error!void {
-        if (!SDL_SetJoystickVirtualButton(virtual.joystick, @backingInt(button), down)) return error.Sdl;
+        try virtual.setNumberedButton(@backingInt(button), down);
     }
 
     pub fn setAxis(virtual: Virtual, axis: Axis, value: i16) Error!void {
-        if (!SDL_SetJoystickVirtualAxis(virtual.joystick, @backingInt(axis), value)) return error.Sdl;
+        try virtual.setNumberedAxis(@backingInt(axis), value);
+    }
+
+    pub fn setNumberedButton(virtual: Virtual, button: usize, down: bool) Error!void {
+        if (!SDL_SetJoystickVirtualButton(virtual.joystick, @intCast(button), down)) return error.Sdl;
+    }
+
+    pub fn setNumberedAxis(virtual: Virtual, axis: usize, value: i16) Error!void {
+        if (!SDL_SetJoystickVirtualAxis(virtual.joystick, @intCast(axis), value)) return error.Sdl;
+    }
+
+    pub fn setHat(virtual: Virtual, hat: usize, value: u8) Error!void {
+        if (!SDL_SetJoystickVirtualHat(virtual.joystick, @intCast(hat), value)) return error.Sdl;
     }
 };
 
@@ -309,13 +429,13 @@ fn virtualGamepadLifecycle() !void {
     try start(.virtual_only);
     defer stop();
 
-    var ids: [8]Id = undefined;
+    var found: [8]Found = undefined;
     poll();
-    try testing.expectEqual(0, list(&ids).len);
+    try testing.expectEqual(0, list(&found).len);
 
     const virtual: Virtual = try .attach(.{ .name = "Test Pad", .vendor = 0x1234, .product = 0x5678 });
     poll();
-    try testing.expectEqualSlices(Id, &.{virtual.id}, list(&ids));
+    try testing.expectEqualSlices(Found, &.{.{ .id = virtual.id, .kind = .gamepad }}, list(&found));
 
     const gamepad: Gamepad = try .open(virtual.id);
     try testing.expectEqualStrings("Test Pad", gamepad.name());
@@ -343,7 +463,7 @@ fn virtualGamepadLifecycle() !void {
     gamepad.close();
     try virtual.detach();
     poll();
-    try testing.expectEqual(0, list(&ids).len);
+    try testing.expectEqual(0, list(&found).len);
 }
 
 test "a virtual gamepad connects, presses and disconnects on a second thread" {
@@ -353,6 +473,41 @@ test "a virtual gamepad connects, presses and disconnects on a second thread" {
 test "SDL starts again after it stopped" {
     try onAnotherThread(virtualGamepadLifecycle);
     try onAnotherThread(virtualGamepadLifecycle);
+}
+
+fn joystickWithoutMapping() !void {
+    try start(.virtual_only);
+    defer stop();
+    const odd: Virtual = try .attachJoystick(.{ .name = "Odd Pad", .vendor = 0x1234, .product = 0x5679 }, 40);
+    const pad: Virtual = try .attach(.{ .name = "Test Pad", .vendor = 0x1234, .product = 0x5678 });
+    poll();
+    var found: [8]Found = undefined;
+    try testing.expectEqualSlices(Found, &.{ .{ .id = pad.id, .kind = .gamepad }, .{ .id = odd.id, .kind = .joystick } }, list(&found));
+    try testing.expectEqualSlices(Found, &.{.{ .id = pad.id, .kind = .gamepad }}, list(found[0..1]));
+    try testing.expectEqualStrings("Odd Pad", (Found{ .id = odd.id, .kind = .joystick }).name());
+
+    const joystick: Joystick = try .open(odd.id);
+    defer joystick.close();
+    try testing.expectEqualStrings("Odd Pad", joystick.name());
+    try testing.expectEqual(0x1234, joystick.vendor());
+    try testing.expectEqual(0x5679, joystick.product());
+    try testing.expectEqual(null, joystick.serial());
+    try testing.expectEqual(Joystick.Counts{ .buttons = 40, .axes = 8, .hats = 4 }, joystick.counts());
+    try testing.expectEqual(Joystick.State{}, joystick.read());
+
+    try odd.setNumberedButton(2, true);
+    try odd.setNumberedButton(35, true);
+    try odd.setNumberedAxis(7, -32768);
+    try odd.setHat(3, 9);
+    poll();
+    var want: Joystick.State = .{ .buttons = 1 << 2 };
+    want.axes[7] = -32768;
+    want.hats[3] = 9;
+    try testing.expectEqual(want, joystick.read());
+}
+
+test "a joystick without a mapping is listed after the gamepads, and read by number" {
+    try onAnotherThread(joystickWithoutMapping);
 }
 
 fn mappings() !void {

@@ -42,7 +42,7 @@ pub const Labels = struct {
 
     pub fn text(l: *const Labels, i: Input, style: Style) []const u8 {
         if (style == .symbols) if (withArrow(i)) |t| return t;
-        if (isDirection(i)) return i.label();
+        if (i.isNumbered() or isDirection(i)) return i.label();
         if (l.model == .unknown) {
             const n = l.numbers.get(i);
             return if (n > 0) number_names[n] else i.label();
@@ -267,6 +267,22 @@ fn withArrow(i: Input) ?[]const u8 {
         .rstick_down => "R-stick ↓",
         .rstick_left => "R-stick ←",
         .rstick_right => "R-stick →",
+        .hat1_up => "Hat 1 ↑",
+        .hat1_right => "Hat 1 →",
+        .hat1_down => "Hat 1 ↓",
+        .hat1_left => "Hat 1 ←",
+        .hat2_up => "Hat 2 ↑",
+        .hat2_right => "Hat 2 →",
+        .hat2_down => "Hat 2 ↓",
+        .hat2_left => "Hat 2 ←",
+        .hat3_up => "Hat 3 ↑",
+        .hat3_right => "Hat 3 →",
+        .hat3_down => "Hat 3 ↓",
+        .hat3_left => "Hat 3 ←",
+        .hat4_up => "Hat 4 ↑",
+        .hat4_right => "Hat 4 →",
+        .hat4_down => "Hat 4 ↓",
+        .hat4_left => "Hat 4 ←",
         else => null,
     };
 }
@@ -300,7 +316,7 @@ pub const for_tests = struct {
             else => .{ .south = .a, .east = .b, .west = .x, .north = .y },
         };
         var l: Labels = .{ .model = model, .face = face };
-        for (std.enums.values(Input), 1..) |i, n| l.numbers.set(i, @intCast(n));
+        for (inputs.positions, 1..) |i, n| l.numbers.set(i, @intCast(n));
         return l;
     }
 };
@@ -355,10 +371,19 @@ test "no model has one label twice, and every label fits its column" {
     for (std.enums.values(Model)) |m| {
         const l = for_tests.sample(m);
         for ([_]Style{ .symbols, .words }) |style| for (std.enums.values(Input), 0..) |a, n| {
+            if (m == .unknown and a.isNumbered()) continue;
             try testing.expect(term_text.width(l.text(a, style)) <= inputs.longest_label);
             try testing.expect(l.text(a, style).len <= inputs.longest_label);
-            for (std.enums.values(Input)[n + 1 ..]) |b| try testing.expect(!std.mem.eql(u8, l.text(a, style), l.text(b, style)));
+            for (std.enums.values(Input)[n + 1 ..]) |b| if (m != .unknown or !b.isNumbered()) try testing.expect(!std.mem.eql(u8, l.text(a, style), l.text(b, style)));
         };
+    }
+}
+
+test "numbered inputs are shown by number on every model" {
+    for (std.enums.values(Model)) |m| {
+        try expectLabels(for_tests.sample(m), .symbols, &.{ .{ .j03, "j03" }, .{ .@"axis1+", "Axis 1+" }, .{ .hat2_left, "Hat 2 ←" } });
+        try expectLabels(for_tests.sample(m), .words, &.{ .{ .j03, "j03" }, .{ .@"axis1-", "Axis 1-" }, .{ .hat2_left, "Hat 2 left" } });
+        for (inputs.numbered) |i| try testing.expectEqual(null, for_tests.sample(m).color(i));
     }
 }
 

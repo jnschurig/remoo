@@ -36,6 +36,19 @@ Most of either is the wait for the next frame.
 | One connected, idle | 2.82 % (2.68 to 2.92) | 107.9 |
 | One in play, 10 presses or releases per s | 3.10 % (2.97 to 3.19) | 110.0 |
 
+### A joystick without a layout
+
+Added on 2027-01-01, same machine: [`cost.py joystick`](15-data/cost.py), four clients at the same time, 3 rounds of 12 s ([`joystick.jsonl`](15-data/joystick.jsonl)). remoo also reads joysticks that SDL has no layout for. Until one of its buttons is pressed, it is polled every 16 ms instead of every 2 ms, since it may be another kind of device.
+
+| | CPU (range of the rounds) | Million instructions per s |
+|---|--:|--:|
+| No gamepad connected | 2.85 % (2.79 to 2.86) | 80.3 |
+| Joystick, not pressed yet | 3.04 % (2.91 to 3.08) | 83.6 |
+| Joystick, pressed once, idle | 3.98 % (3.94 to 4.06) | 105.9 |
+| Gamepad, idle | 4.22 % (4.07 to 4.22) | 107.9 |
+
+An unused one costs about 0.2 % of a core, and one in use about as much as a gamepad. CPU percentages are higher than in the table above for the same number of instructions, so compare them only within one table.
+
 ## Start time
 
 [`cost.py start`](15-data/cost.py), the variants in turn ([`start.jsonl`](15-data/start.jsonl)), medians in ms:

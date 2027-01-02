@@ -3,7 +3,8 @@ const Writer = std.Io.Writer;
 const map = @import("map.zig");
 const keyname = @import("../config/keyname.zig");
 const lua = @import("../config/lua.zig");
-const Input = @import("../gamepad/input.zig").Input;
+const inputs = @import("../gamepad/input.zig");
+const Input = inputs.Input;
 
 pub const name = "controls.lua";
 
@@ -77,8 +78,12 @@ pub fn template(w: *Writer, leader: keyname.Key, mode_key: keyname.Key) Writer.E
         \\--
         \\
     );
-    try writeWrapped(w, Input);
+    try writeWrapped(w, inputs.positions);
     try w.writeAll(
+        \\--
+        \\-- On a gamepad that remoo has no layout for: j01 to j32 for its buttons,
+        \\-- axis1- and axis1+ to axis8+, and hat1-up, -right, -down and -left to
+        \\-- hat4-left. Those numbers fit only that model, on this operating system.
         \\--
         \\-- `global` gives gamepad inputs to remoo's own functions, for every system.
         \\-- They win over game buttons. None is bound until you bind it, such as
@@ -89,7 +94,7 @@ pub fn template(w: *Writer, leader: keyname.Key, mode_key: keyname.Key) Writer.E
         \\--
         \\
     );
-    try writeWrapped(w, map.Function);
+    try writeWrapped(w, std.enums.values(map.Function));
     try w.writeAll(
         \\--
         \\-- Every system's defaults, commented out: uncomment one to start from it.
@@ -104,11 +109,11 @@ pub fn template(w: *Writer, leader: keyname.Key, mode_key: keyname.Key) Writer.E
     try w.writeAll("}\n");
 }
 
-fn writeWrapped(w: *Writer, E: type) Writer.Error!void {
+fn writeWrapped(w: *Writer, all: anytype) Writer.Error!void {
     const width = 76;
     var col: usize = 0;
-    for (std.enums.values(E)) |v| {
-        const n = if (E == Input) v.configName() else @tagName(v);
+    for (all) |v| {
+        const n = if (@TypeOf(v) == Input) v.configName() else @tagName(v);
         if (col + 1 + n.len > width) {
             try w.writeByte('\n');
             col = 0;
@@ -223,7 +228,7 @@ test "template: valid as written (empty), and the built-in defaults uncommented"
     const as_is = try readBack(a, t);
     try testing.expect(as_is.empty());
     try testing.expect(std.mem.find(u8, t, "--   global = { pad = { mode = \"r3\", pause = \"l3\" } },\n") != null);
-    for (std.enums.values(Input)) |i| try testing.expect(std.mem.find(u8, t, i.configName()) != null);
+    for (inputs.positions) |i| try testing.expect(std.mem.find(u8, t, i.configName()) != null);
     for (std.enums.values(map.Function)) |f| try testing.expect(std.mem.find(u8, t, @tagName(f)) != null);
     var all_lines = std.mem.splitScalar(u8, t[0..std.mem.find(u8, t, "\nreturn {\n").?], '\n');
     while (all_lines.next()) |line| try testing.expect(line.len <= 80);
@@ -314,6 +319,24 @@ test "round-trip: gamepad inputs and global, written only for a controller that 
     const none = try render(a, &unbound);
     try testing.expect(std.mem.endsWith(u8, none, "\nreturn {\n  global = { pad = {} },\n}\n"));
     try testing.expect((try readBack(a, none)).global.?.eql(&.{}));
+}
+
+test "round-trip: numbered inputs of a gamepad without a layout" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var saved: map.Saved = .{ .global = .{} };
+    _ = saved.global.?.bind(.pause, .j32);
+    var gb = map.System.gb.defaults();
+    _ = gb.bindPad(.{ .port = 0, .button = .a }, .j03);
+    _ = gb.bindPad(.{ .port = 0, .button = .up }, .@"axis2-");
+    _ = gb.bindPad(.{ .port = 0, .button = .down }, .hat1_down);
+    saved.set(.gb, gb);
+    const got = try render(a, &saved);
+    try testing.expect(std.mem.find(u8, got, "pad = { up = \"axis2-\", down = \"hat1-down\", a = \"j03\" }") != null);
+    const back = try readBack(a, got);
+    try testing.expect(back.global.?.eql(&saved.global.?));
+    try testing.expect(back.get(.gb).?.eql(&gb));
 }
 
 test "a controls.lua without gamepad buttons is written back unchanged, and has none" {

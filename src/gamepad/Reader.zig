@@ -4,6 +4,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Analog = @import("Analog.zig");
 const Events = @import("../play/Events.zig");
+const Numbered = @import("Numbered.zig");
 const Ports = @import("Ports.zig");
 const VirtualPad = @import("VirtualPad.zig");
 const Warnings = @import("Warnings.zig");
@@ -20,6 +21,7 @@ const Reader = @This();
 job: *Job,
 
 const fast_poll: Io.Duration = .fromMilliseconds(2);
+const unused_poll: Io.Duration = .fromMilliseconds(16);
 const slow_poll: Io.Duration = .fromMilliseconds(250);
 const settle_time: Io.Duration = .fromMilliseconds(250);
 const devices_check_ns = std.time.ns_per_s;
@@ -54,10 +56,10 @@ pub const Options = struct {
     stop_within: Io.Duration = .fromMilliseconds(250),
     startFn: *const fn (sdl.Hardware) sdl.Error!void = sdl.start,
     reopen: Io.Duration = reopen_time,
-    openFn: OpenFn = sdl.Gamepad.open,
+    openFn: OpenFn = sdl.Device.open,
 };
 
-const OpenFn = *const fn (sdl.Id) sdl.Error!sdl.Gamepad;
+const OpenFn = *const fn (sdl.Found) sdl.Error!sdl.Device;
 
 pub const Event = union(enum) {
     connected: struct { pad: sdl.Id, identity: Ports.Identity },
@@ -264,10 +266,12 @@ const Job = struct {
                 devices_at = t + devices_check_ns;
             }
             if (ran_line or paused or job.stopping.load(.acquire)) continue;
-            if (active and pads.anyOpen()) {
+            const use = if (active) pads.use() else .none;
+            if (use == .playing) {
                 sdl.delay(fast_poll);
             } else {
-                job.nudge.waitTimeout(job.io, .{ .duration = .{ .raw = slow_poll, .clock = .awake } }) catch {};
+                const pause = if (use == .unused) unused_poll else slow_poll;
+                job.nudge.waitTimeout(job.io, .{ .duration = .{ .raw = pause, .clock = .awake } }) catch {};
             }
         }
     }
@@ -306,36 +310,51 @@ const Pads = struct {
         for (&p.slots) |*slot| if (slot.*) |*pad| pad.close();
     }
 
-    fn anyOpen(p: *const Pads) bool {
-        for (&p.slots) |*slot| if (slot.*) |*pad| if (pad.gamepad != null) return true;
-        return false;
+    const Use = enum { none, unused, playing };
+
+    fn use(p: *const Pads) Use {
+        var most: Use = .none;
+        for (&p.slots) |*slot| if (slot.*) |*pad| {
+            if (pad.device == null) continue;
+            if (pad.in_use) return .playing;
+            most = .unused;
+        };
+        return most;
     }
 
     fn refresh(p: *Pads, t: i96) void {
-        var buf: [max_pads]sdl.Id = undefined;
-        const ids = sdl.list(&buf);
+        var buf: [max_pads]sdl.Found = undefined;
+        const all = sdl.list(&buf);
         for (&p.slots) |*slot| if (slot.*) |*pad| {
-            if (std.mem.findScalar(sdl.Id, ids, pad.id) == null) {
+            if (!isIn(all, pad.found.id)) {
                 pad.disconnected();
-            } else if (pad.gamepad == null and !pad.gone and t >= pad.reopen_at) {
-                p.open(pad, t) catch log.debug("still cannot open a gamepad: {s}", .{sdl.lastError()});
+            } else if (pad.device == null and !pad.gone and t >= pad.reopen_at) {
+                p.open(pad, t) catch log.debug("still cannot open a {t}: {s}", .{ pad.found.kind, sdl.lastError() });
             }
         };
-        for (ids) |id| {
-            if (p.has(id)) continue;
+        for (all) |found| {
+            if (p.has(found.id)) continue;
             const slot = p.freeSlot() orelse return;
-            slot.* = .{ .id = id };
-            p.open(&slot.*.?, t) catch p.warnings.add("Can't use {f}: {s}", .{ text.escaped(sdl.nameOf(id)), sdl.lastError() });
+            slot.* = .{ .found = found };
+            p.open(&slot.*.?, t) catch switch (found.kind) {
+                .gamepad => p.warnings.add("Can't use {f}: {s}", .{ text.escaped(found.name()), sdl.lastError() }),
+                .joystick => log.info("cannot open the joystick {f}: {s}", .{ text.escaped(found.name()), sdl.lastError() }),
+            };
         }
+    }
+
+    fn isIn(all: []const sdl.Found, id: sdl.Id) bool {
+        for (all) |found| if (found.id == id) return true;
+        return false;
     }
 
     fn open(p: *const Pads, pad: *Pad, t: i96) sdl.Error!void {
         pad.reopen_at = t + p.reopen_ns;
-        pad.opened(try p.openFn(pad.id), t + p.settle_ns);
+        pad.opened(try p.openFn(pad.found), t + p.settle_ns);
     }
 
     fn has(p: *const Pads, id: sdl.Id) bool {
-        for (&p.slots) |*slot| if (slot.*) |*pad| if (pad.id == id) return true;
+        for (&p.slots) |*slot| if (slot.*) |*pad| if (pad.found.id == id) return true;
         return false;
     }
 
@@ -354,7 +373,7 @@ const Pads = struct {
     fn deliver(p: *Pads, queue: *Queue) error{Full}!void {
         for (&p.slots) |*slot| if (slot.*) |*pad| {
             if (!pad.gone) continue;
-            if (pad.told) try queue.push(.{ .disconnected = pad.id });
+            if (pad.told) try queue.push(.{ .disconnected = pad.found.id });
             slot.* = null;
         };
         for (&p.slots) |*slot| if (slot.*) |*pad| try pad.deliver(queue);
@@ -365,72 +384,101 @@ const Pads = struct {
 };
 
 const Pad = struct {
-    id: sdl.Id,
-    gamepad: ?sdl.Gamepad = null,
+    found: sdl.Found,
+    device: ?sdl.Device = null,
     identity: Ports.Identity = .init(.{ .name = "" }),
     settled_at: i96 = 0,
     reopen_at: i96 = 0,
     analog: Analog = .{},
+    numbered: Numbered = .{},
     down: input.Set = .empty,
     held_before: input.Set = .empty,
     delivered: input.Set = .empty,
     fresh: bool = true,
+    in_use: bool = false,
     told: bool = false,
     gone: bool = false,
 
-    fn opened(pad: *Pad, gamepad: sdl.Gamepad, settled_at: i96) void {
-        pad.gamepad = gamepad;
+    fn opened(pad: *Pad, device: sdl.Device, settled_at: i96) void {
+        pad.device = device;
         pad.settled_at = settled_at;
-        pad.identity = .init(.{
-            .name = gamepad.name(),
-            .vendor = gamepad.vendor(),
-            .product = gamepad.product(),
-            .serial = gamepad.serial(),
-            .labels = gamepad.labels(),
-        });
+        pad.identity = switch (device) {
+            inline else => |d| .init(.{
+                .name = d.name(),
+                .vendor = d.vendor(),
+                .product = d.product(),
+                .serial = d.serial(),
+                .labels = d.labels(),
+            }),
+        };
+        switch (device) {
+            .gamepad => pad.use(),
+            .joystick => |j| {
+                log.info("found {f}, which SDL has no layout for; it connects once a button is pressed", .{pad.identity});
+                const n = j.counts();
+                if (n.buttons > input.max_buttons or n.axes > input.max_axes or n.hats > input.max_hats)
+                    log.info("{f} has {d} buttons, {d} axes and {d} hats; those past {d}, {d} and {d} are ignored", .{ pad.identity, n.buttons, n.axes, n.hats, input.max_buttons, input.max_axes, input.max_hats });
+            },
+        }
+    }
+
+    fn use(pad: *Pad) void {
+        pad.in_use = true;
         log.info("connected: {f}", .{pad.identity});
     }
 
     fn close(pad: *Pad) void {
-        if (pad.gamepad) |g| g.close();
-        pad.gamepad = null;
+        if (pad.device) |d| d.close();
+        pad.device = null;
     }
 
     fn disconnected(pad: *Pad) void {
-        if (pad.gamepad != null) log.info("disconnected: {f}", .{pad.identity});
+        if (pad.device != null) log.info("disconnected: {f}", .{pad.identity});
         pad.close();
         pad.gone = true;
     }
 
     fn read(pad: *Pad, t: i96, thresholds: Analog.Thresholds) void {
-        const gamepad = pad.gamepad orelse return;
-        const state = gamepad.read();
-        pad.down = input.fromButtons(state).unionWith(pad.analog.update(state, thresholds));
+        pad.down = switch (pad.device orelse return) {
+            .gamepad => |g| down: {
+                const state = g.read();
+                break :down input.fromButtons(state).unionWith(pad.analog.update(state, thresholds));
+            },
+            .joystick => |j| pad.numbered.update(j.read(), thresholds.stick),
+        };
         const all_count_as_held = pad.fresh or t < pad.settled_at;
         pad.held_before = if (all_count_as_held) pad.down else pad.held_before.intersectWith(pad.down);
         pad.fresh = false;
+        if (!pad.in_use and pad.anyButtonPressed()) pad.use();
+    }
+
+    fn anyButtonPressed(pad: *const Pad) bool {
+        var pressed = pad.down.differenceWith(pad.held_before).iterator();
+        while (pressed.next()) |i| if (input.isNumberedButton(i)) return true;
+        return false;
     }
 
     fn rest(pad: *Pad) void {
         pad.down = .empty;
         pad.analog = .{};
+        pad.numbered = .{};
     }
 
     fn deliver(pad: *Pad, queue: *Queue) error{Full}!void {
-        if (pad.gamepad == null) return;
+        if (pad.device == null or !pad.in_use) return;
         if (!pad.told) {
-            try queue.push(.{ .connected = .{ .pad = pad.id, .identity = pad.identity } });
+            try queue.push(.{ .connected = .{ .pad = pad.found.id, .identity = pad.identity } });
             pad.told = true;
         }
         var released = pad.delivered.differenceWith(pad.down).iterator();
         while (released.next()) |i| {
-            try queue.push(.{ .input = .{ .pad = pad.id, .input = i, .change = .released } });
+            try queue.push(.{ .input = .{ .pad = pad.found.id, .input = i, .change = .released } });
             pad.delivered.remove(i);
         }
         var pressed = pad.down.differenceWith(pad.delivered).iterator();
         while (pressed.next()) |i| {
             const change: Event.Change = if (pad.held_before.contains(i)) .already_held else .pressed;
-            try queue.push(.{ .input = .{ .pad = pad.id, .input = i, .change = change } });
+            try queue.push(.{ .input = .{ .pad = pad.found.id, .input = i, .change = change } });
             pad.delivered.insert(i);
         }
     }
@@ -555,8 +603,8 @@ test "a gamepad that can't be opened at first is tried again" {
     const Busy = struct {
         var refusals: std.atomic.Value(u32) = .init(0);
 
-        fn open(id: sdl.Id) sdl.Error!sdl.Gamepad {
-            if (refusals.load(.acquire) == 0) return .open(id);
+        fn open(found: sdl.Found) sdl.Error!sdl.Device {
+            if (refusals.load(.acquire) == 0) return .open(found);
             _ = refusals.fetchSub(1, .acq_rel);
             return error.Sdl;
         }
@@ -581,6 +629,78 @@ test "inputs count as held while a gamepad settles after it connects" {
     try expectInput(r, .south, .already_held);
     try pad.set(.south, false);
     try expectInput(r, .south, .released);
+}
+
+fn joystickFound(r: Reader) !VirtualPad {
+    const pad: VirtualPad = try .connectJoystick(odd_pad);
+    const later = try connected(r);
+    try later.disconnect();
+    try testing.expectEqual(Event{ .disconnected = later.virtual.id }, try nextEvent(r, "the later gamepad to disconnect"));
+    return pad;
+}
+
+fn joystickConnected(r: Reader, pad: VirtualPad) !void {
+    const e = try nextEvent(r, "the joystick to connect");
+    try testing.expectEqual(pad.virtual.id, e.connected.pad);
+    try testing.expectFmt("Odd Pad (1234:5679)", "{f}", .{e.connected.identity});
+}
+
+const odd_pad: sdl.Virtual.Identity = .{ .name = "Odd Pad", .vendor = 0x1234, .product = 0x5679 };
+
+test "a joystick without a layout connects at its first button, which counts, and then plays by number" {
+    const r = try started(.{ .active = true });
+    defer r.stop();
+    for (0..2) |_| {
+        const pad = try joystickFound(r);
+        try pad.set(.j03, true);
+        try joystickConnected(r, pad);
+        try expectInput(r, .j03, .pressed);
+        try pad.set(.j03, false);
+        try expectInput(r, .j03, .released);
+        for ([_]input.Input{ .@"axis1-", .@"axis2+", .hat1_up, .j32 }) |i| {
+            try pad.set(i, true);
+            try expectInput(r, i, .pressed);
+            try pad.set(i, false);
+            try expectInput(r, i, .released);
+        }
+        try pad.disconnect();
+        try testing.expectEqual(Event{ .disconnected = pad.virtual.id }, try nextEvent(r, "the joystick to disconnect"));
+    }
+}
+
+test "a joystick whose buttons are never pressed is never announced" {
+    const r = try started(.{ .active = true });
+    defer r.stop();
+    const odd = try joystickFound(r);
+    try odd.set(.@"axis1+", true);
+    try odd.set(.hat1_up, true);
+    try odd.virtual.setNumberedButton(input.max_buttons, true);
+    const pad = try connected(r);
+    for (0..3) |_| {
+        try pad.set(.south, true);
+        try expectInput(r, .south, .pressed);
+        try pad.set(.south, false);
+        try expectInput(r, .south, .released);
+    }
+    try odd.disconnect();
+    try pad.disconnect();
+    try testing.expectEqual(Event{ .disconnected = pad.virtual.id }, try nextEvent(r, "the gamepad to disconnect"));
+    try testing.expectEqual(null, r.next());
+}
+
+test "a button held as a joystick is found doesn't announce it; the next press does" {
+    const r = try started(.{});
+    defer r.stop();
+    const pad: VirtualPad = try .connectJoystick(odd_pad);
+    try pad.set(.j01, true);
+    r.setActive(true);
+    const other = try connected(r);
+    try other.set(.south, true);
+    try expectInput(r, .south, .pressed);
+    try pad.set(.j02, true);
+    try joystickConnected(r, pad);
+    try expectInput(r, .j01, .already_held);
+    try expectInput(r, .j02, .pressed);
 }
 
 test "inactive gamepads release their inputs, and those down on the way back count as held" {
@@ -683,12 +803,14 @@ test "a FIFO connects and presses virtual gamepads, one line at a time" {
     defer r.stop();
     const file = try Io.Dir.cwd().openFile(testing.io, path, .{ .mode = .write_only });
     defer file.close(testing.io);
-    try file.writeStreamingAll(testing.io, "connect 2 My Pad\nnonsense\npress 2 lstick-up\nrelease 2 lstick-up\npress 2 a\npress 1 south\ndisconnect 2\n");
+    try file.writeStreamingAll(testing.io, "connect 2 My Pad\nnonsense\npress 2 lstick-up\nrelease 2 lstick-up\npress 2 a\npress 1 south\ndisconnect 2\njoystick 3 Odd Pad\npress 3 j02\n");
     const e = try nextEvent(r, "the gamepad to connect");
     try testing.expectFmt("My Pad (1209:0002)", "{f}", .{e.connected.identity});
     try expectInput(r, .lstick_up, .pressed);
     try expectInput(r, .lstick_up, .released);
     try testing.expectEqual(e.connected.pad, (try nextEvent(r, "the gamepad to disconnect")).disconnected);
+    try testing.expectFmt("Odd Pad (1209:0003)", "{f}", .{(try nextEvent(r, "the joystick to connect")).connected.identity});
+    try expectInput(r, .j02, .pressed);
 }
 
 test "a mapping file is read before the first scan" {

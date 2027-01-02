@@ -238,3 +238,44 @@ test "gamepads: a game button is remapped in the controls screen, plays, and is 
     defer a.deinit();
     try a.r.expectExit(0);
 }
+
+test "gamepads: a joystick without a layout is bound by number, plays, and does so again after a restart" {
+    if (is_windows) return error.SkipZigTest;
+    var in: Instances = try .init();
+    defer in.deinit();
+    defer in.killAll();
+    const pads: TestPads = try .init(&in);
+    defer pads.deinit();
+    try in.tmp.dir.writeFile(testing.io, .{ .sub_path = "config.lua", .data = "return { controls = require 'controls' }\n" });
+    const config = try testing.allocator.printSentinel("{s}/config.lua", .{Io.Dir.path.dirname(in.path).?}, 0);
+    defer testing.allocator.free(config);
+    const args = quiet ++ [_][:0]const u8{ "--config", config };
+    const connect: Do = .{ .pads = &pads, .lines = "joystick 1 Odd Pad\npress 1 j01\nrelease 1 j01\n" };
+    const bind: Do = .{ .pads = &pads, .lines = "press 1 j03\nrelease 1 j03\n" };
+    const play: Do = .{ .pads = &pads, .lines = "press 1 j03\n", .held = HeldButtons.a };
+    const first_press: Do = .{ .pads = &pads, .lines = "joystick 1 Odd Pad\npress 1 j03\n", .held = HeldButtons.a };
+    const release: Do = .{ .pads = &pads, .lines = "release 1 j03\ndisconnect 1\n", .held = 0 };
+    {
+        var a = try attach(&pads, args, &([_]pty.Step{
+            .{ .bytes = "", .log = active, .act = connect.act() },
+            .{ .bytes = Keys.space, .out = "Odd Pad: controller 1" },
+            .{ .bytes = Keys.typed('c'), .out = Attached.menu_shown },
+            .{ .bytes = comptime Keys.typed('j') ++ Keys.typed('j') ++ Keys.typed('j') ++ Keys.typed('j') ++ "\x1b[13u", .log = active },
+            .{ .bytes = "", .out = "for controller 1 A", .act = bind.act() },
+            .{ .bytes = Keys.space, .log = "info(controls): retropad: controller 1 a bound to gamepad j03" },
+            .{ .bytes = "", .log = "controls closed", .act = play.act() },
+            .{ .bytes = "", .act = release.act() },
+            .{ .bytes = "", .out = "Odd Pad disconnected (controller 1)", .act = first_press.act() },
+            .{ .bytes = "", .act = release.act() },
+        } ++ then_quit));
+        defer a.deinit();
+        try a.r.expectExit(0);
+        try in.waitForNone();
+    }
+    var a = try attach(&pads, args, &([_]pty.Step{
+        .{ .bytes = "", .log = active, .act = first_press.act() },
+        .{ .bytes = "", .out = "Odd Pad: controller 1" },
+    } ++ then_quit));
+    defer a.deinit();
+    try a.r.expectExit(0);
+}
