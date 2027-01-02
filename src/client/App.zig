@@ -17,7 +17,8 @@ const map = @import("../controls/map.zig");
 const log_mod = @import("../log.zig");
 const detach = @import("../control/detach.zig");
 const Pacer = @import("../play/Pacer.zig");
-const state = @import("../state.zig");
+const Store = @import("../state/Store.zig");
+const Audio = @import("../state/audio.zig").Audio;
 const command = @import("../control/command.zig");
 const pick = @import("../control/pick.zig");
 const process = @import("../control/process.zig");
@@ -68,7 +69,7 @@ logging: launch.Log,
 dir: ?Io.Dir,
 no_dir: []const u8 = "",
 term: *Terminal,
-store: *state.Store,
+store: *Store,
 diag: *host.Diagnostic,
 clock: time.Clock,
 empty: Empty,
@@ -78,7 +79,7 @@ gamepads: Gamepads = .{},
 roms: ?*Roms = null,
 shown: ?Shown = null,
 next: ?Next = null,
-audio_level: ?state.Audio = null,
+audio_level: ?Audio = null,
 look: scale.Look,
 to_play: ?ToPlay = null,
 next_log: i96,
@@ -175,7 +176,7 @@ pub fn attach(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts:
         var term: Terminal = undefined;
         try term.enter(arena, io, env, terminalOptions(opts, face, "attach"), diag);
         defer term.leave();
-        var store: state.Store = .open(gpa, io, env);
+        var store: Store = .open(gpa, io, env);
         defer closeStore(&store);
         var a: App = undefined;
         try a.init(gpa, io, env, opts, face, logging, .{ .ok = dir.dir }, &term, &store, null, diag);
@@ -204,7 +205,7 @@ pub fn play(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: *
         try term.enter(arena, io, env, terminalOptions(opts, face, "play"), diag);
         defer term.leave();
         try term.armWatchdog(diag);
-        var store: state.Store = .open(gpa, io, env);
+        var store: Store = .open(gpa, io, env);
         defer closeStore(&store);
         var a: App = undefined;
         try a.init(gpa, io, env, opts, face, logging, .{ .ok = dir.dir }, &term, &store, null, diag);
@@ -251,7 +252,7 @@ pub fn remoo(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: 
     defer if (runtime == .ok) runtime.ok.close(io);
     if (runtime == .none) log.err("no runtime directory: {s}", .{runtime.none});
     const cwd = try working.logicalWorkingDir(arena, io, env);
-    var store: state.Store = .open(gpa, io, env);
+    var store: Store = .open(gpa, io, env);
     var store_open = true;
     defer if (store_open) closeStore(&store);
     const last_rom: ?Roms.OpenLast = if (b.open_last) try Roms.openLast(arena, io, store.state.last_rom, b.core.len > 0) else null;
@@ -259,7 +260,7 @@ pub fn remoo(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: 
     const first: ?Roms.StartDir = if (last_rom) |l|
         .{ .path = l.dir, .what = .last_rom }
     else if (store.state.dir) |d|
-        .{ .path = try arena.dupe(u8, d), .what = .saved }
+        .{ .path = try arena.dupe(u8, d.path), .what = .saved }
     else if (roms_dir) |d|
         .{ .path = d, .what = .roms_dir }
     else
@@ -311,7 +312,7 @@ fn shownWithRoms(
     opts: *const cli.Options,
     logging: launch.Log,
     runtime: Runtime,
-    store: *state.Store,
+    store: *Store,
     roms: *Roms,
     last_rom: ?Roms.OpenLast,
     diag: *host.Diagnostic,
@@ -373,7 +374,7 @@ fn init(
     logging: launch.Log,
     runtime: Runtime,
     term: *Terminal,
-    store: *state.Store,
+    store: *Store,
     roms: ?*Roms,
     diag: *host.Diagnostic,
 ) Allocator.Error!void {
@@ -446,7 +447,7 @@ fn terminalOptions(opts: *const cli.Options, face: Face, what: []const u8) Termi
     return .{ .renderer = opts.video_renderer, .renderer_flag = opts.renderer_flag, .icons = opts.status_line.icons, .keyboard = face.keyboard, .what = what };
 }
 
-fn closeStore(store: *state.Store) void {
+fn closeStore(store: *Store) void {
     store.flush();
     store.deinit();
 }

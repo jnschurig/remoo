@@ -439,7 +439,7 @@ test {
     _ = @import("saves/SramPromptView.zig");
     _ = saves_import;
     _ = @import("cores/store.zig");
-    _ = @import("state.zig");
+    _ = @import("state/Store.zig");
     _ = @import("fs/cwd.zig");
     _ = @import("fs/path.zig");
     _ = fs_reason;

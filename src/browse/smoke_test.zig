@@ -2,7 +2,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
 const dirs = @import("../fs/dirs.zig");
-const state = @import("../state.zig");
+const State = @import("../state/State.zig");
+const Store = @import("../state/Store.zig");
 const Reader = @import("../gamepad/Reader.zig");
 const pty = @import("../testing/pty.zig");
 const Instances = @import("../testing/Instances.zig");
@@ -90,17 +91,17 @@ const Tree = struct {
         return true;
     }
 
-    fn saveState(t: *Tree, gpa: std.mem.Allocator, st: state.State) !void {
+    fn saveState(t: *Tree, gpa: std.mem.Allocator, st: State) !void {
         var d = try t.stateDir(gpa);
         defer d.close(testing.io);
-        try state.write(testing.io, gpa, d, st);
+        try Store.write(testing.io, gpa, d, st);
     }
 
-    fn loadState(t: *Tree, gpa: std.mem.Allocator) !state.State {
-        var d = try t.stateDir(gpa);
+    fn loadState(t: *Tree, arena: std.mem.Allocator) !State {
+        var d = try t.stateDir(arena);
         defer d.close(testing.io);
         var warning: ?[]const u8 = null;
-        return state.load(testing.io, gpa, d, &warning);
+        return Store.load(testing.io, arena, d, &warning);
     }
 
     fn run(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {
@@ -184,7 +185,7 @@ test "browser: a saved directory that is gone opens the working directory with a
     defer t.deinit(gpa);
     const gone = try gpa.print("{s}/gone", .{t.root});
     defer gpa.free(gone);
-    try t.saveState(gpa, .{ .dir = gone });
+    try t.saveState(gpa, .{ .dir = .{ .path = gone } });
 
     var r = try t.run(gpa, &.{
         open_browser,
@@ -361,11 +362,12 @@ test "browser: launches, returns with e, resumes with i, switches games, resets;
     try expectContains(log_text, "info(input): reset confirmed");
     try expectContains(log_text, "info(input): quit\n");
 
-    const saved = try t.loadState(gpa);
-    defer state.freeState(gpa, saved);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const saved = try t.loadState(arena.allocator());
     const beta = try gpa.print("{s}/beta", .{t.roms});
     defer gpa.free(beta);
-    try testing.expectEqualStrings(beta, saved.dir orelse return error.NothingSaved);
+    try testing.expectEqualStrings(beta, (saved.dir orelse return error.NothingSaved).path);
     try testing.expectEqualStrings(inner, (saved.last_rom orelse return error.NothingSaved).path);
 
     var again = try t.run(gpa, &.{
@@ -460,9 +462,10 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
     var buf: [1024]u8 = undefined;
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): roms.open_last: launching {s}\n", .{mario}));
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): launched {s} with {s}\n", .{ mario, core }));
-    const saved = try t.loadState(gpa);
-    defer state.freeState(gpa, saved);
-    try testing.expectEqualStrings(t.roms, saved.dir orelse return error.NothingSaved);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const saved = try t.loadState(arena.allocator());
+    try testing.expectEqualStrings(t.roms, (saved.dir orelse return error.NothingSaved).path);
     try testing.expectEqualStrings(core, (saved.last_rom orelse return error.NothingSaved).core);
 
     var again = try t.runWith(gpa, &.{ "--roms.open_last", "true" }, &.{

@@ -7,7 +7,7 @@ const keys = @import("../term/keys.zig");
 const text = @import("../term/text.zig");
 const path = @import("../fs/path.zig");
 const fs_reason = @import("../fs/reason.zig");
-const state = @import("../state.zig");
+const LastRom = @import("../state/last_rom.zig").LastRom;
 const resolve = @import("../cores/resolve.zig");
 const catalog = @import("../cores/catalog.zig");
 const CoreContext = @import("../cores/Context.zig");
@@ -79,7 +79,7 @@ pub const OpenLast = struct {
     notice: []const u8 = "",
 };
 
-pub fn openLast(arena: Allocator, io: Io, saved: ?state.LastRom, core_flag: bool) Allocator.Error!?OpenLast {
+pub fn openLast(arena: Allocator, io: Io, saved: ?LastRom, core_flag: bool) Allocator.Error!?OpenLast {
     const lr = saved orelse {
         log.info("roms.open_last: no ROM played yet", .{});
         return null;
