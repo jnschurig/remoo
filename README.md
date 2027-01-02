@@ -445,7 +445,7 @@ Controller 1 starts with the keys above; the other controllers start without key
 | `l`, → and `h`, ← | The Gamepad column, the Key column (in a system) |
 | `H` `L`, Shift-Tab Tab | The previous, next controller (tabs across the top) |
 | Enter | Bind the selected button: press a key or a gamepad button, and it goes in its own column. Esc cancels |
-| `b` | Bind every button of the controller in turn. Esc skips one and keeps what it has; the last one ends it (not in Global) |
+| `b` | Bind every button of the controller in turn. Esc skips one; the last one ends it (not in Global). A key or gamepad button that belongs to one further down moves without asking, so skipping that one leaves it unbound |
 | Backspace, Delete | Unbind the selected key or gamepad button |
 | `a` | Add a controller, with nothing bound (up to the system's maximum) |
 | `d` | Remove the last controller (asks first when it has bindings; at least one stays) |
