@@ -15,14 +15,20 @@ const os = builtin.os.tag;
 const Store = @This();
 
 const file_name = "state.json";
+const lock_name = "state.lock";
 const legacy_file_name = "browser-state.json";
 const version = 1;
 
 const max_bytes = 64 * 1024;
 
 const audio_delay_ns: i96 = std.time.ns_per_s;
+const retry_ns: i96 = 50 * std.time.ns_per_ms;
+const busy_warning_ns: i96 = 5 * std.time.ns_per_s;
+const flush_poll: Io.Duration = .fromMilliseconds(5);
 
 const not_json = file_name ++ " contains invalid json";
+const not_read = file_name ++ " cannot be read";
+const stays_locked = file_name ++ " stays locked by another remoo";
 pub const not_written = file_name ++ " cannot be written";
 
 io: Io,
@@ -30,9 +36,14 @@ gpa: Allocator,
 dir: ?Io.Dir,
 state: State = .{},
 arenas: std.EnumArray(State.Item, ArenaAllocator),
+changed: Items = .empty,
 save_at: ?i96 = null,
+busy_since: ?i96 = null,
+flush_wait: Io.Duration = .fromSeconds(1),
 save_failed: bool = false,
 warning: ?[]const u8 = null,
+
+const Items = std.EnumSet(State.Item);
 
 pub fn open(gpa: Allocator, io: Io, env: *const std.process.Environ.Map) Store {
     const dir = openDir(gpa, io, env);
@@ -59,6 +70,7 @@ pub fn init(gpa: Allocator, io: Io, dir: ?Io.Dir) Store {
     inline for (comptime std.enums.values(State.Item)) |item| {
         if (@field(loaded, @tagName(item))) |v| s.keep(item, v);
     }
+    s.changed = .empty;
     return s;
 }
 
@@ -78,10 +90,10 @@ pub fn startAudio(s: *const Store, configured: ?u8) Audio {
     return s.state.audio orelse .full;
 }
 
-pub fn launched(s: *Store, dir: ?[]const u8, rom: []const u8, core: []const u8) void {
+pub fn launched(s: *Store, dir: ?[]const u8, rom: []const u8, core: []const u8, now: i96) void {
     if (dir) |d| s.keep(.dir, .{ .path = d });
     s.keep(.last_rom, .{ .path = rom, .core = core });
-    s.save();
+    s.save(now);
 }
 
 fn keep(s: *Store, comptime item: State.Item, v: State.Value(item)) void {
@@ -94,6 +106,7 @@ fn keep(s: *Store, comptime item: State.Item, v: State.Value(item)) void {
     s.arenas.getPtr(item).deinit();
     s.arenas.set(item, arena);
     @field(s.state, @tagName(item)) = own;
+    s.changed.insert(item);
 }
 
 pub fn setAudio(s: *Store, a: Audio, now: i96) void {
@@ -108,24 +121,86 @@ pub fn deadline(s: *const Store) ?i96 {
 
 pub fn tick(s: *Store, now: i96) void {
     const at = s.save_at orelse return;
-    if (now >= at) s.save();
+    if (now >= at) s.save(now);
 }
 
 pub fn flush(s: *Store) void {
-    if (s.save_at != null) s.save();
+    if (s.changed.count() == 0) return;
+    const give_up = Io.Clock.awake.now(s.io).addDuration(s.flush_wait);
+    while (s.trySave() == .busy) {
+        const waited = Io.Clock.awake.now(s.io).nanoseconds >= give_up.nanoseconds;
+        if (!waited) if (s.io.sleep(flush_poll, .awake)) |_| continue else |_| {};
+        log.warn("{s}", .{stays_locked});
+        break;
+    }
+    var lost = s.changed.iterator();
+    while (lost.next()) |item| log.warn("{t} isn't saved", .{item});
+    s.save_at = null;
 }
 
-fn save(s: *Store) void {
-    s.save_at = null;
-    const d = s.dir orelse return;
-    write(s.io, s.gpa, d, s.state) catch |err| {
-        log.warn("cannot save {s}: {t}", .{ file_name, err });
-        if (!s.save_failed) s.warning = not_written;
-        s.save_failed = true;
+fn save(s: *Store, now: i96) void {
+    if (s.trySave() == .settled) {
+        s.save_at = null;
+        s.busy_since = null;
         return;
-    };
-    s.save_failed = false;
+    }
+    const since = s.busy_since orelse now;
+    s.busy_since = since;
+    s.save_at = now + retry_ns;
+    if (now - since >= busy_warning_ns) s.failed(stays_locked);
 }
+
+fn trySave(s: *Store) enum { settled, busy } {
+    const d = s.dir orelse {
+        s.changed = .empty;
+        return .settled;
+    };
+    const lock = Lock.tryAcquire(s.io, d) catch |err| {
+        log.warn("cannot open {s}: {t}", .{ lock_name, err });
+        s.failed(not_written);
+        return .settled;
+    } orelse return .busy;
+    defer lock.release();
+    merge(s.io, s.gpa, d, s.state, s.changed) catch |err| {
+        log.warn("cannot save {s}: {t}", .{ file_name, err });
+        s.failed(not_written);
+        return .settled;
+    };
+    s.changed = .empty;
+    s.save_failed = false;
+    return .settled;
+}
+
+fn failed(s: *Store, why: []const u8) void {
+    if (s.save_failed) return;
+    s.warning = why;
+    s.save_failed = true;
+}
+
+const Lock = struct {
+    io: Io,
+    file: Io.File,
+    held: bool,
+
+    fn tryAcquire(io: Io, dir: Io.Dir) !?Lock {
+        const file = dir.createFile(io, lock_name, .{ .truncate = false }) catch |err| switch (err) {
+            error.FileNotFound => return null,
+            else => return err,
+        };
+        const held = file.tryLock(io, .exclusive) catch |err| {
+            log.info("saving without a lock: {t}", .{err});
+            return .{ .io = io, .file = file, .held = false };
+        };
+        if (held) return .{ .io = io, .file = file, .held = true };
+        file.close(io);
+        return null;
+    }
+
+    fn release(l: Lock) void {
+        if (l.held) l.file.unlock(l.io);
+        l.file.close(l.io);
+    }
+};
 
 fn openDir(gpa: Allocator, io: Io, env: *const std.process.Environ.Map) ?Io.Dir {
     const p = dirs.stateDir(gpa, os, dirs.envFromProcess(env)) catch |err| {
@@ -143,7 +218,7 @@ fn openDir(gpa: Allocator, io: Io, env: *const std.process.Environ.Map) ?Io.Dir 
     };
 }
 
-pub fn load(io: Io, arena: Allocator, dir: Io.Dir, warning: *?[]const u8) State {
+fn load(io: Io, arena: Allocator, dir: Io.Dir, warning: *?[]const u8) State {
     var st = loadFile(io, arena, dir, file_name, warning);
     if (st.dir == null) {
         var only_logged: ?[]const u8 = null;
@@ -154,46 +229,76 @@ pub fn load(io: Io, arena: Allocator, dir: Io.Dir, warning: *?[]const u8) State 
 }
 
 fn loadFile(io: Io, arena: Allocator, dir: Io.Dir, name: []const u8, warning: *?[]const u8) State {
+    const obj = readObject(io, arena, dir, name, warning) catch |err| {
+        log.warn("ignoring {s}: cannot read it: {t}", .{ name, err });
+        warning.* = not_read;
+        return .{};
+    } orelse return .{};
+    return .parse(arena, name, &obj);
+}
+
+fn readObject(io: Io, arena: Allocator, dir: Io.Dir, name: []const u8, warning: *?[]const u8) !?std.json.ObjectMap {
     const bytes = dir.readFileAlloc(io, name, arena, .limited(max_bytes)) catch |err| switch (err) {
-        error.FileNotFound => return .{},
-        else => {
-            log.warn("ignoring {s}: cannot read it: {t}", .{ name, err });
-            warning.* = file_name ++ " cannot be read";
-            return .{};
-        },
+        error.FileNotFound => return null,
+        else => return err,
     };
     const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, bytes, .{}) catch |err| {
+        if (err == error.OutOfMemory) return err;
         log.warn("ignoring {s}: it doesn't parse: {t}", .{ name, err });
         warning.* = not_json;
-        return .{};
+        return null;
     };
     const obj = switch (parsed) {
         .object => |o| o,
         else => {
             log.warn("ignoring {s}: it isn't an object", .{name});
             warning.* = not_json;
-            return .{};
+            return null;
         },
     };
     const v = obj.get("version") orelse .null;
     if (v != .integer or v.integer != version) {
         log.warn("ignoring {s}: unknown version", .{name});
         warning.* = file_name ++ " is from another remoo version";
-        return .{};
+        return null;
     }
-    return .parse(arena, name, &obj);
+    return obj;
 }
 
-pub fn write(io: Io, gpa: Allocator, dir: Io.Dir, st: State) !void {
+fn merge(io: Io, gpa: Allocator, dir: Io.Dir, st: State, changed: Items) !void {
     var arena_state: ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    var obj: std.json.ObjectMap = .empty;
-    try obj.put(arena, "version", .{ .integer = version });
-    inline for (comptime std.enums.values(State.Item)) |item| try st.put(item, arena, &obj);
+    var only_logged: ?[]const u8 = null;
+    const old = try readObject(io, arena, dir, file_name, &only_logged);
+    var obj = old orelse std.json.ObjectMap.empty;
+    if (old == null) try obj.put(arena, "version", .{ .integer = version });
+    const items: Items = if (old == null) .full else changed;
+    inline for (comptime std.enums.values(State.Item)) |item| {
+        if (items.contains(item)) try st.put(item, arena, &obj);
+    }
     const json = try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = obj }, .{ .whitespace = .indent_2 });
     try atomic.writeAtomic(io, dir, file_name, json, .{});
     log.debug("saved {s}", .{file_name});
+}
+
+pub fn saveForTest(gpa: Allocator, env: dirs.Env, st: State) !void {
+    var d = try dirForTest(gpa, env);
+    defer d.close(testing.io);
+    try merge(testing.io, gpa, d, st, .full);
+}
+
+pub fn loadForTest(arena: Allocator, env: dirs.Env) !State {
+    var d = try dirForTest(arena, env);
+    defer d.close(testing.io);
+    var warning: ?[]const u8 = null;
+    return load(testing.io, arena, d, &warning);
+}
+
+fn dirForTest(gpa: Allocator, env: dirs.Env) !Io.Dir {
+    const p = try dirs.stateDir(gpa, os, env);
+    defer gpa.free(p);
+    return Io.Dir.cwd().createDirPathOpen(testing.io, p, .{});
 }
 
 const testing = std.testing;
@@ -241,12 +346,12 @@ inline fn js(comptime s: []const u8) []const u8 {
     };
 }
 
-test "round trip, one file, no temporaries left" {
+test "round trip, one file and its lock, no temporaries left" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
     defer s.deinit();
-    s.launched(abs, abs_rom, abs_core);
+    s.launched(abs, abs_rom, abs_core, 0);
     s.setAudio(.{ .volume_pct = 60, .muted = true }, 0);
     s.flush();
     var st: Loaded = .from(tmp.dir);
@@ -255,7 +360,7 @@ test "round trip, one file, no temporaries left" {
     try expectStr(abs_rom, st.st.last_rom.?.path);
     try expectStr(abs_core, st.st.last_rom.?.core);
     try testing.expectEqual(Audio{ .volume_pct = 60, .muted = true }, st.st.audio.?);
-    try testing.expectEqual(@as(usize, 1), try tmp_mod.countEntries(tmp.dir));
+    try testing.expectEqual(@as(usize, 2), try tmp_mod.countEntries(tmp.dir));
 }
 
 test "play's launch keeps the browser's directory" {
@@ -263,8 +368,8 @@ test "play's launch keeps the browser's directory" {
     defer tmp.cleanup();
     var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
     defer s.deinit();
-    s.launched(abs, abs_rom, abs_core);
-    s.launched(null, abs_core, abs_core);
+    s.launched(abs, abs_rom, abs_core, 0);
+    s.launched(null, abs_core, abs_core, 0);
     var st: Loaded = .from(tmp.dir);
     defer st.arena.deinit();
     try expectStr(abs, st.path());
@@ -308,12 +413,12 @@ test "a state file or directory that can't be used is told once, and so is a sav
     for (0..2) |_| {
         try tmp.dir.deleteFile(testing.io, file_name);
         try tmp.dir.createDir(testing.io, file_name, .default_dir);
-        s.launched(abs, abs_rom, abs_core);
+        s.launched(abs, abs_rom, abs_core, 0);
         try expectStr("state.json cannot be written", s.takeWarning());
-        s.launched(abs, abs_rom, abs_core);
+        s.launched(abs, abs_rom, abs_core, 0);
         try expectStr(null, s.takeWarning());
         try tmp.dir.deleteDir(testing.io, file_name);
-        s.launched(abs, abs_rom, abs_core);
+        s.launched(abs, abs_rom, abs_core, 0);
         try expectStr(null, s.takeWarning());
     }
 
@@ -381,9 +486,9 @@ test "a path that isn't absolute or valid UTF-8 isn't remembered; the rest is" {
     defer tmp.cleanup();
     var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
     defer s.deinit();
-    s.launched(abs, abs_rom, abs_core);
+    s.launched(abs, abs_rom, abs_core, 0);
     const bad = if (os == .windows) "C:\\roms\\\xff" else "/roms/\xff\xfe";
-    s.launched(bad, "relative.sfc", abs_core);
+    s.launched(bad, "relative.sfc", abs_core, 0);
     var st: Loaded = .from(tmp.dir);
     defer st.arena.deinit();
     try expectStr(abs, st.path());
@@ -452,8 +557,143 @@ test "every item comes back after saving and loading" {
     defer tmp.cleanup();
     var full: State = .{};
     inline for (comptime std.enums.values(State.Item)) |item| @field(full, @tagName(item)) = State.Value(item).sample;
-    try write(testing.io, testing.allocator, tmp.dir, full);
+    try merge(testing.io, testing.allocator, tmp.dir, full, .full);
     var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
     defer s.deinit();
     try testing.expectEqualDeep(full, s.state);
+}
+
+fn open2(tmp: *const testing.TmpDir) !Store {
+    return .init(testing.allocator, testing.io, try ownDir(tmp));
+}
+
+fn expectBoth(tmp: *const testing.TmpDir) !void {
+    var st: Loaded = .from(tmp.dir);
+    defer st.arena.deinit();
+    try expectStr(abs_rom, st.st.last_rom.?.path);
+    try testing.expectEqual(Audio{ .volume_pct = 20, .muted = false }, st.st.audio.?);
+}
+
+test "two stores that save different items both keep their change, in either order" {
+    for ([_]bool{ true, false }) |rom_first| {
+        for ([_]?[]const u8{ null, "{\"version\":1,\"audio\":{\"volume_pct\":90,\"muted\":true}}" }) |before| {
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            if (before) |data| try writeFile(tmp.dir, file_name, data);
+            var a = try open2(&tmp);
+            defer a.deinit();
+            var b = try open2(&tmp);
+            defer b.deinit();
+            if (rom_first) a.launched(abs, abs_rom, abs_core, 0);
+            b.setAudio(.{ .volume_pct = 20, .muted = false }, 0);
+            b.flush();
+            if (!rom_first) a.launched(abs, abs_rom, abs_core, 0);
+            try expectBoth(&tmp);
+        }
+    }
+}
+
+test "what this version doesn't know stays in the file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(tmp.dir, file_name, "{\"version\":1,\"later\":{\"a\":[1,2.5,null]},\"audio\":7}");
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var s = try open2(&tmp);
+    defer s.deinit();
+    s.launched(null, abs_rom, abs_core, 0);
+    const bytes = try tmp.dir.readFileAlloc(testing.io, file_name, testing.allocator, .limited(max_bytes));
+    defer testing.allocator.free(bytes);
+    const parsed = try std.json.parseFromSlice(struct {
+        version: u8,
+        later: struct { a: struct { u8, f64, ?u8 } },
+        audio: u8,
+        last_rom: struct { path: []const u8, core: []const u8 },
+    }, testing.allocator, bytes, .{});
+    defer parsed.deinit();
+    try testing.expectEqual(.{ 1, 2.5, null }, parsed.value.later.a);
+    try testing.expectEqual(7, parsed.value.audio);
+    try testing.expectEqualStrings(abs_rom, parsed.value.last_rom.path);
+}
+
+test "a file that is gone or unusable is written anew with every item" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    for ([_]?[]const u8{ null, "not json {", "[]", "{\"version\":2,\"later\":1}" }) |data| {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var s = try open2(&tmp);
+        defer s.deinit();
+        s.launched(abs, abs_rom, abs_core, 0);
+        if (data) |bytes| try writeFile(tmp.dir, file_name, bytes) else try tmp.dir.deleteFile(testing.io, file_name);
+        s.setAudio(.{ .volume_pct = 20, .muted = false }, 0);
+        s.flush();
+        try expectBoth(&tmp);
+    }
+}
+
+test "a file that can't be read isn't replaced, and the change is saved once it can" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var s = try open2(&tmp);
+    defer s.deinit();
+    const big = try testing.allocator.alloc(u8, max_bytes + 1);
+    defer testing.allocator.free(big);
+    @memset(big, ' ');
+    try writeFile(tmp.dir, file_name, big);
+    s.launched(abs, abs_rom, abs_core, 0);
+    try expectStr(not_written, s.takeWarning());
+    try testing.expectEqual(big.len, (try tmp.dir.statFile(testing.io, file_name, .{})).size);
+    try writeFile(tmp.dir, file_name, "{\"version\":1}");
+    s.setAudio(.{ .volume_pct = 20, .muted = false }, 0);
+    s.flush();
+    try expectBoth(&tmp);
+}
+
+test "a held lock delays the save, warns once after five seconds, and the save follows its release" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var s = try open2(&tmp);
+    defer s.deinit();
+    const other = (try Lock.tryAcquire(testing.io, tmp.dir)).?;
+    s.launched(abs, abs_rom, abs_core, 0);
+    try testing.expectEqual(@as(?i96, retry_ns), s.deadline());
+    s.setAudio(.{ .volume_pct = 20, .muted = false }, 0);
+    try testing.expectEqual(@as(?i96, retry_ns), s.deadline());
+    s.tick(busy_warning_ns - 1);
+    try testing.expectEqual(@as(?i96, busy_warning_ns - 1 + retry_ns), s.deadline());
+    try expectStr(null, s.takeWarning());
+    s.tick(busy_warning_ns + retry_ns);
+    try expectStr(stays_locked, s.takeWarning());
+    s.tick(busy_warning_ns + 2 * retry_ns);
+    try expectStr(null, s.takeWarning());
+    try testing.expectError(error.FileNotFound, tmp.dir.statFile(testing.io, file_name, .{}));
+    other.release();
+    s.tick(busy_warning_ns + 3 * retry_ns);
+    try testing.expectEqual(null, s.deadline());
+    try expectBoth(&tmp);
+}
+
+test "flush gives up on a lock that stays held, and waits for one that is released" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var s = try open2(&tmp);
+    defer s.deinit();
+    const other = (try Lock.tryAcquire(testing.io, tmp.dir)).?;
+    s.launched(abs, abs_rom, abs_core, 0);
+    s.setAudio(.{ .volume_pct = 20, .muted = false }, 0);
+    s.flush_wait = .zero;
+    s.flush();
+    try testing.expectError(error.FileNotFound, tmp.dir.statFile(testing.io, file_name, .{}));
+    s.flush_wait = .fromSeconds(30);
+    const releaser = try std.Thread.spawn(.{}, Lock.release, .{other});
+    defer releaser.join();
+    s.flush();
+    try expectBoth(&tmp);
 }

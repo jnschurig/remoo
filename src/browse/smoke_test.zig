@@ -66,15 +66,8 @@ const Tree = struct {
         t.in.deinit();
     }
 
-    fn stateDir(t: *Tree, gpa: std.mem.Allocator) !std.Io.Dir {
-        const home = try gpa.print("{s}/home", .{t.root});
-        defer gpa.free(home);
-        const xdg = try gpa.print("{s}/state", .{t.root});
-        defer gpa.free(xdg);
-        const sd = try dirs.stateDir(gpa, builtin.os.tag, .{ .home = home, .xdg_state_home = xdg });
-        defer gpa.free(sd);
-        try std.Io.Dir.cwd().createDirPath(testing.io, sd);
-        return std.Io.Dir.cwd().openDir(testing.io, sd, .{});
+    fn stateEnv(t: *Tree, arena: std.mem.Allocator) !dirs.Env {
+        return .{ .home = try arena.print("{s}/home", .{t.root}), .xdg_state_home = try arena.print("{s}/state", .{t.root}) };
     }
 
     fn savesHas(t: *Tree, gpa: std.mem.Allocator, sub: []const u8) !bool {
@@ -92,16 +85,13 @@ const Tree = struct {
     }
 
     fn saveState(t: *Tree, gpa: std.mem.Allocator, st: State) !void {
-        var d = try t.stateDir(gpa);
-        defer d.close(testing.io);
-        try Store.write(testing.io, gpa, d, st);
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        try Store.saveForTest(gpa, try t.stateEnv(arena.allocator()), st);
     }
 
     fn loadState(t: *Tree, arena: std.mem.Allocator) !State {
-        var d = try t.stateDir(arena);
-        defer d.close(testing.io);
-        var warning: ?[]const u8 = null;
-        return Store.load(testing.io, arena, d, &warning);
+        return Store.loadForTest(arena, try t.stateEnv(arena));
     }
 
     fn run(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {

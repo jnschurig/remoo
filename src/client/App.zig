@@ -572,7 +572,7 @@ fn startPlaying(a: *App) !?Closed {
         p.failed = said.written();
         return .not_started;
     };
-    a.store.launched(null, started.meta.rom, p.core_path);
+    a.store.launched(null, started.meta.rom, p.core_path, a.clock.now());
     try a.show(null, started.meta, started.held);
     a.playing();
     return null;
@@ -818,7 +818,7 @@ fn launchRom(a: *App, l: Roms.Launch) !void {
     const rom_dir = if (fs_path.parent(l.rom, builtin.os.tag)) |p| p.dir else null;
     const core = try fs_path.join(a.gpa, roms.cfg.cwd, l.core, builtin.os.tag);
     defer a.gpa.free(core);
-    a.store.launched(rom_dir, l.rom, core);
+    a.store.launched(rom_dir, l.rom, core, a.clock.now());
 }
 
 fn turn(a: *App) !?Closed {
