@@ -19,7 +19,7 @@ Everything else happens in the terminal:
 - **Video:** each frame is drawn with the best method the terminal supports: kitty graphics, Unicode half-blocks, or ASCII. The method is chosen automatically and can be overridden. With kitty graphics, pixels keep hard edges at any window size (see [Picture](#picture)).
 - **Input:** the keyboard (via the kitty keyboard protocol where available, or the Windows console) and gamepads.
 - **Audio:** audio plays through the system's sound output, with no extra libraries to install.
-- **Modes:** in game mode, every key goes to the game. A mode key switches to TUI mode, which uses vim-style keys and a Space-leader menu. Running `remoo` with no arguments opens an empty screen, where `e` opens a searchable ROM explorer.
+- **Modes:** in game mode, every key goes to the game. A mode key switches to TUI mode, which uses vim-style keys and a Space-leader menu. Running `remoo` with no arguments opens an empty screen, where `o` opens a searchable ROM explorer.
 - **Sessions:** each game runs in a background process of its own, and your terminal shows it. You can detach it, leave it running and attach to it later (see [Sessions](#sessions)). There is no daemon. A `:` [command palette](#command-palette) drives any of them from the TUI. Scripts and AI agents can drive any instance through a versioned JSON protocol over a local socket.
 
 It ships as one binary for Linux, macOS and Windows on x86_64 and aarch64, with nothing else to install.
@@ -90,7 +90,7 @@ Cores live in the per-user data directory (`remoo --help` shows it), beside one 
 
 ## Exploring ROMs
 
-Run `remoo` with no arguments in a terminal: it opens an empty screen with a status line. There `e` opens the ROM explorer, `?` shows the keys, Space opens the menu (`c` [controls](#controls), `q` quit), and Ctrl-C twice quits. The ROM explorer is a panel, and takes the whole window only when that is too small for one. It shows one directory at a time, its subdirectories and then its ROM files (`.sfc`/`.smc`, `.nes`, `.gb`, `.gbc`, each shown with its system), and starts in the directory you last launched a ROM from, else `roms.dir` from the [config](#configuration), else the working directory. With `roms.open_last = true` it launches the last ROM you played straight into game mode instead (a ROM or core that's gone opens the ROM explorer in its directory, with a notice saying why).
+Run `remoo` with no arguments in a terminal: it opens an empty screen with a status line. There `o` opens the ROM explorer, `?` shows the keys, Space opens the menu (`c` [controls](#controls), `q` quit), and Ctrl-C twice quits. The ROM explorer is a panel, and takes the whole window only when that is too small for one. It shows one directory at a time, its subdirectories and then its ROM files (`.sfc`/`.smc`, `.nes`, `.gb`, `.gbc`, each shown with its system), and starts in the directory you last launched a ROM from, else `roms.dir` from the [config](#configuration), else the working directory. With `roms.open_last = true` it launches the last ROM you played straight into game mode instead (a ROM or core that's gone opens the ROM explorer in its directory, with a notice saying why).
 
 ```sh
 remoo                                     # explore ROMs, starting in the last launch directory
@@ -116,7 +116,7 @@ It takes `--core`, `--renderer`, `--filter`, `--scale`, `--keyboard`, `--mode-ke
 | `?` | Help (in a prompt, `?` is typed instead) |
 | Space (the leader) | The menu: these actions, `v` [video](#picture), `c` [controls](#controls), "back to game" when a game is loaded, and `q` quit |
 
-Enter on a ROM launches it with its system's core. If that core isn't installed, remoo asks, then installs it as `remoo core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `e` in TUI mode goes back to the ROM explorer and pauses the game, which stays loaded. The ROM explorer then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, remoo asks whether to attach to it or start another. Quitting works as in `play`.
+Enter on a ROM launches it with its system's core. If that core isn't installed, remoo asks, then installs it as `remoo core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `o` in TUI mode goes back to the ROM explorer and pauses the game, which stays loaded. The ROM explorer then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, remoo asks whether to attach to it or start another. Quitting works as in `play`.
 
 Directories are read in the background, so a slow network mount never freezes remoo: after a moment a "Reading…" notice appears, and Esc gives up on it. If the remembered directory (or `roms.dir`) is gone or doesn't answer within 3 s, the ROM explorer opens the working directory instead and says so. The last launch directory is remembered in `state.json` (see [Configuration](#configuration)).
 
@@ -152,7 +152,7 @@ remoo play testdata/testcore.rom --core zig-out/lib/remoo_test_libretro.dylib --
 | `--mode-key <chord>` | The Ctrl chord that switches between game mode and TUI mode (default `ctrl-]`): `ctrl-a`…`ctrl-z` (not `ctrl-c`), `ctrl-[`, `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-tab`, `ctrl-enter`, `ctrl-backspace` or `ctrl-esc` (`ctrl+` works too) |
 | `--option`, `--system-dir`, `--save-dir` | As for `run` |
 
-The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, `GAME MODE DISABLED` in white on red, `GAMEPAD ONLY` where only a [gamepad](#gamepads) can play, or a yellow 󰌐, `NO GAME KEYS` without Nerd Font icons, once a game key is pressed on a keyboard that doesn't report key releases, such as an on-screen one; `:messages` says why), the ROM and core (or the detailed stats, toggled with `o`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
+The bottom row is a status line: the mode (`GAME` or `TUI`, plus a flag: `LEGACY` with `--keyboard legacy`, `GAME MODE DISABLED` in white on red, `GAMEPAD ONLY` where only a [gamepad](#gamepads) can play, or a yellow 󰌐, `NO GAME KEYS` without Nerd Font icons, once a game key is pressed on a keyboard that doesn't report key releases, such as an on-screen one; `:messages` says why), the ROM and core (or the detailed stats, toggled with `d`), then the audio (`vol 80%`; `mute 80%` with the kept volume struck through; or `no audio` when there is no sound; 󰕾 `80%` and 󰖁 `80%` with Nerd Font icons) and the emulated fps and speed. The audio item shows the setting, so it still reads `vol 80%` while paused or fast-forwarding. A narrow window cuts the right end first, so the fps and speed go before the audio.
 
 ### Keys
 
@@ -181,11 +181,11 @@ TUI mode:
 | `p` | Stay paused when you go back to the game (the status line says `paused (p)`); `p` again undoes it |
 | `.` | Step one frame; hold it to step at the key-repeat rate |
 | `+` or `=`, `-`, `0` | Faster, slower, normal speed (0.25×, 0.5×, 1×, 2×, 4×, 8×, max) |
-| `o` | Show / hide the detailed stats |
+| `d` | Show / hide the detailed stats |
 | `i`, Enter, the mode key | Back to the game |
-| `e` | Back to the ROM explorer, pausing the game (only when started from the ROM explorer) |
+| `o` | Back to the ROM explorer, pausing the game (only when started from the ROM explorer) |
 | `:` | The [command palette](#command-palette); Space `:` in game mode |
-| Space | The leader menu: `p`, `.`, `o`, `i`, `e` and `:` as here, `f` framerate, `a` audio, `v` [video](#picture), `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / sessions; Space or Esc closes it |
+| Space | The leader menu: `p`, `.`, `d`, `i`, `o` and `:` as here, `f` framerate, `a` audio, `v` [video](#picture), `c` [controls](#controls), `s` save state, `l` load state, `r` reset and `q` quit / sessions; Space or Esc closes it |
 
 **Framerate.** Space `f` opens the framerate menu, for this game: `+` or `=`, `-` and `0` change its speed, `p` pauses or resumes, and `.` steps one frame while paused. Its `s` opens the sync menu, whose same keys act on **every running remoo**, headless runs included: `+` and `-` move each one step from its own speed, `0` sets them all to 1×, `p` pauses them all if any is running and otherwise resumes them all, and `.` steps those that are paused. Both menus stay open after each key, so `p` then `.` `.` `.` walks through frames; Esc or Space goes back one menu. A notice says how many instances changed, were skipped (running, for `.`; covered by another screen, for `.` and resuming) or failed.
 
@@ -195,7 +195,7 @@ The game runs only in game mode: TUI mode pauses it, and Space `p` in game mode 
 
 Space `r` presses the console's reset button, after a confirmation (progress since the last in-game save is lost). The game's save is written first. The game keeps its paused or running state.
 
-Space `q` opens the quit menu: `q` quits remoo, `x` ends the game, `d` detaches, leaving it running, and `e` opens the session explorer (see [Sessions](#sessions)). When remoo was started with no arguments, `x` and `d` go back to the empty screen, as does a game that ends by itself, with a notice saying what happened. Ctrl-C twice within 3 s also quits, from anywhere (the first shows a prompt; the game keeps running meanwhile). Quitting or closing writes a resume state, and the next launch picks up there (see [Saves and states](#saves-and-states)). If remoo stops responding (a core stuck in a loop, or a terminal that stopped reading), two Ctrl-Cs quit at once with exit code 130.
+Space `q` opens the quit menu: `q` quits remoo, `x` ends the game, `d` detaches, and `s` opens the session explorer (see [Sessions](#sessions)). When remoo was started with no arguments, `x` and `d` go back to the empty screen, as does a game that ends by itself, with a message saying what happened. Ctrl-C twice within 3 s also quits, from anywhere (the first shows a prompt; the game keeps running meanwhile). Quitting or closing writes a resume state, and the next launch picks up there (see [Saves and states](#saves-and-states)). If remoo stops responding (a core stuck in a loop, or a terminal that stopped reading), two Ctrl-Cs quit at once with exit code 130.
 
 **Game input needs key releases.** Holding a button means knowing when the key goes up, and only the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) (Ghostty, kitty, WezTerm, Rex, foot) and the Windows console report releases. Elsewhere (tmux, Terminal.app, a terminal reached over a slow link) only a [gamepad](#gamepads) can play, and without one game input is **disabled**: `play` starts in TUI mode with a red `GAME MODE DISABLED` flag, and `i`, Enter and the mode key ask the terminal for the protocol again: if it is there, game mode starts; if not, a notice says why. Everything else (pause, speed, stats, the menu, quitting) works. If your terminal has the protocol but detection missed it, try `--keyboard kitty`. If the protocol stops working mid-game (keys start arriving without releases), remoo asks the terminal whether the protocol is still on. If it is not, remoo releases every button, pauses, and says so in a box; `i` checks again later.
 
@@ -215,6 +215,8 @@ On exit remoo prints a summary (`N frames in S s: emu X fps, presented Y fps`, t
 
 Connect a gamepad, before or while remoo runs. A message names it and its controller (`DualSense: controller 1`). No gamepad button is bound at first: bind them in the [controls screen](#controls) or in the [config](#configuration), for each system. Keys and gamepads work at the same time.
 
+**Names.** The controls screen shows each button as it is printed on your gamepad: ✕ ○ □ △ on a PlayStation one, A B X Y on an Xbox one, and likewise for Switch, GameCube, SNES, NES, N64 and Genesis ones. A model remoo doesn't know shows button numbers, such as `j01`. With `status_line.icons = "ascii"` symbols are words ("Cross"). With no gamepad connected, the names of the last one stay, or positions if there was none.
+
 Files name the buttons by position, so a mapping means the same on every brand: `south` (Xbox A, PlayStation ✕), `east` (B, ○), `west` (X, □), `north` (Y, △), `l1`, `r1`, `start`, `select`, `dpup` and so on. Sticks and triggers act as buttons. A left stick direction that isn't bound acts as the d-pad's.
 
 Until 2027 every controller started with built-in gamepad buttons. Ones saved in `controls.lua` or `config.lua` still work; a controller that relied on the built-in ones is now unbound.
@@ -227,15 +229,17 @@ Until 2027 every controller started with built-in gamepad buttons. Ones saved in
 
 **Focus.** A gamepad acts only while remoo's terminal has focus. With `input.gamepad.accept_background_input = true` it always acts, in **every** open remoo at once: one press plays each one's game, and a button bound to TUI mode switches each one's mode. On Windows, a gamepad that only DirectInput supports works in one remoo at a time.
 
-**Unknown gamepads.** remoo knows the gamepads in SDL's built-in list. To add others, put a `gamecontrollerdb.txt` in SDL's format, such as the [community's](https://github.com/mdqinc/SDL_GameControllerDB), beside `config.lua`. It is read at the start, and the log names bad lines.
+**Unknown gamepads.** remoo knows the gamepads in SDL's built-in list. To add others, put a `gamecontrollerdb.txt` in SDL's format, such as the [community's](https://github.com/mdqinc/SDL_GameControllerDB), beside `config.lua`. It is read at the start. A message counts its bad lines, and the log names each.
 
 Any other gamepad or joystick works too, but remoo doesn't know where its buttons are, so they have numbers: `j01` to `j32`, `axis1-` and `axis1+` to `axis8+` for sticks, and `hat1-up`, `hat1-right`, `hat1-down` and `hat1-left` to `hat4-left` for d-pads. It gets a controller number when one of its buttons is first pressed, since some other devices also report themselves as joysticks. Numbers fit one model only: another one may number its buttons differently, and so may another operating system.
 
 **Limits.**
 - **SSH:** a gamepad must be connected to the machine remoo runs on, not to the one you sit at. One paired with an iPad doesn't reach remoo either.
-- **Linux:** you need permission to read `/dev/input/event*`, which a desktop login normally gives for gamepads. The log names a gamepad that can't be read.
+- **Linux:** you need permission to read `/dev/input/event*`, which a desktop login normally gives for gamepads. A message names a gamepad that can't be read.
 - **macOS:** wired Xbox 360 gamepads don't work.
 - Gamepads don't move through menus, the ROM explorer or panels, and there is no rumble.
+
+The symbols of Switch, GameCube, SNES, NES, N64 and Genesis gamepads come from SDL's source and haven't been checked on real ones.
 
 Tried by hand on macOS: a DualSense over USB, a DualShock 4 over Bluetooth, and an Xbox One S gamepad over both. On Linux and Windows only the automated tests have run, with virtual gamepads; no real one has been tried there. A press is drawn about 1 ms later than a key's ([results](docs/bench/15-gamepad.md)).
 
@@ -282,9 +286,9 @@ remoo attach ab                           # show it again: an id, the start of o
 
 Attaching and detaching change nothing about the game: a running one goes on running, a paused one stays paused, and the speed and mode are as they were. `--fps N` limits how often `attach` draws, `--no-audio` leaves the sound alone, and `--renderer`, `--filter` and `--scale` choose how it draws, as for `play`. The keys are those of `play`.
 
-**Leaving.** Space `q` `q`, Ctrl-C twice and closing the window end the session, once it has saved, unless another terminal shows it too. Space `q` `d` detaches it. If remoo itself crashes or is killed, the session goes on.
+**Leaving.** Space `q` `q`, Ctrl-C twice and closing the window end the session, once it has saved, unless another terminal shows it too. Space `q` `d` detaches it, and the game runs on without a terminal. If remoo itself crashes or is killed, the session goes on.
 
-**The session explorer.** Space `q` `e`, over a game or on the empty screen, lists every running session, headless runs included. Sessions that start or end elsewhere appear and disappear by themselves. The state says `paused` for a game that stays paused when nothing is open over it, and `in menu` for one that only waits for an explorer, the controls or the named states to close, as the game shown does while this list is open.
+**The session explorer.** Space `q` `s`, over a game or on the empty screen, lists every running session, headless runs included. Sessions that start or end elsewhere appear and disappear by themselves. The state says `paused` for a game that stays paused when nothing is open over it, and `in menu` for one that only waits for an explorer, the controls or the named states to close, as the game shown does while this list is open.
 
 | Key | |
 | --- | --- |
@@ -340,17 +344,19 @@ A short answer appears in the status line and a longer one in the message view. 
 
 **Quoting.** Words are split as in a shell: put a name with spaces in single or double quotes. A leading `~` is your home directory, and relative paths count from the directory remoo was started in. There are no variables, globs or pipes. On macOS and Linux a backslash makes the next character literal (`before\ the\ boss`); on Windows it is an ordinary character, so `C:\roms\game.sfc` needs no quotes.
 
-**The message view** (`:messages`) lists the commands you ran, their answers and remoo's notices, newest last. The game runs on behind it. It is kept in memory only, up to 10,000 lines.
+**The message view** (`:messages`) lists everything remoo has told you since it started, each with its time and an icon for information, a warning or an error, and the commands you ran with their answers, newest last. A message that repeats is listed once, with a count (`×5`). Each one also appears in the status line for a moment and is written to the log. The game runs on behind the view. It is kept in memory only, up to 10,000 lines.
 
 | Key | |
 | --- | --- |
 | `j` `k`, ↓ ↑, `g` `G`, Home End, PgDn PgUp, Ctrl-D Ctrl-U | Move |
 | Enter | Unfold or fold a long answer |
 | `r` | Switch an answer between text and the session's raw JSON |
-| `y`, `Y` | Copy the selected line, or its block, as it is before wrapping and folding. A block is a command with its answer, or a notice; a bracket on the left joins its lines, brighter for the selected one. This needs a terminal that lets programs set the clipboard (OSC 52) |
+| `/` | Show only the messages, and commands with their answers, that match. Enter keeps the filter, Esc clears it |
+| `y`, `Y` | Copy the selected line, or its block, as it is before wrapping and folding, without the time. A block is a command with its answer, or a message; a bracket on the left joins its lines, brighter for the selected one. This needs a terminal that lets programs set the clipboard (OSC 52) |
 | `:` | The prompt |
 | `?` | Help |
-| Esc, Space (the leader) | Close |
+| Esc | Clear the filter, or close |
+| Space (the leader) | Close |
 
 ## Saves and states
 
@@ -439,6 +445,7 @@ Controller 1 starts with the keys above; the other controllers start without key
 | `l`, → and `h`, ← | The Gamepad column, the Key column (in a system) |
 | `H` `L`, Shift-Tab Tab | The previous, next controller (tabs across the top) |
 | Enter | Bind the selected button: press a key or a gamepad button, and it goes in its own column. Esc cancels |
+| `b` | Bind every button of the controller in turn. Esc skips one and keeps what it has; the last one ends it (not in Global) |
 | Backspace, Delete | Unbind the selected key or gamepad button |
 | `a` | Add a controller, with nothing bound (up to the system's maximum) |
 | `d` | Remove the last controller (asks first when it has bindings; at least one stays) |

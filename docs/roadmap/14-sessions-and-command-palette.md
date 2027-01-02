@@ -5,7 +5,7 @@
 ## Goal
 Run any control command from the TUI, with the same power as `remoo <command> <session>`. Works in every terminal.
 
-The session list planned here was built in item 13, as the session explorer (Space `q` `e`, D15).
+The session list planned here was built in item 13, as the session explorer (Space `q` `s`, D15).
 
 ## Context
 - D5 — every game is a session in a process of its own, and the terminal a client that shows one. Splits and layout belong to the terminal or multiplexer.
