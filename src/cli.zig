@@ -23,7 +23,7 @@ const term_text = @import("term/text.zig");
 
 pub const Command = enum { none, help, version, browse, run, detect, play, attach, core, config, saves, ls, control };
 
-pub const CoreSub = enum { install, list, update, remove };
+pub const CoreSub = enum { install, list, update, remove, use };
 
 pub const ConfigSub = enum { path, check, init };
 
@@ -691,6 +691,12 @@ pub fn parse(args: []const [:0]const u8) Result {
                 },
                 .install => if (c.name_count == 0) return missingRequired("<system|core>", "core install"),
                 .remove => if (c.name_count == 0) return missingRequired("<system|core>", "core remove"),
+                .use => {
+                    var it = c.names();
+                    _ = it.next() orelse return missingRequired("<console>", "core use");
+                    _ = it.next() orelse return missingRequired("<core>", "core use");
+                    if (it.next()) |extra| return .{ .err = .{ .kind = .unexpected_argument, .arg = extra } };
+                },
                 .update => {},
             }
             opts.command = .core;
@@ -831,6 +837,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\       remoo core update [<system|core>...] [--check] [--allow-downgrade] [--allow-unsigned]
         \\       remoo core list
         \\       remoo core remove <system|core>...
+        \\       remoo core use <console> <core>
         \\       remoo config path | check [<file>] | init [--force]
         \\       remoo saves import <rom> [<srm>] [--force]
         \\
@@ -993,6 +1000,8 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  update [<name>...]      Replace pinned cores with the buildbot's latest (all if none named)
         \\  list                    Show installed cores and check their hashes
         \\  remove <name>...        Delete a core and its pin record
+        \\  use <console> <core>    Make an installed core the active one: 'play', the ROM explorer
+        \\                          and 'run --playable' use it for the console (snes, nes, gb)
         \\      --allow-unsigned    install, update: accept a core the buildbot publishes no .sig for
         \\      --check             update: change nothing; exit 10 if an update is available
         \\      --allow-downgrade   update: accept a signed build older than the pinned one
@@ -1667,6 +1676,10 @@ test "core: subcommands and names" {
     try testing.expectEqual(CoreSub.remove, rm.sub);
     try expectNames(&rm, &.{"snes9x"});
 
+    const use = (try expectCommand(&.{ "core", "use", "nes", "--verbose", "nestopia" }, .core)).core;
+    try testing.expectEqual(CoreSub.use, use.sub);
+    try expectNames(&use, &.{ "nes", "nestopia" });
+
     var many: [2 + 200][:0]const u8 = undefined;
     many[0] = "core";
     many[1] = "remove";
@@ -1683,6 +1696,10 @@ test "core: usage errors" {
     try expectErr(&.{ "core", "list", "snes" }, .unexpected_argument, "snes");
     try expectErr(&.{ "core", "install" }, .missing_required, "<system|core>");
     try expectErr(&.{ "core", "remove", "--verbose" }, .missing_required, "<system|core>");
+    try expectErr(&.{ "core", "use" }, .missing_required, "<console>");
+    try expectErr(&.{ "core", "use", "nes" }, .missing_required, "<core>");
+    try expectErr(&.{ "core", "use", "nes", "nestopia", "fceumm" }, .unexpected_argument, "fceumm");
+    try expectErr(&.{ "core", "use", "nes", "nestopia", "--check" }, .core_only, "--check");
     try expectErr(&.{ "core", "list", "--allow-unsigned" }, .core_only, "--allow-unsigned");
     try expectErr(&.{ "core", "remove", "snes", "--allow-unsigned" }, .core_only, "--allow-unsigned");
     try expectErr(&.{ "core", "install", "snes", "--check" }, .core_only, "--check");
@@ -1699,8 +1716,8 @@ test "core: usage errors" {
 
 test "core: error messages" {
     const cases = [_]MessageCase{
-        .{ .{ .kind = .invalid_subcommand, .arg = "core" }, "remoo: core needs one of install, list, update or remove\n" },
-        .{ .{ .kind = .invalid_subcommand, .arg = "core", .value = "x" }, "remoo: unknown core command 'x'; expected install, list, update or remove\n" },
+        .{ .{ .kind = .invalid_subcommand, .arg = "core" }, "remoo: core needs one of install, list, update, remove or use\n" },
+        .{ .{ .kind = .invalid_subcommand, .arg = "core", .value = "x" }, "remoo: unknown core command 'x'; expected install, list, update, remove or use\n" },
         .{ .{ .kind = .core_only, .arg = "--check" }, "remoo: option '--check' is only valid with 'core update'\n" },
         .{ .{ .kind = .core_only, .arg = "--allow-unsigned" }, "remoo: option '--allow-unsigned' is only valid with 'core install' or 'core update'\n" },
         .{ .{ .kind = .missing_required, .arg = "<system|core>", .value = "core install" }, "remoo: core install requires '<system|core>'\n" },

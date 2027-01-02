@@ -166,17 +166,26 @@ pub fn tick(s: *Store, now: i96) void {
 }
 
 pub fn flush(s: *Store) void {
-    if (s.changed.count() == 0) return;
+    _ = s.saveNow();
+}
+
+pub fn saveNow(s: *Store) ?[]const u8 {
+    if (s.dir == null) return not_written;
+    if (s.changed.count() == 0) return null;
+    var why: []const u8 = not_written;
     const give_up = Io.Clock.awake.now(s.io).addDuration(s.flush_wait);
     while (s.trySave() == .busy) {
         const waited = Io.Clock.awake.now(s.io).nanoseconds >= give_up.nanoseconds;
         if (!waited) if (s.io.sleep(flush_poll, .awake)) |_| continue else |_| {};
         log.warn("{s}", .{stays_locked});
+        why = stays_locked;
         break;
     }
+    s.save_at = null;
+    if (s.changed.count() == 0) return null;
     var lost = s.changed.iterator();
     while (lost.next()) |item| log.warn("{t} isn't saved", .{item});
-    s.save_at = null;
+    return why;
 }
 
 fn save(s: *Store, now: i96) void {
@@ -817,11 +826,11 @@ test "flush gives up on a lock that stays held, and waits for one that is releas
     s.launched(abs, abs_rom, abs_core, 0);
     s.setAudio(.{ .volume_pct = 20, .muted = false }, 0);
     s.flush_wait = .zero;
-    s.flush();
+    try expectStr(stays_locked, s.saveNow());
     try testing.expectError(error.FileNotFound, tmp.dir.statFile(testing.io, file_name, .{}));
     s.flush_wait = .fromSeconds(30);
     const releaser = try std.Thread.spawn(.{}, Lock.release, .{other});
     defer releaser.join();
-    s.flush();
+    try expectStr(null, s.saveNow());
     try expectBoth(&tmp);
 }

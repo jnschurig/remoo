@@ -127,6 +127,15 @@ pub const Store = struct {
         return .{ .status = st, .pin = p };
     }
 
+    pub fn has(s: Store, core: []const u8) !bool {
+        var buf: PinNameBuf = undefined;
+        _ = s.dir.statFile(s.io, pinName(&buf, core), .{}) catch |err| switch (err) {
+            error.FileNotFound => return false,
+            else => return err,
+        };
+        return true;
+    }
+
     pub fn status(s: Store, gpa: std.mem.Allocator, core: []const u8) !Status {
         const c = try s.check(gpa, core);
         defer c.deinit();
@@ -156,18 +165,14 @@ pub const Store = struct {
     }
 
     pub fn remove(s: Store, core: []const u8) !void {
-        var pbuf: PinNameBuf = undefined;
-        const pin_name = pinName(&pbuf, core);
-        _ = s.dir.statFile(s.io, pin_name, .{}) catch |err| switch (err) {
-            error.FileNotFound => return error.NotInstalled,
-            else => return err,
-        };
+        if (!try s.has(core)) return error.NotInstalled;
         var lbuf: catalog.LibNameBuf = undefined;
         s.dir.deleteFile(s.io, s.libName(&lbuf, core)) catch |err| switch (err) {
             error.FileNotFound => {},
             else => return inUse(Io.Dir.DeleteFileError, err),
         };
-        try s.dir.deleteFile(s.io, pin_name);
+        var pbuf: PinNameBuf = undefined;
+        try s.dir.deleteFile(s.io, pinName(&pbuf, core));
     }
 
     pub fn sweepTemps(s: Store, now: Io.Timestamp, max_age: Io.Duration) !u32 {

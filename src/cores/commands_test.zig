@@ -12,6 +12,7 @@ const builtin = @import("builtin");
 const ServedCore = @import("../testing/ServedCore.zig");
 const store_mod = @import("store.zig");
 const text = @import("text.zig");
+const StateStore = @import("../state/Store.zig");
 
 const signed_platform: catalog.Platform = if (builtin.os.tag == .windows) .windows_x86_64 else .linux_x86_64;
 const build_time: u64 = 1795737600;
@@ -19,6 +20,8 @@ const test_core = "remoo_test";
 
 const Harness = struct {
     tmp: testing.TmpDir,
+    state_tmp: testing.TmpDir,
+    state: StateStore,
     out: Io.Writer.Allocating,
     err: Io.Writer.Allocating,
     ctx: Context,
@@ -34,10 +37,13 @@ const Harness = struct {
         h.* = .{
             .log_level = logs.quiet(),
             .tmp = testing.tmpDir(.{ .iterate = true }),
+            .state_tmp = testing.tmpDir(.{}),
+            .state = undefined,
             .out = .init(testing.allocator),
             .err = .init(testing.allocator),
             .ctx = undefined,
         };
+        h.state = .init(testing.allocator, testing.io, h.state_tmp.dir.openDir(testing.io, ".", .{}) catch unreachable);
         h.keys = .{sig.testKey()};
         h.ctx = .{
             .gpa = testing.allocator,
@@ -63,6 +69,8 @@ const Harness = struct {
         if (h.cores_path) |cp| testing.allocator.free(cp);
         h.out.deinit();
         h.err.deinit();
+        h.state.deinit();
+        h.state_tmp.cleanup();
         h.tmp.cleanup();
     }
 
@@ -100,6 +108,32 @@ const Harness = struct {
         for (want, got) |w, g| try testing.expectEqualStrings(w, g);
     }
 
+    fn expectActive(h: *Harness, console: catalog.Console, want: ?[]const u8) !void {
+        const got = h.state.activeCores().get(console);
+        if (want) |w| try testing.expectEqualStrings(w, got.?.slice()) else try testing.expectEqual(null, got);
+    }
+
+    fn expectUse(h: *Harness, code: u8, console: []const u8, core: []const u8, out: []const u8, err: []const u8) !void {
+        h.reset();
+        try expectCode(h, code, try commands.use(&h.ctx, &h.state, console, core));
+        try testing.expectEqualStrings(out, h.out.written());
+        try testing.expectEqualStrings(err, h.err.written());
+    }
+
+    fn expectActiveColumn(h: *Harness, want: []const [2][]const u8) !void {
+        h.reset();
+        try expectCode(h, 0, try commands.list(&h.ctx, h.state.activeCores()));
+        var lines = std.mem.tokenizeScalar(u8, h.out.written(), '\n');
+        const col = std.mem.find(u8, lines.next().?, "active").?;
+        for (want) |w| {
+            const line = lines.next().?;
+            try testing.expect(std.mem.startsWith(u8, line, w[0]));
+            var cells = std.mem.tokenizeScalar(u8, line[col..], ' ');
+            try testing.expectEqualStrings(w[1], cells.next().?);
+        }
+        try testing.expectEqual(null, lines.next());
+    }
+
     fn exists(h: *Harness, name: []const u8) bool {
         h.tmp.dir.access(testing.io, name, .{}) catch return false;
         return true;
@@ -124,7 +158,7 @@ test "list: nothing installed" {
         var h: Harness = undefined;
         h.init(with_dir);
         defer h.deinit();
-        try expectCode(&h, 0, try commands.list(&h.ctx));
+        try expectCode(&h, 0, try commands.list(&h.ctx, h.state.activeCores()));
         try testing.expectEqualStrings("No cores installed. To install one: remoo core install snes\n", h.out.written());
         try testing.expectEqualStrings("", h.err.written());
     }
@@ -142,7 +176,7 @@ test "list: every status, aligned, version sanitized" {
     try h.tmp.dir.deleteFile(testing.io, "fceumm_libretro.so");
     try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "mgba.json", .data = "{" });
 
-    try expectCode(&h, 0, try commands.list(&h.ctx));
+    try expectCode(&h, 0, try commands.list(&h.ctx, h.state.activeCores()));
     const out = h.out.written();
     var lines: std.ArrayList([]const u8) = .empty;
     defer lines.deinit(testing.allocator);
@@ -184,7 +218,7 @@ test "list: no network" {
     h.init(true);
     defer h.deinit();
     try h.install("snes9x", "lib", "1");
-    try expectCode(&h, 0, try commands.list(&h.ctx));
+    try expectCode(&h, 0, try commands.list(&h.ctx, h.state.activeCores()));
 }
 
 test "remove" {
@@ -193,7 +227,7 @@ test "remove" {
     defer h.deinit();
     try h.install("snes9x", "a", "1");
     try h.install("gambatte", "b", "1");
-    try expectCode(&h, 0, try commands.remove(&h.ctx, &.{ "snes", "gambatte" }));
+    try expectCode(&h, 0, try commands.remove(&h.ctx, &h.state, &.{ "snes", "gambatte" }));
     try testing.expectEqualStrings("removed snes9x\nremoved gambatte\n", h.out.written());
     try testing.expect(!h.exists("snes9x.json") and !h.exists("snes9x_libretro.so"));
     try testing.expect(!h.exists("gambatte.json") and !h.exists("gambatte_libretro.so"));
@@ -204,7 +238,7 @@ test "remove: a name that isn't installed doesn't stop the rest" {
     h.init(true);
     defer h.deinit();
     try h.install("snes9x", "a", "1");
-    try expectCode(&h, 1, try commands.remove(&h.ctx, &.{ "nestopia", "Bad/Name", "snes9x" }));
+    try expectCode(&h, 1, try commands.remove(&h.ctx, &h.state, &.{ "nestopia", "Bad/Name", "snes9x" }));
     try testing.expectEqualStrings("removed snes9x\n", h.out.written());
     try expectContains(h.err.written(), "remoo: nestopia is not installed\n");
     try expectContains(h.err.written(), "remoo: 'Bad/Name' is not a system");
@@ -215,8 +249,85 @@ test "remove: no cores dir" {
     var h: Harness = undefined;
     h.init(false);
     defer h.deinit();
-    try expectCode(&h, 1, try commands.remove(&h.ctx, &.{"snes"}));
+    try expectCode(&h, 1, try commands.remove(&h.ctx, &h.state, &.{"snes"}));
     try testing.expectEqualStrings("remoo: snes9x is not installed\n", h.err.written());
+}
+
+test "use: makes an installed core active, for any console" {
+    var h: Harness = undefined;
+    h.init(true);
+    defer h.deinit();
+    for ([_][]const u8{ "fceumm", "nestopia", "sameboy" }) |core| try h.install(core, core, "1");
+    try h.expectUse(0, "nes", "nestopia", "NES uses nestopia\n", "");
+    try h.expectActive(.nes, "nestopia");
+    try h.expectUse(0, "gbc", "sameboy", "Game Boy / Color uses sameboy\n", "");
+    try h.expectActive(.gb, "sameboy");
+    try h.expectUse(0, "snes", "nestopia", "SNES uses nestopia\n", "");
+    try h.expectActive(.snes, "nestopia");
+    try h.expectUse(0, "nes", "fceumm", "NES uses fceumm\n", "");
+    try h.expectActive(.nes, "fceumm");
+    try h.expectActive(.snes, "nestopia");
+}
+
+test "use: an unknown console or a core that isn't installed changes nothing" {
+    for ([_]bool{ true, false }) |with_dir| {
+        var h: Harness = undefined;
+        h.init(with_dir);
+        defer h.deinit();
+        h.state.setActiveCore(.nes, try .init("nestopia"), 0);
+        try h.expectUse(1, "n64\x1b", "nestopia", "", "remoo: 'n64?' is not a console (snes, nes, gb, gbc)\n");
+        try h.expectUse(1, "nes", "fceumm", "", "remoo: fceumm isn't downloaded; run: remoo core install fceumm\n");
+        try h.expectUse(1, "nes", "a/b", "", "remoo: 'a/b' is not a system (snes, nes, gb, gbc) or a core name (" ++ catalog.core_name_rule ++ ")\n");
+        try h.expectActive(.nes, "nestopia");
+    }
+}
+
+test "use and remove: a choice that can't be saved exits 1" {
+    var h: Harness = undefined;
+    h.init(true);
+    defer h.deinit();
+    try h.install("nestopia", "a", "1");
+    h.state.setActiveCore(.nes, try .init("nestopia"), 0);
+    h.state.deinit();
+    h.state = .init(testing.allocator, testing.io, null);
+    const not_saved = "remoo: cannot save the active core: " ++ StateStore.not_written ++ "\n";
+    try h.expectUse(1, "nes", "nestopia", "", not_saved);
+    h.reset();
+    try expectCode(&h, 1, try commands.remove(&h.ctx, &h.state, &.{"nestopia"}));
+    try testing.expectEqualStrings("removed nestopia\n", h.out.written());
+    try testing.expectEqualStrings(not_saved, h.err.written());
+}
+
+test "list: the active column follows the choice, else the default rule" {
+    var h: Harness = undefined;
+    h.init(true);
+    defer h.deinit();
+    for ([_][]const u8{ "fceumm", "mgba", "nestopia", "sameboy" }) |core| try h.install(core, core, "1");
+    try h.expectActiveColumn(&.{ .{ "fceumm", "nes" }, .{ "mgba", "-" }, .{ "nestopia", "-" }, .{ "sameboy", "gb" } });
+    h.state.setActiveCore(.nes, try .init("nestopia"), 0);
+    h.state.setActiveCore(.gb, try .init("nestopia"), 0);
+    try h.expectActiveColumn(&.{ .{ "fceumm", "-" }, .{ "mgba", "-" }, .{ "nestopia", "nes,gb" }, .{ "sameboy", "-" } });
+}
+
+test "remove: clears the choice of every console the core was active for" {
+    var h: Harness = undefined;
+    h.init(true);
+    defer h.deinit();
+    for ([_][]const u8{ "fceumm", "nestopia", "sameboy" }) |core| try h.install(core, core, "1");
+    h.state.setActiveCore(.nes, try .init("nestopia"), 0);
+    h.state.setActiveCore(.snes, try .init("nestopia"), 0);
+    h.state.setActiveCore(.gb, try .init("sameboy"), 0);
+    try expectCode(&h, 0, try commands.remove(&h.ctx, &h.state, &.{ "fceumm", "nestopia" }));
+    try testing.expectEqualStrings(
+        \\removed fceumm
+        \\removed nestopia
+        \\nestopia was active for SNES, which is back to its default core
+        \\nestopia was active for NES, which is back to its default core
+        \\
+    , h.out.written());
+    try h.expectActive(.nes, null);
+    try h.expectActive(.snes, null);
+    try h.expectActive(.gb, "sameboy");
 }
 
 fn libFile(h: *Harness, buf: *catalog.LibNameBuf) []const u8 {
@@ -283,7 +394,7 @@ test "install: a tampered library is detected and refused" {
     try h.tmp.dir.writeFile(testing.io, .{ .sub_path = libFile(&h, &lbuf), .data = "tampered" });
 
     h.reset();
-    try expectCode(&h, 0, try commands.list(&h.ctx));
+    try expectCode(&h, 0, try commands.list(&h.ctx, h.state.activeCores()));
     try expectContains(h.out.written(), "  modified\n");
 
     h.reset();

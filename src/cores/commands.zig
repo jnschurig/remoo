@@ -14,6 +14,9 @@ const sig = @import("sig.zig");
 const pin_mod = @import("pin.zig");
 const host = @import("../libretro/host.zig");
 const log_mod = @import("../log.zig");
+const resolve = @import("resolve.zig");
+const StateStore = @import("../state/Store.zig");
+const ActiveCores = @import("../state/active_cores.zig").ActiveCores;
 
 const log = std.log.scoped(.cores);
 
@@ -33,10 +36,10 @@ fn resolveName(ctx: *const Context, name: []const u8) !?catalog.Resolved {
 
 const max_version_cells = 32;
 
-const columns = [_][]const u8{ "core", "systems", "version", "built", "verified", "sha256", "status" };
+const columns = [_][]const u8{ "core", "systems", "active", "version", "built", "verified", "sha256", "status" };
 const Row = [columns.len]Cell;
 
-pub fn list(ctx: *const Context) !u8 {
+pub fn list(ctx: *const Context, choices: ActiveCores) !u8 {
     var arena_state: std.heap.ArenaAllocator = .init(ctx.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -52,10 +55,13 @@ pub fn list(ctx: *const Context) !u8 {
     for (&header, columns) |*c, name| c.* = ascii(name);
     try rows.append(arena, header);
 
+    var active: std.EnumArray(catalog.Console, ?catalog.CoreName) = .initFill(null);
+    for (std.enums.values(catalog.Console)) |console| active.set(console, resolve.activeCore(console, choices, names));
+
     var failed = false;
     const s = ctx.store().?;
     for (names) |core| {
-        const row = rowFor(arena, s, core) catch |err| switch (err) {
+        var row = rowFor(arena, s, core) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.NotInstalled => continue,
             else => blk: {
@@ -63,10 +69,16 @@ pub fn list(ctx: *const Context) !u8 {
                 log.warn("list: cannot check {s}: {t}", .{ core, err });
                 var r: Row = @splat(ascii("-"));
                 r[0] = ascii(core);
-                r[6] = ascii(try arena.print("unreadable ({t})", .{err}));
+                r[7] = ascii(try arena.print("unreadable ({t})", .{err}));
                 break :blk r;
             },
         };
+        var consoles: std.ArrayList([]const u8) = .empty;
+        for (std.enums.values(catalog.Console)) |console| {
+            const name = active.get(console) orelse continue;
+            if (std.mem.eql(u8, name.slice(), core)) try consoles.append(arena, @tagName(console));
+        }
+        if (consoles.items.len > 0) row[2] = ascii(try std.mem.join(arena, ",", consoles.items));
         try rows.append(arena, row);
     }
 
@@ -89,19 +101,66 @@ fn rowFor(arena: std.mem.Allocator, s: store_mod.Store, core: []const u8) !Row {
 
     if (c.pin) |parsed| {
         const p = parsed.value;
-        if (try Cell.clean(arena, p.library_version, max_version_cells)) |version| r[2] = version;
-        if (p.build_time) |t| r[3] = ascii(try arena.dupe(u8, &text.dateOf(t)));
-        r[4] = ascii(switch (p.verification) {
+        if (try Cell.clean(arena, p.library_version, max_version_cells)) |version| r[3] = version;
+        if (p.build_time) |t| r[4] = ascii(try arena.dupe(u8, &text.dateOf(t)));
+        r[5] = ascii(switch (p.verification) {
             .signed => "signed",
             .unsigned => "unsigned",
         });
-        r[5] = ascii(try arena.dupe(u8, &text.hexPrefix(p.hash())));
+        r[6] = ascii(try arena.dupe(u8, &text.hexPrefix(p.hash())));
     }
-    r[6] = ascii(c.status.label());
+    r[7] = ascii(c.status.label());
     return r;
 }
 
-pub fn remove(ctx: *const Context, names: []const []const u8) !u8 {
+pub fn use(ctx: *const Context, state: *StateStore, console_name: []const u8, core_name: []const u8) !u8 {
+    const console = catalog.Console.fromName(console_name) orelse {
+        try ctx.err.print("remoo: '{f}' is not a console (" ++ catalog.systems_text ++ ")\n", .{text.sanitized(console_name)});
+        log.warn("not a console: '{f}'", .{text.sanitized(console_name)});
+        return 1;
+    };
+    const r = try resolveName(ctx, core_name) orelse return 1;
+    const downloaded = if (ctx.store()) |s| try s.has(r.core) else false;
+    if (!downloaded) {
+        try ctx.err.print("remoo: {s} isn't downloaded; run: remoo core install {s}\n", .{ r.core, r.core });
+        log.warn("use {t}: {s} isn't downloaded", .{ console, r.core });
+        return 1;
+    }
+    state.setActiveCore(console, try .init(r.core), awakeNow(ctx));
+    if (!try saved(ctx, state)) return 1;
+    try ctx.out.print("{s} uses {s}\n", .{ console.label(), r.core });
+    log.info("{t} uses {s}", .{ console, r.core });
+    return 0;
+}
+
+fn awakeNow(ctx: *const Context) i96 {
+    return std.Io.Clock.awake.now(ctx.io).nanoseconds;
+}
+
+fn saved(ctx: *const Context, state: *StateStore) !bool {
+    const why = state.saveNow() orelse return true;
+    try ctx.err.print("remoo: cannot save the active core: {s}\n", .{why});
+    return false;
+}
+
+fn clearChoices(ctx: *const Context, state: *StateStore, core: []const u8) !bool {
+    const choices = state.activeCores();
+    var ok = true;
+    for (std.enums.values(catalog.Console)) |console| {
+        const chosen = choices.get(console) orelse continue;
+        if (!std.mem.eql(u8, chosen.slice(), core)) continue;
+        state.setActiveCore(console, null, awakeNow(ctx));
+        if (!try saved(ctx, state)) {
+            ok = false;
+            continue;
+        }
+        try ctx.out.print("{s} was active for {s}, which is back to its default core\n", .{ core, console.label() });
+        log.info("{t} is back to its default core", .{console});
+    }
+    return ok;
+}
+
+pub fn remove(ctx: *const Context, state: *StateStore, names: []const []const u8) !u8 {
     var failed = false;
     for (names) |name| {
         const r = try resolveName(ctx, name) orelse {
@@ -130,6 +189,7 @@ pub fn remove(ctx: *const Context, names: []const []const u8) !u8 {
         };
         try ctx.out.print("removed {s}\n", .{r.core});
         log.info("removed {s}", .{r.core});
+        if (!try clearChoices(ctx, state, r.core)) failed = true;
     }
     return if (failed) 1 else 0;
 }

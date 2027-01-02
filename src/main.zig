@@ -366,8 +366,15 @@ fn coreCommand(init: std.process.Init, c: *const cli.Core, cores_dir: ?[]const u
 
     const flags: core_commands.Flags = .{ .allow_unsigned = c.allow_unsigned, .allow_downgrade = c.allow_downgrade, .check = c.check };
     return switch (c.sub) {
-        .list => core_commands.list(&ctx),
-        .remove => core_commands.remove(&ctx, names.items),
+        .list => core_commands.list(&ctx, StateStore.readActiveCores(init.gpa, init.io, dirs.envFromProcess(init.environ_map))),
+        .remove, .use => {
+            var state: StateStore = .open(init.gpa, init.io, init.environ_map);
+            defer state.deinit();
+            return if (c.sub == .use)
+                core_commands.use(&ctx, &state, names.items[0], names.items[1])
+            else
+                core_commands.remove(&ctx, &state, names.items);
+        },
         .install => core_commands.install(&ctx, names.items, flags),
         .update => core_commands.update(&ctx, names.items, flags),
     };

@@ -86,6 +86,14 @@ const Pick = enum {
     }
 };
 
+pub fn activeCore(console: catalog.Console, choices: ActiveCores, downloaded: []const []const u8) ?catalog.CoreName {
+    if (choices.get(console)) |chosen| return chosen;
+    for (console.cores()) |core| for (downloaded) |d| {
+        if (std.mem.eql(u8, core, d)) return catalog.CoreName.init(core) catch unreachable;
+    };
+    return null;
+}
+
 pub fn resolve(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8, rom: []const u8, active: ?ActiveCores, why: *Reason) ![]u8 {
     return switch (try resolveOutcome(gpa, cores, core_arg, rom, active, why)) {
         .path => |p| p,
@@ -313,6 +321,20 @@ test "an active core is used for its console, by extension and by system name; -
     f.active = null;
     try f.expectPath("fceumm", "nes", "g.nes");
     try f.expectPath("gambatte", "gbc", "g.gbc");
+}
+
+test "activeCore: the choice, else the first downloaded mapped core" {
+    const Case = struct { choices: ActiveCores, downloaded: []const []const u8, want: ?[]const u8 };
+    for ([_]Case{
+        .{ .choices = .{}, .downloaded = &.{ "fceumm", "nestopia" }, .want = "fceumm" },
+        .{ .choices = .{}, .downloaded = &.{ "gambatte", "nestopia" }, .want = "nestopia" },
+        .{ .choices = .{}, .downloaded = &.{"gambatte"}, .want = null },
+        .{ .choices = .sample, .downloaded = &.{ "fceumm", "nestopia" }, .want = "nestopia" },
+        .{ .choices = .sample, .downloaded = &.{"fceumm"}, .want = "nestopia" },
+    }) |c| {
+        const got = activeCore(.nes, c.choices, c.downloaded);
+        if (c.want) |w| try testing.expectEqualStrings(w, got.?.slice()) else try testing.expectEqual(null, got);
+    }
 }
 
 test "an active core that is gone is named, and no other core is used" {
