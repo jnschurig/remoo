@@ -4,6 +4,7 @@ const ObjectMap = std.json.ObjectMap;
 const Dir = @import("dir.zig").Dir;
 const LastRom = @import("last_rom.zig").LastRom;
 const Audio = @import("audio.zig").Audio;
+const ActiveCores = @import("active_cores.zig").ActiveCores;
 
 const log = std.log.scoped(.state);
 
@@ -12,6 +13,7 @@ const State = @This();
 dir: ?Dir = null,
 last_rom: ?LastRom = null,
 audio: ?Audio = null,
+active_cores: ?ActiveCores = null,
 
 pub const Item = std.meta.FieldEnum(State);
 
@@ -32,12 +34,13 @@ comptime {
 pub fn parse(arena: Allocator, file: []const u8, obj: *const ObjectMap) State {
     var st: State = .{};
     inline for (comptime std.enums.values(Item)) |item| {
-        if (obj.get(@tagName(item))) |v| @field(st, @tagName(item)) = parseItem(item, arena, file, v);
+        @field(st, @tagName(item)) = parseItem(item, arena, file, obj);
     }
     return st;
 }
 
-fn parseItem(comptime item: Item, arena: Allocator, file: []const u8, v: std.json.Value) ?Value(item) {
+pub fn parseItem(comptime item: Item, arena: Allocator, file: []const u8, obj: *const ObjectMap) ?Value(item) {
+    const v = obj.get(@tagName(item)) orelse return null;
     const parsed = std.json.parseFromValueLeaky(Value(item), arena, v, .{ .ignore_unknown_fields = true }) catch |err| {
         log.warn("{s}: ignoring {t}: {t}", .{ file, item, err });
         return null;

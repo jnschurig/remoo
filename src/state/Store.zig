@@ -8,6 +8,8 @@ const dirs = @import("../fs/dirs.zig");
 const text = @import("../term/text.zig");
 const State = @import("State.zig");
 const Audio = @import("audio.zig").Audio;
+const ActiveCores = @import("active_cores.zig").ActiveCores;
+const catalog = @import("../cores/catalog.zig");
 
 const log = std.log.scoped(.state);
 const os = builtin.os.tag;
@@ -113,6 +115,45 @@ pub fn setAudio(s: *Store, a: Audio, now: i96) void {
     if (s.state.audio) |old| if (std.meta.eql(old, a)) return;
     s.keep(.audio, a);
     if (s.save_at == null) s.save_at = now + audio_delay_ns;
+}
+
+pub fn activeCores(s: *const Store) ActiveCores {
+    const known = s.state.active_cores orelse ActiveCores{};
+    const d = s.dir orelse return known;
+    if (s.changed.contains(.active_cores)) return known;
+    return readActiveCoresIn(s.gpa, s.io, d) catch |err| {
+        log.warn("cannot read {s}: {t}; using the active cores read before", .{ file_name, err });
+        return known;
+    };
+}
+
+pub fn setActiveCore(s: *Store, console: catalog.Console, core: ?catalog.CoreName, now: i96) void {
+    var cores = s.activeCores();
+    cores.set(console, core);
+    s.keep(.active_cores, cores);
+    s.save(now);
+}
+
+pub fn readActiveCores(gpa: Allocator, io: Io, env: dirs.Env) ActiveCores {
+    const p = dirs.stateDir(gpa, os, env) catch return .{};
+    defer gpa.free(p);
+    const d = Io.Dir.cwd().openDir(io, p, .{}) catch |err| {
+        if (err != error.FileNotFound) log.warn("cannot open the state directory {f}: {t}", .{ text.escaped(p), err });
+        return .{};
+    };
+    defer d.close(io);
+    return readActiveCoresIn(gpa, io, d) catch |err| {
+        log.warn("cannot read {s}: {t}; no core is known to be active", .{ file_name, err });
+        return .{};
+    };
+}
+
+fn readActiveCoresIn(gpa: Allocator, io: Io, dir: Io.Dir) !ActiveCores {
+    var arena: ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var only_logged: ?[]const u8 = null;
+    const obj = try readObject(io, arena.allocator(), dir, file_name, &only_logged) orelse return .{};
+    return State.parseItem(.active_cores, arena.allocator(), file_name, &obj) orelse .{};
 }
 
 pub fn deadline(s: *const Store) ?i96 {
@@ -591,6 +632,93 @@ test "two stores that save different items both keep their change, in either ord
             try expectBoth(&tmp);
         }
     }
+}
+
+fn expectActive(want: ?[]const u8, cores: ActiveCores, console: catalog.Console) !void {
+    const got = cores.get(console);
+    try expectStr(want, if (got) |*c| c.slice() else null);
+}
+
+test "active cores: one store's choice counts at once in another that started earlier, and survives its saves" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var a = try open2(&tmp);
+    defer a.deinit();
+    var b = try open2(&tmp);
+    defer b.deinit();
+    try expectActive(null, b.activeCores(), .nes);
+    a.setActiveCore(.nes, try .init("nestopia"), 0);
+    try expectActive("nestopia", b.activeCores(), .nes);
+    b.setAudio(.{ .volume_pct = 20, .muted = false }, 0);
+    b.flush();
+    b.launched(abs, abs_rom, abs_core, 0);
+    b.setActiveCore(.gb, try .init("sameboy"), 0);
+    for ([_]*const Store{ &a, &b }) |s| {
+        try expectActive("nestopia", s.activeCores(), .nes);
+        try expectActive("sameboy", s.activeCores(), .gb);
+        try expectActive(null, s.activeCores(), .snes);
+    }
+    a.setActiveCore(.nes, null, 0);
+    try expectActive(null, b.activeCores(), .nes);
+    try expectActive("sameboy", b.activeCores(), .gb);
+    try expectBoth(&tmp);
+}
+
+test "active cores: a choice that isn't saved yet counts in its own store; a file that is gone means no choice" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var s = try open2(&tmp);
+    defer s.deinit();
+    const other = (try Lock.tryAcquire(testing.io, tmp.dir)).?;
+    s.setActiveCore(.nes, try .init("nestopia"), 0);
+    try testing.expectError(error.FileNotFound, tmp.dir.statFile(testing.io, file_name, .{}));
+    try expectActive("nestopia", s.activeCores(), .nes);
+    other.release();
+    s.tick(retry_ns);
+    try expectActive("nestopia", s.activeCores(), .nes);
+    try tmp.dir.deleteFile(testing.io, file_name);
+    try expectActive(null, s.activeCores(), .nes);
+
+    var homeless: Store = .init(testing.allocator, testing.io, null);
+    defer homeless.deinit();
+    homeless.setActiveCore(.nes, try .init("nestopia"), 0);
+    try expectActive("nestopia", homeless.activeCores(), .nes);
+}
+
+test "active cores: a bad value drops only that console" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const u8{ "7", "\"../x\"", "\"\"", "null", "{}" }) |bad| {
+        var buf: [256]u8 = undefined;
+        try writeFile(tmp.dir, file_name, try std.mem.print(&buf, "{{\"version\":1,\"active_cores\":{{\"nes\":{s},\"gb\":\"sameboy\",\"n64\":\"x\"}},\"audio\":{{\"volume_pct\":20,\"muted\":false}}}}", .{bad}));
+        var s = try open2(&tmp);
+        defer s.deinit();
+        try expectActive(null, s.activeCores(), .nes);
+        try expectActive("sameboy", s.activeCores(), .gb);
+        try testing.expectEqual(20, s.state.audio.?.volume_pct);
+    }
+    try writeFile(tmp.dir, file_name, "{\"version\":1,\"active_cores\":\"nestopia\"}");
+    var s = try open2(&tmp);
+    defer s.deinit();
+    try testing.expectEqual(ActiveCores{}, s.activeCores());
+}
+
+test "readActiveCores: what is in the file, and no directory made when there is none" {
+    if (os == .windows) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(root);
+    const env: dirs.Env = .{ .home = root };
+    try testing.expectEqual(ActiveCores{}, readActiveCores(testing.allocator, testing.io, env));
+    try testing.expectEqual(@as(usize, 0), try tmp_mod.countEntries(tmp.dir));
+    try testing.expectEqual(ActiveCores{}, readActiveCores(testing.allocator, testing.io, .{}));
+    try saveForTest(testing.allocator, env, .{ .active_cores = .sample });
+    try testing.expectEqual(ActiveCores.sample, readActiveCores(testing.allocator, testing.io, env));
 }
 
 test "what this version doesn't know stays in the file" {

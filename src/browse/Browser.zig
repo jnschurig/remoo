@@ -420,11 +420,21 @@ pub fn dropNews(b: *Browser) void {
     b.news.clearRetainingCapacity();
 }
 
-pub fn askInstall(b: *Browser, core: []const u8, unsigned: bool, out: *Effects) Allocator.Error!void {
-    const first = try b.gpa.print("Install {s} from the libretro buildbot?", .{core});
-    if (unsigned) {
-        b.openBox(.install, &.{ first, unsigned_note, install_hint }, first, out);
-    } else b.openBox(.install, &.{ first, install_hint }, first, out);
+pub fn askInstall(b: *Browser, core: []const u8, chosen_for: ?[]const u8, unsigned: bool, out: *Effects) Allocator.Error!void {
+    var w: std.Io.Writer.Allocating = .init(b.gpa);
+    errdefer w.deinit();
+    if (chosen_for) |console| w.writer.print("{s} uses {s}, which isn't downloaded", .{ console, core }) catch return error.OutOfMemory;
+    const gone_len = w.written().len;
+    w.writer.print("Install {s} from the libretro buildbot?", .{core}) catch return error.OutOfMemory;
+    const buf = try w.toOwnedSlice();
+    var lines: [4][]const u8 = undefined;
+    var n: usize = 0;
+    for ([_][]const u8{ buf[0..gone_len], buf[gone_len..], if (unsigned) unsigned_note else "", install_hint }) |line| {
+        if (line.len == 0) continue;
+        lines[n] = line;
+        n += 1;
+    }
+    b.openBox(.install, lines[0..n], buf, out);
 }
 
 pub fn askRunning(b: *Browser, name: []const u8, sessions: usize, out: *Effects) Allocator.Error!void {
@@ -2030,7 +2040,7 @@ test "Ctrl-C declines an install, and covers the progress box" {
     defer h.deinit();
     try h.start("/roms", &ten);
     h.out.clear();
-    try h.b.askInstall("snes9x", false, &h.out);
+    try h.b.askInstall("snes9x", null, false, &h.out);
     try testing.expect(has(try h.key(ctrl('c'), 0), .install_declined));
     h.out.clear();
     h.b.tick(5000 * ms, &h.out);
@@ -2050,7 +2060,7 @@ test "confirmations: install, progress, errors" {
     try h.start("/roms", &ten);
 
     h.out.clear();
-    try h.b.askInstall("snes9x", true, &h.out);
+    try h.b.askInstall("snes9x", null, true, &h.out);
     var v = h.b.boxView().?;
     try testing.expectEqual(BoxKind.install, v.kind);
     try testing.expectEqualStrings("Install snes9x from the libretro buildbot?", v.lines[0]);
@@ -2060,10 +2070,18 @@ test "confirmations: install, progress, errors" {
     try testing.expect(has(declined, .install_declined) and !has(declined, .install));
     try h.expectSelected("d0");
     h.out.clear();
-    try h.b.askInstall("gambatte", false, &h.out);
+    try h.b.askInstall("gambatte", null, false, &h.out);
     try testing.expectEqual(@as(usize, 2), h.b.boxView().?.lines.len);
     try testing.expect(has(try h.named(.enter), .install));
     try testing.expect(h.b.boxView() == null);
+
+    h.out.clear();
+    try h.b.askInstall("mesen", "NES", false, &h.out);
+    v = h.b.boxView().?;
+    try testing.expectEqual(@as(usize, 3), v.lines.len);
+    try testing.expectEqualStrings("NES uses mesen, which isn't downloaded", v.lines[0]);
+    try testing.expectEqualStrings("Install mesen from the libretro buildbot?", v.lines[1]);
+    _ = try h.named(.escape);
 
     h.out.clear();
     try h.b.installStarted("gambatte", &h.out);

@@ -13,6 +13,7 @@ const text = @import("../term/text.zig");
 const fs_path = @import("../fs/path.zig");
 const working = @import("../fs/cwd.zig");
 const layout = @import("../saves/layout.zig");
+const catalog = @import("../cores/catalog.zig");
 const map = @import("../controls/map.zig");
 const log_mod = @import("../log.zig");
 const detach = @import("../control/detach.zig");
@@ -267,6 +268,7 @@ pub fn remoo(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, opts: 
         null;
     var roms: Roms = .init(gpa, io, .{
         .env = env,
+        .store = &store,
         .browser = .{ .home = dirs.homeDir(builtin.os.tag, dirs.envFromProcess(env)), .leader = b.tuning.keys.leader, .roms_dir = roms_dir },
         .core = b.core,
         .cores_path = cores_path,
@@ -569,6 +571,7 @@ fn startPlaying(a: *App) !?Closed {
     var said: Io.Writer.Allocating = .init(p.arena);
     const started = try launch.start(p.arena, a.io, .{}, p.game, a.logging, p.cwd, a.dir.?, &said.writer) orelse {
         log.err("the session didn't start: {s}", .{std.mem.trimEnd(u8, said.written(), "\n")});
+        try said.writer.print("remoo: the core was {s}\n", .{catalog.coreOfPath(p.core_path)});
         p.failed = said.written();
         return .not_started;
     };
@@ -777,9 +780,9 @@ fn launchOver(a: *App, l: Roms.Launch) !?Closed {
     return a.startLeaving(.quit, a.clock.now());
 }
 
-fn launchFailed(a: *App, rom_path: []const u8, why: []const u8) Allocator.Error!void {
+fn launchFailed(a: *App, l: *const Roms.Launch, why: []const u8) Allocator.Error!void {
     const now = a.clock.now();
-    try a.roms.?.launchFailed(rom_path, why, now);
+    try a.roms.?.launchFailed(l, why, now);
     try a.player.hearRoms(now);
     a.panels.redrawAll();
 }
@@ -787,7 +790,7 @@ fn launchFailed(a: *App, rom_path: []const u8, why: []const u8) Allocator.Error!
 fn launchRom(a: *App, l: Roms.Launch) !void {
     defer l.free(a.gpa);
     const roms = a.roms.?;
-    const dir = a.dir orelse return a.launchFailed(l.rom, a.no_dir);
+    const dir = a.dir orelse return a.launchFailed(&l, a.no_dir);
     var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
     var kept = false;
     defer if (!kept) arena_state.deinit();
@@ -804,14 +807,14 @@ fn launchRom(a: *App, l: Roms.Launch) !void {
         .saves = saves,
     }, a.logging, roms.cfg.cwd, dir, &said.writer) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return a.launchFailed(l.rom, @errorName(err)),
-    } orelse return a.launchFailed(l.rom, said.written());
+        else => return a.launchFailed(&l, @errorName(err)),
+    } orelse return a.launchFailed(&l, said.written());
 
     app_log.info("launched {f} with {f}", .{ text.escaped(l.rom), text.escaped(l.core) });
     a.show(arena_state, started.meta, started.held) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         defer a.diag.* = .{};
-        return a.launchFailed(l.rom, a.diag.message());
+        return a.launchFailed(&l, a.diag.message());
     };
     kept = true;
     try roms.launched(l.rom);

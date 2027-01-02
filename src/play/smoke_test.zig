@@ -889,6 +889,7 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
         try r.expectExit(1);
         const leave = try r.leaveAt();
         try expectContains(r.out.items[leave..], "bad.state: invalid state");
+        try expectContains(r.out.items[leave..], "remoo: the core was ");
         try testing.expect(!sd.exists(resume_file));
     }
 }

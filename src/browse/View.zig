@@ -534,7 +534,7 @@ test "boxes: install, its progress, the switch confirmation and Ctrl-C" {
     defer h.deinit();
     try h.start("/r", &tree);
     const Case = struct { row: u32, want: []const u8 };
-    try h.b.askInstall("snes9x", true, &h.out);
+    try h.b.askInstall("snes9x", null, true, &h.out);
     try h.render();
     for ([_]Case{
         .{ .row = 5, .want = "Install snes9x from the libretro buildbot?" },

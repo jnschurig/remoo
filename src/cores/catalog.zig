@@ -84,6 +84,64 @@ pub const System = enum {
     pub fn fromName(n: []const u8) ?System {
         return std.meta.stringToEnum(System, n);
     }
+
+    pub fn console(s: System) Console {
+        return switch (s) {
+            .snes => .snes,
+            .nes => .nes,
+            .gb, .gbc => .gb,
+        };
+    }
+};
+
+pub const Console = enum {
+    snes,
+    nes,
+    gb,
+
+    pub fn label(c: Console) []const u8 {
+        return switch (c) {
+            .snes => "SNES",
+            .nes => "NES",
+            .gb => "Game Boy / Color",
+        };
+    }
+
+    pub fn cores(c: Console) []const []const u8 {
+        return c.systems()[0].cores();
+    }
+
+    pub fn systems(c: Console) []const System {
+        return switch (c) {
+            .snes => &.{.snes},
+            .nes => &.{.nes},
+            .gb => &.{ .gb, .gbc },
+        };
+    }
+
+    pub fn fromName(n: []const u8) ?Console {
+        return (System.fromName(n) orelse return null).console();
+    }
+};
+
+pub const CoreName = struct {
+    buf: [max_core_name]u8 = @splat(0),
+    len: u8,
+
+    pub fn init(n: []const u8) error{InvalidName}!CoreName {
+        if (!validCoreName(n)) return error.InvalidName;
+        var c: CoreName = .{ .len = @intCast(n.len) };
+        @memcpy(c.buf[0..n.len], n);
+        return c;
+    }
+
+    pub fn slice(c: *const CoreName) []const u8 {
+        return c.buf[0..c.len];
+    }
+
+    pub fn jsonStringify(c: CoreName, jw: anytype) !void {
+        try jw.write(c.slice());
+    }
 };
 
 const rom_extensions = [_]struct { []const u8, System }{
@@ -157,6 +215,11 @@ pub fn libFileName(buf: *LibNameBuf, core: []const u8, platform: Platform) []con
     return std.mem.print(buf, "{s}_libretro.{s}", .{ core, platform.libExt() }) catch unreachable;
 }
 
+pub fn coreOfPath(path: []const u8) []const u8 {
+    const stem = std.Io.Dir.path.stem(path);
+    return if (std.mem.cutSuffix(u8, stem, "_libretro")) |name| name else stem;
+}
+
 const testing = std.testing;
 
 test "native is one of the six" {
@@ -181,6 +244,30 @@ test "system map" {
     try testing.expectEqualStrings("nestopia", System.nes.alternative().?);
     try testing.expectEqualStrings("gambatte", System.gbc.defaultCore());
     try testing.expectEqualStrings("sameboy", System.gb.alternative().?);
+}
+
+test "consoles: Game Boy and Color are one" {
+    for (std.enums.values(Console)) |c| for (c.systems()) |s| {
+        try testing.expectEqual(c, s.console());
+        try testing.expectEqual(c, Console.fromName(@tagName(s)).?);
+        try testing.expectEqualDeep(c.cores(), s.cores());
+    };
+    try testing.expectEqual(Console.gb, Console.fromName("gbc").?);
+    try testing.expectEqual(null, Console.fromName("fceumm"));
+}
+
+test "CoreName holds a valid name" {
+    const name: CoreName = try .init("snes9x");
+    try testing.expectEqualStrings("snes9x", name.slice());
+    const longest: CoreName = try .init(&a64);
+    try testing.expectEqualStrings(&a64, longest.slice());
+    for ([_][]const u8{ "", "../x", &a65 }) |bad| try testing.expectError(error.InvalidName, CoreName.init(bad));
+}
+
+test "coreOfPath" {
+    const dir = "a" ++ std.Io.Dir.path.sep_str;
+    try testing.expectEqualStrings("fceumm", coreOfPath(dir ++ "fceumm_libretro.dylib"));
+    try testing.expectEqualStrings("my_core", coreOfPath(dir ++ "my_core.so"));
 }
 
 test "systemForRom" {

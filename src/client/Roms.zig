@@ -8,6 +8,7 @@ const text = @import("../term/text.zig");
 const path = @import("../fs/path.zig");
 const fs_reason = @import("../fs/reason.zig");
 const LastRom = @import("../state/last_rom.zig").LastRom;
+const Store = @import("../state/Store.zig");
 const resolve = @import("../cores/resolve.zig");
 const catalog = @import("../cores/catalog.zig");
 const CoreContext = @import("../cores/Context.zig");
@@ -32,6 +33,7 @@ const max_reason_lines = 4;
 
 pub const Config = struct {
     env: *const std.process.Environ.Map,
+    store: *const Store,
     browser: Browser.Config,
     core: []const u8,
     cores_path: ?[]const u8,
@@ -44,6 +46,10 @@ pub const Launch = struct {
     rom: []u8,
     core: []u8,
     beside_others: bool = false,
+
+    pub fn coreName(l: *const Launch) []const u8 {
+        return catalog.coreOfPath(l.core);
+    }
 
     pub fn free(l: Launch, gpa: Allocator) void {
         gpa.free(l.rom);
@@ -89,7 +95,7 @@ pub fn openLast(arena: Allocator, io: Io, saved: ?LastRom, core_flag: bool) Allo
     const name = Io.Dir.path.basename(lr.path);
     if (try missing(arena, io, lr.path)) |why| {
         l.notice = try arena.print("Last ROM {s}: {s}", .{ why, name });
-    } else if (if (core_flag) null else try missing(arena, io, lr.core)) |why| {
+    } else if (if (core_flag or catalog.systemForRom(lr.path) != null) null else try missing(arena, io, lr.core)) |why| {
         l.notice = try arena.print("Last ROM's core {s}: {s}", .{ why, Io.Dir.path.basename(lr.core) });
     } else l.launch = true;
     return l;
@@ -111,7 +117,7 @@ pub fn joinNotices(arena: Allocator, a: []const u8, b: []const u8) Allocator.Err
 
 const PendingLaunch = struct {
     rom: []u8,
-    core: []const u8,
+    core: catalog.CoreName,
     system: ?catalog.System,
     installing: bool = false,
 };
@@ -259,7 +265,7 @@ fn reveal(r: *Roms, rom: []const u8, now: i96) Allocator.Error!void {
 
 pub fn launchAtStart(r: *Roms, last: OpenLast, now: i96) Allocator.Error!void {
     log.info("roms.open_last: launching {f}", .{text.escaped(last.rom)});
-    if (r.cfg.core.len > 0) {
+    if (r.cfg.core.len > 0 or catalog.systemForRom(last.rom) != null) {
         try r.launch(last.rom);
         if (r.ready != null) return;
         r.is_open = true;
@@ -286,27 +292,39 @@ pub fn unloaded(r: *Roms) Allocator.Error!void {
     r.dirty = true;
 }
 
-pub fn launchFailed(r: *Roms, rom: []const u8, why: []const u8, now: i96) Allocator.Error!void {
-    try r.reveal(rom, now);
-    try r.showFailure(rom, why);
+pub fn launchFailed(r: *Roms, l: *const Launch, why: []const u8, now: i96) Allocator.Error!void {
+    try r.reveal(l.rom, now);
+    try r.showFailureIn(l.rom, l.coreName(), why);
 }
 
 fn showFailure(r: *Roms, rom: []const u8, why: []const u8) Allocator.Error!void {
-    log.err("cannot launch {f}: {f}", .{ text.escaped(rom), text.escaped(why) });
+    return r.showFailureIn(rom, null, why);
+}
+
+fn showFailureIn(r: *Roms, rom: []const u8, core: ?[]const u8, why: []const u8) Allocator.Error!void {
+    log.err("cannot launch {f} with {f}: {f}", .{ text.escaped(rom), text.escaped(core orelse "no core"), text.escaped(why) });
     var first: text.Message(256) = .{};
     first.set("Launch failed: {s}", .{Io.Dir.path.stem(rom)});
-    var lines: [max_reason_lines + 1][]const u8 = undefined;
+    var which: text.Message(256) = .{};
+    var lines: [max_reason_lines + 2][]const u8 = undefined;
     lines[0] = first.message();
     var n: usize = 1;
+    if (core) |c| {
+        which.set("Core: {s}", .{c});
+        lines[1] = which.message();
+        n = 2;
+    }
+    const told = n;
     var it = std.mem.tokenizeScalar(u8, why, '\n');
     while (it.next()) |line| : (n += 1) {
-        if (n > max_reason_lines) break;
+        if (n == told + max_reason_lines) break;
         lines[n] = if (std.mem.startsWith(u8, line, "remoo: ")) line["remoo: ".len..] else line;
     }
-    if (n > 1)
-        try r.browser.tell(.err, "{s} ({s})", .{ lines[0], lines[1] })
+    const reason = if (n > told) lines[told] else "no reason given";
+    if (core) |c|
+        try r.browser.tell(.err, "{s} ({s}: {s})", .{ lines[0], c, reason })
     else
-        try r.browser.tell(.err, "{s}", .{lines[0]});
+        try r.browser.tell(.err, "{s} ({s})", .{ lines[0], reason });
     try r.browser.showError(lines[0..n], &r.fx);
 }
 
@@ -347,7 +365,7 @@ fn applyEffects(r: *Roms, t: i96) Allocator.Error!Did {
             .open_sessions => did.sessions = true,
             .install => try r.startInstall(),
             .install_declined => if (r.pending_launch) |pl| {
-                log.info("launch of {f} dropped: {s} not installed", .{ text.escaped(pl.rom), pl.core });
+                log.info("launch of {f} dropped: {s} not installed", .{ text.escaped(pl.rom), pl.core.slice() });
                 r.dropPendingLaunch();
             },
             .cancel_install => try r.cancelInstall(),
@@ -380,11 +398,11 @@ fn launch(r: *Roms, rom_in: []const u8) Allocator.Error!void {
         .not_installed => |ni| {
             const platform: catalog.Platform = .native();
             if (platform.buildbotDir() == null) return r.showFailure(rom, commands.windows_aarch64_msg);
-            log.info("{f}: {s} isn't installed; asking to install it", .{ text.escaped(rom), ni.core });
+            log.info("{f}: {s} isn't installed; asking to install it", .{ text.escaped(rom), ni.core.slice() });
             owned = false;
             r.dropPendingLaunch();
             r.pending_launch = .{ .rom = rom, .core = ni.core, .system = ni.system };
-            try r.browser.askInstall(ni.core, !platform.signed(), &r.fx);
+            try r.browser.askInstall(ni.core.slice(), if (ni.chosenFor()) |c| c.label() else null, !platform.signed(), &r.fx);
         },
     }
 }
@@ -392,7 +410,7 @@ fn launch(r: *Roms, rom_in: []const u8) Allocator.Error!void {
 fn resolveCore(r: *Roms, rom: []const u8, why: *resolve.Reason) !resolve.Outcome {
     const cores = try resolve.openCoresFor(r.io, r.cfg.cores_path, r.cfg.core, why);
     defer resolve.closeCores(cores);
-    return resolve.resolveOutcome(r.gpa, cores, r.cfg.core, rom, why);
+    return resolve.resolveOutcome(r.gpa, cores, r.cfg.core, rom, r.cfg.store.activeCores(), why);
 }
 
 fn dropPendingLaunch(r: *Roms) void {
@@ -408,23 +426,23 @@ fn startInstall(r: *Roms) Allocator.Error!void {
         defer r.dropPendingLaunch();
         return r.showFailure(pl.rom, why.message());
     };
-    const started = inst.start(pl.core, pl.system) catch |e| {
+    const started = inst.start(pl.core.slice(), pl.system) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
-        log.err("cannot start the install of {s}: {t}", .{ pl.core, e });
+        log.err("cannot start the install of {s}: {t}", .{ pl.core.slice(), e });
         defer r.dropPendingLaunch();
         return r.showFailure(pl.rom, @errorName(e));
     };
     switch (started) {
         .started => {
             r.pending_launch.?.installing = true;
-            try r.browser.installStarted(pl.core, &r.fx);
+            try r.browser.installStarted(pl.core.slice(), &r.fx);
         },
         .refused => |msg| {
             defer r.dropPendingLaunch();
             try r.showFailure(pl.rom, msg);
         },
         .busy => {
-            log.info("install of {s} not started: a cancelled one is still ending", .{pl.core});
+            log.info("install of {s} not started: a cancelled one is still ending", .{pl.core.slice()});
             r.dropPendingLaunch();
             try r.browser.tell(.warning, "A cancelled install is still ending", .{});
             r.dirty = true;
@@ -449,7 +467,7 @@ fn getInstaller(r: *Roms, why: *text.Message(256)) ?*Installer {
 fn cancelInstall(r: *Roms) Allocator.Error!void {
     if (r.installer) |*inst| inst.cancel();
     const pl = r.pending_launch orelse return;
-    log.info("install of {s} cancelled; {f} not launched", .{ pl.core, text.escaped(pl.rom) });
+    log.info("install of {s} cancelled; {f} not launched", .{ pl.core.slice(), text.escaped(pl.rom) });
     r.dropPendingLaunch();
     try r.browser.tell(.news, "Install cancelled", .{});
     r.dirty = true;
@@ -469,7 +487,7 @@ fn pollInstaller(r: *Roms) Allocator.Error!void {
             const pl = r.installingLaunch() orelse return log.info("a cancelled install ended", .{});
             r.browser.installEnded(&r.fx);
             r.pending_launch = null;
-            log.info("installed {s}; launching {f}", .{ pl.core, text.escaped(pl.rom) });
+            log.info("installed {s}; launching {f}", .{ pl.core.slice(), text.escaped(pl.rom) });
             var why: resolve.Reason = .{};
             const outcome = r.resolveCore(pl.rom, &why) catch |e| {
                 defer r.gpa.free(pl.rom);
@@ -488,8 +506,8 @@ fn pollInstaller(r: *Roms) Allocator.Error!void {
             const pl = r.installingLaunch() orelse return log.info("a cancelled install ended", .{});
             r.browser.installEnded(&r.fx);
             defer r.dropPendingLaunch();
-            log.err("install of {s} failed: {s}", .{ pl.core, msg });
-            try r.showFailure(pl.rom, msg);
+            log.err("install of {s} failed: {s}", .{ pl.core.slice(), msg });
+            try r.showFailureIn(pl.rom, pl.core.slice(), msg);
         },
         .canceled => log.info("a cancelled install ended", .{}),
     }
@@ -684,7 +702,7 @@ test "startup: Esc falls back from the saved directory; the path prompt takes ov
     try testing.expectEqual(Startup.Action.wait, s.step(.tick, 10 * startup_timeout_ns));
 }
 
-test "openLast: nothing played; the ROM or its core missing; --core skips the core check" {
+test "openLast: nothing played; the ROM missing; its core missing, which counts only when the extension names no console and there is no --core" {
     if (is_windows) return error.SkipZigTest;
     const lv = logs.quiet();
     defer logs.restore(lv);
@@ -693,10 +711,12 @@ test "openLast: nothing played; the ROM or its core missing; --core skips the co
     const arena = arena_state.allocator();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "game.bin", .data = "rom" });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "game.sfc", .data = "rom" });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "core.so", .data = "core" });
     const root = try tmp.dir.realPathFileAlloc(testing.io, ".", arena);
-    const rom = try Io.Dir.path.join(arena, &.{ root, "game.sfc" });
+    const rom = try Io.Dir.path.join(arena, &.{ root, "game.bin" });
+    const snes = try Io.Dir.path.join(arena, &.{ root, "game.sfc" });
     const core = try Io.Dir.path.join(arena, &.{ root, "core.so" });
     const gone = try Io.Dir.path.join(arena, &.{ root, "gone.sfc" });
 
@@ -716,6 +736,7 @@ test "openLast: nothing played; the ROM or its core missing; --core skips the co
     try testing.expect(!no_core.launch);
     try testing.expectEqualStrings("Last ROM's core missing: gone.sfc", no_core.notice);
     try testing.expect((try openLast(arena, testing.io, .{ .path = rom, .core = gone }, true)).?.launch);
+    try testing.expect((try openLast(arena, testing.io, .{ .path = snes, .core = gone }, false)).?.launch);
 
     const dir = (try openLast(arena, testing.io, .{ .path = root, .core = core }, false)).?;
     try testing.expect(!dir.launch);

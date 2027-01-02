@@ -17,6 +17,8 @@ const launch = @import("client/launch.zig");
 const CoreContext = @import("cores/Context.zig");
 const core_commands = @import("cores/commands.zig");
 const core_resolve = @import("cores/resolve.zig");
+const StateStore = @import("state/Store.zig");
+const ActiveCores = @import("state/active_cores.zig").ActiveCores;
 const startup = @import("config/startup.zig");
 const config_lua = @import("config/lua.zig");
 const Opening = @import("client/Opening.zig");
@@ -176,7 +178,7 @@ fn runCommand(init: std.process.Init) !u8 {
                 },
                 .exit => |code| return code,
             };
-            opts.play.core_path = try resolveCore(init, cores_dir, opts.play.core, opts.play.rom, stderr) orelse return 1;
+            opts.play.core_path = try resolveCore(init, cores_dir, opts.play.core, opts.play.rom, StateStore.readActiveCores(init.gpa, io, env), stderr) orelse return 1;
             var diag: host.Diagnostic = .{};
             const logging: launch.Log = .{ .level = cfg.log.level, .file = opts.log_file, .dir = log_dir };
             break :blk App.play(init.gpa, io, init.environ_map, &opts, logging, stdout, stderr, &diag) catch |err| {
@@ -218,7 +220,8 @@ fn runCommand(init: std.process.Init) !u8 {
                 .file => |f| r.state_file = f,
                 .exit => |code| return code,
             };
-            opts.run.core = try resolveCore(init, cores_dir, opts.run.core, opts.run.rom, stderr) orelse return 1;
+            const active: ?ActiveCores = if (r.playable) StateStore.readActiveCores(init.gpa, io, env) else null;
+            opts.run.core = try resolveCore(init, cores_dir, opts.run.core, opts.run.rom, active, stderr) orelse return 1;
             var diag: host.Diagnostic = .{};
             var child: detach.Child = .{ .stdout = &stdout_fw, .stderr = &stderr_fw };
             run.run(init.gpa, io, &opts.run, env, if (opts.run.detached_child) &child else null, stdout, stderr, &diag) catch |err| {
@@ -265,14 +268,14 @@ fn askOnTerminal(io: std.Io, question: []const u8) bool {
     return std.ascii.eqlIgnoreCase(answer, "y") or std.ascii.eqlIgnoreCase(answer, "yes");
 }
 
-fn resolveCore(init: std.process.Init, cores_dir: ?[]const u8, core_arg: []const u8, rom: []const u8, stderr: *std.Io.Writer) !?[]const u8 {
+fn resolveCore(init: std.process.Init, cores_dir: ?[]const u8, core_arg: []const u8, rom: []const u8, active: ?ActiveCores, stderr: *std.Io.Writer) !?[]const u8 {
     var why: core_resolve.Reason = .{};
     const cores = core_resolve.openCoresFor(init.io, cores_dir, core_arg, &why) catch |err| switch (err) {
         error.Reported => return noCore(stderr, &why),
         else => return err,
     };
     defer core_resolve.closeCores(cores);
-    return core_resolve.resolve(init.arena.allocator(), cores, core_arg, rom, &why) catch |err| switch (err) {
+    return core_resolve.resolve(init.arena.allocator(), cores, core_arg, rom, active, &why) catch |err| switch (err) {
         error.Reported => return noCore(stderr, &why),
         else => return err,
     };

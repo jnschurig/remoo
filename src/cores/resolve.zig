@@ -3,6 +3,7 @@ const catalog = @import("catalog.zig");
 const text = @import("text.zig");
 const store_mod = @import("store.zig");
 const term_text = @import("../term/text.zig");
+const ActiveCores = @import("../state/active_cores.zig").ActiveCores;
 const Store = store_mod.Store;
 
 const log = std.log.scoped(.cores);
@@ -60,41 +61,62 @@ pub const Outcome = union(enum) {
 };
 
 pub const NotInstalled = struct {
-    core: []const u8,
+    core: catalog.CoreName,
     system: ?catalog.System,
+    chosen: bool = false,
+
+    pub fn chosenFor(n: *const NotInstalled) ?catalog.Console {
+        return if (n.chosen) n.system.?.console() else null;
+    }
 };
 
-pub fn resolve(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8, rom: []const u8, why: *Reason) ![]u8 {
-    return switch (try resolveOutcome(gpa, cores, core_arg, rom, why)) {
+const Pick = enum {
+    flag,
+    active,
+    default,
+    alternative,
+
+    fn text(p: Pick) []const u8 {
+        return switch (p) {
+            .flag => "--core",
+            .active => "the active core",
+            .default => "the default core",
+            .alternative => "the first downloaded alternative",
+        };
+    }
+};
+
+pub fn resolve(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8, rom: []const u8, active: ?ActiveCores, why: *Reason) ![]u8 {
+    return switch (try resolveOutcome(gpa, cores, core_arg, rom, active, why)) {
         .path => |p| p,
-        .not_installed => |n| notInstalled(why, if (core_arg.len > 0) core_arg else @tagName(n.system.?)),
+        .not_installed => |n| if (n.chosenFor()) |console|
+            fail(why, "{s} uses {s}, which isn't downloaded; run: remoo core install {s}", .{ console.label(), n.core.slice(), n.core.slice() })
+        else
+            notInstalled(why, if (core_arg.len > 0) core_arg else @tagName(n.system.?)),
     };
 }
 
-pub fn resolveOutcome(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8, rom: []const u8, why: *Reason) !Outcome {
-    if (core_arg.len > 0 and isPath(core_arg)) return .{ .path = try gpa.dupe(u8, core_arg) };
-
-    var one: [1][]const u8 = undefined;
-    var candidates: []const []const u8 = undefined;
-    var missing: NotInstalled = undefined;
-    if (core_arg.len > 0) {
-        if (catalog.System.fromName(core_arg)) |s| {
-            candidates = s.cores();
-            missing = .{ .core = s.defaultCore(), .system = s };
-        } else if (catalog.validCoreName(core_arg)) {
-            one = .{core_arg};
-            candidates = &one;
-            missing = .{ .core = core_arg, .system = null };
-        } else {
-            return fail(why, "'{f}' is not a core path, a system (" ++ catalog.systems_text ++ ") or a core name (" ++ catalog.core_name_rule ++ ")", .{text.sanitized(core_arg)});
-        }
-    } else {
-        const s = catalog.systemForRom(rom) orelse
-            return fail(why, "cannot tell the system from the extension of {f} (known: " ++ catalog.rom_extensions_text ++ "); pass --core <name|path>", .{text.sanitized(rom)});
-        candidates = s.cores();
-        missing = .{ .core = s.defaultCore(), .system = s };
+pub fn resolveOutcome(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8, rom: []const u8, active: ?ActiveCores, why: *Reason) !Outcome {
+    if (core_arg.len > 0 and isPath(core_arg)) {
+        log.info("core {f}: {s}", .{ text.sanitized(core_arg), Pick.flag.text() });
+        return .{ .path = try gpa.dupe(u8, core_arg) };
     }
-    const label = if (core_arg.len > 0) core_arg else @tagName(missing.system.?);
+
+    const system: ?catalog.System = if (core_arg.len > 0)
+        catalog.System.fromName(core_arg)
+    else
+        catalog.systemForRom(rom) orelse
+            return fail(why, "cannot tell the system from the extension of {f} (known: " ++ catalog.rom_extensions_text ++ "); pass --core <name|path>", .{text.sanitized(rom)});
+    const chosen: ?catalog.CoreName = if (system) |s| if (active) |a| a.get(s.console()) else null else null;
+    const missing: NotInstalled = if (chosen) |c|
+        .{ .core = c, .system = system, .chosen = true }
+    else if (system) |s|
+        .{ .core = catalog.CoreName.init(s.defaultCore()) catch unreachable, .system = s }
+    else
+        .{ .core = catalog.CoreName.init(core_arg) catch
+            return fail(why, "'{f}' is not a core path, a system (" ++ catalog.systems_text ++ ") or a core name (" ++ catalog.core_name_rule ++ ")", .{text.sanitized(core_arg)}), .system = null };
+    const one: [1][]const u8 = .{missing.core.slice()};
+    const candidates: []const []const u8 = if (system != null and chosen == null) system.?.cores() else &one;
 
     const store = switch (cores) {
         .dir => |s| s,
@@ -102,7 +124,7 @@ pub fn resolveOutcome(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8
         .no_home => return fail(why, "no cores directory (home directory not set); pass --core <path>", .{}),
     };
 
-    for (candidates) |core| {
+    for (candidates, 0..) |core, i| {
         const c = store.check(gpa, core) catch |e| switch (e) {
             error.NotInstalled => continue,
             else => return e,
@@ -112,7 +134,11 @@ pub fn resolveOutcome(gpa: std.mem.Allocator, cores: Cores, core_arg: []const u8
         errdefer gpa.free(lib_path);
         switch (c.status) {
             .ok => {
-                log.info("--core {s}: {s} ({s})", .{ label, core, lib_path });
+                const pick: Pick = if (system == null) .flag else if (chosen != null) .active else if (i == 0) .default else .alternative;
+                log.info("core {s}: {s}{s}{s} ({f})", .{
+                    core,                                        pick.text(),              if (system != null) " for " else "",
+                    if (system) |s| s.console().label() else "", text.sanitized(lib_path),
+                });
                 return .{ .path = lib_path };
             },
             .modified => return fail(why, "{f} was modified since it was pinned (its sha256 no longer matches); run: remoo core update {s}", .{ text.sanitized(lib_path), core }),
@@ -144,6 +170,7 @@ const logs = @import("../testing/logs.zig");
 const Fixture = struct {
     tmp: testing.TmpDir,
     why: Reason = .{},
+    active: ?ActiveCores = null,
     log_level: std.log.Level,
 
     fn init() Fixture {
@@ -168,7 +195,7 @@ const Fixture = struct {
     }
 
     fn expectPath(f: *Fixture, want_core: []const u8, core_arg: []const u8, rom: []const u8) !void {
-        const got = try resolve(testing.allocator, f.cores(), core_arg, rom, &f.why);
+        const got = try resolve(testing.allocator, f.cores(), core_arg, rom, f.active, &f.why);
         defer testing.allocator.free(got);
         const want = try f.store().libPath(testing.allocator, want_core);
         defer testing.allocator.free(want);
@@ -178,7 +205,7 @@ const Fixture = struct {
 
     fn expectRefused(f: *Fixture, cores_: Cores, core_arg: []const u8, rom: []const u8, want: []const u8) !void {
         f.why.clear();
-        try testing.expectError(error.Reported, resolve(testing.allocator, cores_, core_arg, rom, &f.why));
+        try testing.expectError(error.Reported, resolve(testing.allocator, cores_, core_arg, rom, f.active, &f.why));
         const got = try testing.allocator.print("remoo: {s}\n", .{f.why.message()});
         defer testing.allocator.free(got);
         try testing.expectEqualStrings(want, got);
@@ -194,7 +221,7 @@ test "a path is used as is, with no cores dir and no pin check" {
     var f: Fixture = .init();
     defer f.deinit();
     for ([_]Cores{ .none, .no_home, f.cores() }) |c| {
-        const got = try resolve(testing.allocator, c, "x/not_there.so", "g.zip", &f.why);
+        const got = try resolve(testing.allocator, c, "x/not_there.so", "g.zip", .sample, &f.why);
         defer testing.allocator.free(got);
         try testing.expectEqualStrings("x/not_there.so", got);
     }
@@ -258,17 +285,49 @@ test "resolveOutcome: not installed names the core to install" {
         .{ .cores = f.cores(), .arg = "gbc", .rom = "g.zip", .core = "gambatte", .system = .gbc },
         .{ .cores = f.cores(), .arg = "mgba", .rom = "g.gba", .core = "mgba", .system = null },
     }) |c| {
-        const o = try resolveOutcome(testing.allocator, c.cores, c.arg, c.rom, &f.why);
-        try testing.expectEqualStrings(c.core, o.not_installed.core);
+        const o = try resolveOutcome(testing.allocator, c.cores, c.arg, c.rom, null, &f.why);
+        try testing.expectEqualStrings(c.core, o.not_installed.core.slice());
         try testing.expectEqual(c.system, o.not_installed.system);
     }
     try testing.expectEqualStrings("", f.why.message());
 
     try f.install("snes9x", "snes lib");
-    const o = try resolveOutcome(testing.allocator, f.cores(), "", "g.sfc", &f.why);
+    const o = try resolveOutcome(testing.allocator, f.cores(), "", "g.sfc", null, &f.why);
     defer testing.allocator.free(o.path);
-    try testing.expectError(error.Reported, resolveOutcome(testing.allocator, .no_home, "", "g.sfc", &f.why));
-    try testing.expectError(error.Reported, resolveOutcome(testing.allocator, f.cores(), "", "g.zip", &f.why));
+    try testing.expectError(error.Reported, resolveOutcome(testing.allocator, .no_home, "", "g.sfc", null, &f.why));
+    try testing.expectError(error.Reported, resolveOutcome(testing.allocator, f.cores(), "", "g.zip", null, &f.why));
+}
+
+test "an active core is used for its console, by extension and by system name; --core <name|path> beats it" {
+    var f: Fixture = .init();
+    defer f.deinit();
+    for ([_][]const u8{ "fceumm", "nestopia", "gambatte", "sameboy", "snes9x" }) |core| try f.install(core, core);
+    try f.expectPath("fceumm", "", "g.nes");
+    f.active = .sample;
+    try f.expectPath("nestopia", "", "g.nes");
+    try f.expectPath("nestopia", "nes", "g.bin");
+    for ([_][]const u8{ "gb", "gbc" }) |name| try f.expectPath("sameboy", name, "g.bin");
+    for ([_][]const u8{ "g.gb", "g.gbc" }) |rom| try f.expectPath("sameboy", "", rom);
+    try f.expectPath("snes9x", "", "g.sfc");
+    try f.expectPath("fceumm", "fceumm", "g.nes");
+    f.active = null;
+    try f.expectPath("fceumm", "nes", "g.nes");
+    try f.expectPath("gambatte", "gbc", "g.gbc");
+}
+
+test "an active core that is gone is named, and no other core is used" {
+    var f: Fixture = .init();
+    defer f.deinit();
+    try f.install("fceumm", "fceumm");
+    f.active = .sample;
+    const want = "remoo: NES uses nestopia, which isn't downloaded; run: remoo core install nestopia\n";
+    for ([_]Cores{ f.cores(), .none }) |cores| {
+        try f.expectRefused(cores, "", "g.nes", want);
+        try f.expectRefused(cores, "nes", "g.nes", want);
+    }
+    const o = try resolveOutcome(testing.allocator, f.cores(), "", "g.nes", f.active, &f.why);
+    try testing.expectEqualStrings("nestopia", o.not_installed.core.slice());
+    try testing.expectEqual(catalog.Console.nes, o.not_installed.chosenFor().?);
 }
 
 test "a modified, missing or broken core is refused with the update hint" {
