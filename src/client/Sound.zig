@@ -6,7 +6,7 @@ const pace = @import("../audio/pace.zig");
 const Modes = @import("../play/Modes.zig");
 const Viewer = @import("../play/Viewer.zig");
 const stats_line = @import("../play/stats_line.zig");
-const state = @import("../state.zig");
+const Audio = @import("../state/audio.zig").Audio;
 const proto = @import("../control/proto.zig");
 const Link = @import("Link.zig");
 const Opening = @import("Opening.zig");
@@ -259,7 +259,7 @@ const Follower = struct {
     }
 };
 
-pub fn adjust(s: *Sound, cmd: Modes.AudioCmd) ?state.Audio {
+pub fn adjust(s: *Sound, cmd: Modes.AudioCmd) ?Audio {
     const o = s.output orelse return null;
     if (s.unavailable) return null;
     switch (cmd) {
@@ -727,8 +727,8 @@ test "the audio keys change the client's own level, to be remembered" {
     try joinedPeer(&p, &r, &s);
     try p.say(&r.link, listening);
     try untilOpened(&r, &s);
-    try testing.expectEqual(state.Audio{ .volume_pct = 70 }, s.adjust(.volume_up).?);
-    try testing.expectEqual(state.Audio{ .volume_pct = 70, .muted = true }, s.adjust(.toggle_mute).?);
-    try testing.expectEqual(state.Audio{ .volume_pct = 60 }, s.adjust(.volume_down).?);
+    try testing.expectEqual(Audio{ .volume_pct = 70, .muted = false }, s.adjust(.volume_up).?);
+    try testing.expectEqual(Audio{ .volume_pct = 70, .muted = true }, s.adjust(.toggle_mute).?);
+    try testing.expectEqual(Audio{ .volume_pct = 60, .muted = false }, s.adjust(.volume_down).?);
     try testing.expectEqual(Viewer.AudioStatus{ .on = .{ .volume = 60, .muted = false } }, s.status());
 }

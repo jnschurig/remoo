@@ -1238,7 +1238,7 @@ test "what a panel reports is listed, logged and shown in its status line" {
     var a: Alone = undefined;
     try a.init();
     defer a.deinit();
-    var roms: Roms = .init(testing.allocator, testing.io, .{ .env = undefined, .browser = .{}, .core = "", .cores_path = null, .buildbot_url = null, .first = null, .cwd = "/" });
+    var roms: Roms = .init(testing.allocator, testing.io, .{ .env = undefined, .store = undefined, .browser = .{}, .core = "", .cores_path = null, .buildbot_url = null, .first = null, .cwd = "/" });
     defer roms.deinit();
     a.panels.showRoms(&roms);
     roms.is_open = true;

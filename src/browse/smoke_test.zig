@@ -2,7 +2,10 @@ const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
 const dirs = @import("../fs/dirs.zig");
-const state = @import("../state.zig");
+const State = @import("../state/State.zig");
+const Store = @import("../state/Store.zig");
+const catalog = @import("../cores/catalog.zig");
+const cores = @import("../cores/store.zig");
 const Reader = @import("../gamepad/Reader.zig");
 const pty = @import("../testing/pty.zig");
 const Instances = @import("../testing/Instances.zig");
@@ -65,15 +68,34 @@ const Tree = struct {
         t.in.deinit();
     }
 
-    fn stateDir(t: *Tree, gpa: std.mem.Allocator) !std.Io.Dir {
-        const home = try gpa.print("{s}/home", .{t.root});
-        defer gpa.free(home);
-        const xdg = try gpa.print("{s}/state", .{t.root});
-        defer gpa.free(xdg);
-        const sd = try dirs.stateDir(gpa, builtin.os.tag, .{ .home = home, .xdg_state_home = xdg });
-        defer gpa.free(sd);
-        try std.Io.Dir.cwd().createDirPath(testing.io, sd);
-        return std.Io.Dir.cwd().openDir(testing.io, sd, .{});
+    fn stateEnv(t: *const Tree, arena: std.mem.Allocator) !dirs.Env {
+        return .{ .home = try arena.print("{s}/home", .{t.root}), .xdg_state_home = try arena.print("{s}/state", .{t.root}) };
+    }
+
+    fn installCore(t: *const Tree, arena: std.mem.Allocator, name: []const u8) ![]const u8 {
+        const io = testing.io;
+        const path = try dirs.coresDir(arena, builtin.os.tag, .{ .home = try arena.print("{s}/home", .{t.root}) });
+        const dir = try std.Io.Dir.cwd().createDirPathOpen(io, path, .{});
+        defer dir.close(io);
+        const lib = try std.Io.Dir.cwd().readFileAlloc(io, @import("test_options").test_core_path, arena, .unlimited);
+        const store: cores.Store = .{ .io = io, .dir = dir, .path = path, .platform = .native() };
+        try cores.installForTest(store, arena, name, lib, null);
+        return store.libPath(arena, name);
+    }
+
+    fn setActive(t: *const Tree, arena: std.mem.Allocator, console: catalog.Console, name: []const u8) !void {
+        var st = try t.loadState(arena);
+        var active = st.active_cores orelse @TypeOf(st.active_cores.?){};
+        active.set(console, try .init(name));
+        st.active_cores = active;
+        try t.saveState(arena, st);
+    }
+
+    fn command(t: *Tree, gpa: std.mem.Allocator, args: []const [:0]const u8) !pty.Run {
+        const all = try std.mem.concat(gpa, [:0]const u8, &.{ args, &.{ "--no-config", "--log-file", t.log_path } });
+        defer gpa.free(all);
+        const env = [_][:0]const u8{ t.env[0], t.env[1], t.env[2], t.env[3], t.env[4] };
+        return pty.runRemoo(gpa, .{ .args = all, .log_path = t.log_path, .env = &env, .cwd = t.roms }, &.{});
     }
 
     fn savesHas(t: *Tree, gpa: std.mem.Allocator, sub: []const u8) !bool {
@@ -90,17 +112,14 @@ const Tree = struct {
         return true;
     }
 
-    fn saveState(t: *Tree, gpa: std.mem.Allocator, st: state.State) !void {
-        var d = try t.stateDir(gpa);
-        defer d.close(testing.io);
-        try state.write(testing.io, gpa, d, st);
+    fn saveState(t: *const Tree, gpa: std.mem.Allocator, st: State) !void {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        try Store.saveForTest(gpa, try t.stateEnv(arena.allocator()), st);
     }
 
-    fn loadState(t: *Tree, gpa: std.mem.Allocator) !state.State {
-        var d = try t.stateDir(gpa);
-        defer d.close(testing.io);
-        var warning: ?[]const u8 = null;
-        return state.load(testing.io, gpa, d, &warning);
+    fn loadState(t: *const Tree, arena: std.mem.Allocator) !State {
+        return Store.loadForTest(arena, try t.stateEnv(arena));
     }
 
     fn run(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {
@@ -184,7 +203,7 @@ test "browser: a saved directory that is gone opens the working directory with a
     defer t.deinit(gpa);
     const gone = try gpa.print("{s}/gone", .{t.root});
     defer gpa.free(gone);
-    try t.saveState(gpa, .{ .dir = gone });
+    try t.saveState(gpa, .{ .dir = .{ .path = gone } });
 
     var r = try t.run(gpa, &.{
         open_browser,
@@ -361,11 +380,12 @@ test "browser: launches, returns with e, resumes with i, switches games, resets;
     try expectContains(log_text, "info(input): reset confirmed");
     try expectContains(log_text, "info(input): quit\n");
 
-    const saved = try t.loadState(gpa);
-    defer state.freeState(gpa, saved);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const saved = try t.loadState(arena.allocator());
     const beta = try gpa.print("{s}/beta", .{t.roms});
     defer gpa.free(beta);
-    try testing.expectEqualStrings(beta, saved.dir orelse return error.NothingSaved);
+    try testing.expectEqualStrings(beta, (saved.dir orelse return error.NothingSaved).path);
     try testing.expectEqualStrings(inner, (saved.last_rom orelse return error.NothingSaved).path);
 
     var again = try t.run(gpa, &.{
@@ -444,11 +464,12 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
     const gpa = testing.allocator;
     var t: Tree = try .init(gpa);
     defer t.deinit(gpa);
-    const core = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, @import("test_options").test_core_path, gpa);
-    defer gpa.free(core);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const core = try t.installCore(arena.allocator(), "fceumm");
     const mario = try gpa.print("{s}/mario.nes", .{t.roms});
     defer gpa.free(mario);
-    try t.saveState(gpa, .{ .last_rom = .{ .path = mario, .core = core } });
+    try t.saveState(gpa, .{ .last_rom = .{ .path = mario, .core = "/cores/used_last.so" } });
 
     var r = try t.runWith(gpa, &.{ "--roms.open_last", "true" }, &.{
         .{ .bytes = " ", .log = new_game },
@@ -460,9 +481,8 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
     var buf: [1024]u8 = undefined;
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): roms.open_last: launching {s}\n", .{mario}));
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): launched {s} with {s}\n", .{ mario, core }));
-    const saved = try t.loadState(gpa);
-    defer state.freeState(gpa, saved);
-    try testing.expectEqualStrings(t.roms, saved.dir orelse return error.NothingSaved);
+    const saved = try t.loadState(arena.allocator());
+    try testing.expectEqualStrings(t.roms, (saved.dir orelse return error.NothingSaved).path);
     try testing.expectEqualStrings(core, (saved.last_rom orelse return error.NothingSaved).core);
 
     var again = try t.runWith(gpa, &.{ "--roms.open_last", "true" }, &.{
@@ -493,6 +513,122 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
     try expectContains(m.log_text, try std.mem.print(&buf, "info(app): read {s}/beta: 1 entries", .{t.roms}));
     try pty.expectCount(m.log_text, "info(app): launched ", 2);
     try pty.expectBetween(m.out.items, 0, m.out.items.len, "Last ROM missing: gone.sfc");
+}
+
+const nestopia_is_active = "info(cores): core nestopia: the active core for NES (";
+
+fn killShownAndChoose(in: *const Instances) !void {
+    const t: *const Tree = @alignCast(@fieldParentPtr("in", in));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    try t.setActive(arena.allocator(), .nes, "nestopia");
+    try killShown(in);
+}
+
+test "browser: a core made active by another process counts from the next launch, and after a restart" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const fceumm = try t.installCore(arena, "fceumm");
+    const nestopia = try t.installCore(arena, "nestopia");
+
+    var r = try t.run(gpa, &.{
+        open_browser,
+        .{ .bytes = "jj", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
+        .{ .bytes = "", .log = new_game, .act = act(&t, killShownAndChoose) },
+        .{ .bytes = "o", .log = ": killed @ " },
+        .{ .bytes = "\r", .log = read_done },
+        .{ .bytes = " ", .log = new_game },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    const first = std.mem.find(u8, r.log_text, try arena.print("mario.nes with {s}\n", .{fceumm})) orelse return error.NotTheDefault;
+    const second = std.mem.find(u8, r.log_text, try arena.print("mario.nes with {s}\n", .{nestopia})) orelse return error.NotTheActive;
+    try testing.expect(first < second);
+    try expectContains(r.log_text, "info(cores): core fceumm: the default core for NES (");
+    try expectContains(r.log_text, nestopia_is_active);
+    try testing.expectEqualStrings("nestopia", (try t.loadState(arena)).active_cores.?.nes.?.slice());
+
+    var again = try t.runWith(gpa, &.{ "--roms.open_last", "true" }, &.{
+        .{ .bytes = " ", .log = new_game },
+        .{ .bytes = "q", .log = "info(input): menu opened" },
+        .{ .bytes = "q", .log = "info(input): quit menu opened" },
+    });
+    defer again.deinit(gpa);
+    try again.expectExit(0);
+    try pty.expectCount(again.log_text, try arena.print("mario.nes with {s}\n", .{nestopia}), 2);
+}
+
+test "browser: an active core that is gone is named, and its download offered" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var t: Tree = try .init(gpa);
+    defer t.deinit(gpa);
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    _ = try t.installCore(arena, "fceumm");
+    try t.setActive(arena, .nes, "mesen");
+
+    var r = try t.run(gpa, &.{
+        open_browser,
+        .{ .bytes = "jj", .log = read_done },
+        .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
+        .{ .bytes = "x", .out = "NES uses mesen, which isn't downloaded" },
+        .{ .bytes = " ", .log = "info(browse): install declined" },
+        .{ .bytes = "q", .log = "info(browse): menu opened" },
+        .{ .bytes = "\r", .log = "info(browse): box: quit" },
+    });
+    defer r.deinit(gpa);
+    try r.expectExit(0);
+    try expectContains(r.out.items, "Install mesen from the libretro buildbot?");
+    try testing.expect(std.mem.find(u8, r.log_text, "info(app): launched ") == null);
+
+    var p = try t.command(gpa, &.{ "play", "mario.nes", "--renderer", "ascii", "--no-audio" });
+    defer p.deinit(gpa);
+    try p.expectExit(1);
+    try expectContains(p.out.items, "remoo: NES uses mesen, which isn't downloaded; run: remoo core install mesen");
+}
+
+test "play and run --playable follow the active core; a plain run doesn't; --core beats it and leaves it active" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const play = [_][:0]const u8{ "play", "mario.nes", "--renderer", "ascii", "--no-audio", "--duration", "0.2" };
+    const run = [_][:0]const u8{ "run", "--headless", "--rom", "mario.nes", "--frames", "1" };
+    const default = "info(cores): core fceumm: the default core for NES (";
+    const flag = "info(cores): core fceumm: --core (";
+    for ([_]struct { []const [:0]const u8, []const u8 }{
+        .{ &play, nestopia_is_active },
+        .{ &(play ++ .{ "--core", "nes" }), nestopia_is_active },
+        .{ &(play ++ .{ "--core", "fceumm" }), flag },
+        .{ &(run ++ .{"--playable"}), nestopia_is_active },
+        .{ &(run ++ .{ "--playable", "--core", "nes" }), nestopia_is_active },
+        .{ &run, default },
+        .{ &(run ++ .{ "--core", "nes" }), default },
+    }) |case| {
+        var t: Tree = try .init(gpa);
+        defer t.deinit(gpa);
+        var arena_state: std.heap.ArenaAllocator = .init(gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        for ([_][]const u8{ "fceumm", "nestopia" }) |name| _ = try t.installCore(arena, name);
+        try t.setActive(arena, .nes, "nestopia");
+        var r = try t.command(gpa, case[0]);
+        defer r.deinit(gpa);
+        try r.expectExit(0);
+        try expectContains(r.log_text, case[1]);
+        for ([_][]const u8{ nestopia_is_active, default, flag }) |other| {
+            if (!std.mem.eql(u8, other, case[1])) try testing.expect(std.mem.find(u8, r.log_text, other) == null);
+        }
+        try testing.expectEqualStrings("nestopia", (try t.loadState(arena)).active_cores.?.nes.?.slice());
+    }
 }
 
 test "browser: its own leader menu has no save or load items; quitting from it still writes the resume state" {
@@ -636,7 +772,7 @@ test "browser: a session that can't start says why in the browser, and nothing i
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
-        .{ .bytes = "x", .out = "Launch failed: mario" },
+        .{ .bytes = "x", .out = "Core: readme" },
         .{ .bytes = "\x1b", .log = "debug(app): input: \"x\"" },
         .{ .bytes = " ", .log = "info(app): back to the empty screen" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
@@ -645,7 +781,7 @@ test "browser: a session that can't start says why in the browser, and nothing i
     defer r.deinit(gpa);
     try r.expectExit(0);
     try expectContains(r.log_text, "error(app): cannot launch ");
-    try pty.expectCount(r.log_text, "error(messages): Launch failed: mario (", 1);
+    try pty.expectCount(r.log_text, "error(messages): Launch failed: mario (readme: ", 1);
     try testing.expect(std.mem.find(u8, r.log_text, "info(app): launched ") == null);
     try t.in.expectNone();
 }

@@ -10,7 +10,8 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
     });
     const run_tests = b.addRunArtifact(b.addTest(.{ .root_module = check_comments_module }));
-    b.step("test", "Test the lint package itself").dependOn(&run_tests.step);
+    const test_step = b.step("test", "Test the lint package itself");
+    test_step.dependOn(&run_tests.step);
     lint.dependOn(&run_tests.step);
 
     const check_comments = b.addRunArtifact(b.addExecutable(.{ .name = "check-comments", .root_module = check_comments_module }));
@@ -18,6 +19,19 @@ pub fn build(b: *std.Build) void {
     check_comments.has_side_effects = true;
     b.step("comments", "Run only the comment check").dependOn(&check_comments.step);
     lint.dependOn(&check_comments.step);
+
+    const state_file_module = b.createModule(.{
+        .root_source_file = b.path("src/state_file.zig"),
+        .target = b.graph.host,
+    });
+    const run_state_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = state_file_module }));
+    test_step.dependOn(&run_state_file_tests.step);
+    lint.dependOn(&run_state_file_tests.step);
+
+    const state_file = b.addRunArtifact(b.addExecutable(.{ .name = "state-file", .root_module = state_file_module }));
+    state_file.setCwd(b.path(".."));
+    state_file.has_side_effects = true;
+    lint.dependOn(&state_file.step);
 
     const run_tool = b.addExecutable(.{ .name = "run-tool", .root_module = b.createModule(.{
         .root_source_file = b.path("src/run_tool.zig"),

@@ -62,6 +62,7 @@ remoo core list                       # installed cores, rechecking each hash
 remoo core update                     # every installed core (or name some)
 remoo core update --check             # change nothing; exit 10 if an update is available
 remoo core remove gambatte
+remoo core use nes nestopia           # make an installed core the active one for a console
 ```
 
 | System | Default core | Alternative |
@@ -69,6 +70,10 @@ remoo core remove gambatte
 | `snes` | snes9x | — |
 | `nes` | fceumm | nestopia |
 | `gb`, `gbc` | gambatte | sameboy (not on linux-aarch64) |
+
+**The active core.** Each console (`snes`, `nes`, and `gb` for Game Boy and Color together) has one active core, which the ROM explorer, `remoo play` and `remoo run --playable` use. Until you choose one it is the default core, or the alternative if only that is installed. `remoo core use` changes it from the next launch on, and `remoo core list` shows it. `--core <name|path>` uses another core for one launch and doesn't change it. If the active core is gone, remoo says so instead of using another; `core remove` of an active core goes back to the default. Any other `remoo run` ignores your choice and uses the default, so that it can't change a script.
+
+Save states load only in the core that made them, while game saves are shared by all cores of a system.
 
 Installing a core that is already installed does nothing and makes no network request. `install` prints the core, its version and build date, whether it was signed, and the start of its SHA-256. `list` shows each core's status: `ok`, `modified` (the library no longer matches its pin), `missing` (a record without a library) or `broken record`. `update` is the only command that changes an installed core, and it also repairs a `modified`, `missing` or broken one. It refuses a signed build older than the one pinned unless you pass `--allow-downgrade`. With several names, each is handled in turn and the exit status is 1 if any failed.
 
@@ -116,7 +121,7 @@ It takes `--core`, `--renderer`, `--filter`, `--scale`, `--keyboard`, `--mode-ke
 | `?` | Help (in a prompt, `?` is typed instead) |
 | Space (the leader) | The menu: these actions, `v` [video](#picture), `c` [controls](#controls), "back to game" when a game is loaded, and `q` quit |
 
-Enter on a ROM launches it with its system's core. If that core isn't installed, remoo asks, then installs it as `remoo core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `o` in TUI mode goes back to the ROM explorer and pauses the game, which stays loaded. The ROM explorer then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, remoo asks whether to attach to it or start another. Quitting works as in `play`.
+Enter on a ROM launches it with its console's [active core](#cores). If that core isn't installed, remoo asks, then installs it as `remoo core install` does (see [Cores](#cores)), showing progress; Esc cancels. Once a game is running, `o` in TUI mode goes back to the ROM explorer and pauses the game, which stays loaded. The ROM explorer then opens as a panel over the game, which shows dimmed around it (and, with kitty graphics, darker still behind the list). `i`, or Esc once nothing is left to close, returns to it, resuming it only if it was running. With no game loaded, Esc returns to the empty screen. Launching a different ROM asks first; the game you leave gets its resume state and save written (see [Saves and states](#saves-and-states)), so launching it again picks up where you were. If the ROM already has a session running, remoo asks whether to attach to it or start another. Quitting works as in `play`.
 
 Directories are read in the background, so a slow network mount never freezes remoo: after a moment a "Reading…" notice appears, and Esc gives up on it. If the remembered directory (or `roms.dir`) is gone or doesn't answer within 3 s, the ROM explorer opens the working directory instead and says so. The last launch directory is remembered in `state.json` (see [Configuration](#configuration)).
 
@@ -129,7 +134,7 @@ Browsing, launching, switching between snes9x and gambatte in one process, insta
 `remoo play` loads a core and a ROM and draws the game in the current terminal, using the renderer `remoo detect` would pick, and plays its sound on the system's default output device. A wall-clock timer paces the game, and the sound's rate is corrected by a tiny amount so that it neither drifts nor crackles; about 24 ms of it is kept buffered (`audio.buffer_ms`). Each frame is drawn as soon as it has run. Drawing is decoupled from emulation, so at high speed remoo emulates every frame but draws at most `--present-fps` of them.
 
 ```sh
-remoo play game.sfc                       # the installed core for .sfc (snes)
+remoo play game.sfc                       # the active core for .sfc (snes)
 remoo play game.sfc --core snes9x --speed 4 --present-fps 30 --overlay
 remoo play game.sfc --core ./snes9x_libretro.dylib
 remoo play testdata/testcore.rom --core zig-out/lib/remoo_test_libretro.dylib --renderer halfblock
@@ -137,7 +142,7 @@ remoo play testdata/testcore.rom --core zig-out/lib/remoo_test_libretro.dylib --
 
 | Option | |
 | --- | --- |
-| `--core <name\|path>` | The core: an installed core or system (`snes9x`, `snes`), or a library path (anything containing `/` or `\`, or ending in `.so`, `.dylib` or `.dll`), used as is. Default: the system for the ROM's extension (`.sfc`/`.smc`, `.nes`, `.gb`, `.gbc`). An installed core is checked against its pinned hash before it loads |
+| `--core <name\|path>` | The core: an installed core or system (`snes9x`, `snes`), or a library path (anything containing `/` or `\`, or ending in `.so`, `.dylib` or `.dll`), used as is. A system means its console's [active core](#cores). Default: the system for the ROM's extension (`.sfc`/`.smc`, `.nes`, `.gb`, `.gbc`). An installed core is checked against its pinned hash before it loads |
 | `--speed <x>` | Starting speed: a multiple such as `0.25` or `4`, or `max` for unthrottled (default 1) |
 | `--present-fps <f>` | Draw at most `<f>` frames per second (default: the core's fps) |
 | `--overlay` | Start with the detailed stats in the status line: presented fps, bytes/s, encode and write time per second, lag, and the estimated sound delay with its underrun and overrun counts |
@@ -558,11 +563,11 @@ The inputs are `south`, `east`, `west`, `north`, `dpup`, `dpdown`, `dpleft`, `dp
 
 **Lua.** The standard libraries are available (it is your own code, as in Neovim or WezTerm), so a config can compute values and read the environment (`os.getenv`). `require("keys")` loads `keys.lua` or `keys/init.lua` from the config's own directory, and nowhere else; C modules can't be loaded. `require "controls"` returns `{}` while there is no `controls.lua`, so a config can load it before the first remap. A `controls.lua` with errors stops remoo as `config.lua` would (exit 2), even when `config.lua` doesn't require it, and is never overwritten. `print` and `io.write` go to the log, never the screen. A config that runs longer than 1 s is stopped with an error naming the line. What that can't stop (a blocking call such as `os.execute` or `io.popen`, a finalizer, a very slow pattern) has 10 s, then remoo exits with an error; a command the config started may keep running. One limit: files a config opens itself (`io.open`, `dofile`) go through C's `fopen`, so a path with non-ASCII characters may fail on Windows.
 
-**State.** What remoo remembers by itself (the last launch directory, the last ROM played and its core, the audio level and mute) goes in `state.json`, never in `config.lua`, in the per-user state directory: `$XDG_STATE_HOME/remoo` (default `~/.local/state/remoo`), `~/Library/Application Support/remoo`, or `%LOCALAPPDATA%\remoo`. It is safe to delete. `remoo run` never reads or writes it. An older `browser-state.json` there is still read for the directory, and left in place.
+**State.** What remoo remembers by itself (the last launch directory, the last ROM played and its core, the audio level and mute, the [active cores](#cores)) goes in `state.json`, never in `config.lua`, in the per-user state directory: `$XDG_STATE_HOME/remoo` (default `~/.local/state/remoo`), `~/Library/Application Support/remoo`, or `%LOCALAPPDATA%\remoo`. It is safe to delete. Several remoos can run at once and keep each other's changes. `remoo run` never writes it, and only `run --playable` reads it, for the active cores. An older `browser-state.json` there is still read for the directory, and left in place.
 
 ## Running a core headless
 
-`remoo run --headless` runs a game without a display, sound or keyboard, as fast as possible unless `--speed` says otherwise (unthrottled, it keeps one CPU core busy; try `--speed 1`). With `--frames N` it ends after N frames, else it runs until it is killed or interrupted (Ctrl-C). It can write frames out as PPM images. `--core` works as for `play`.
+`remoo run --headless` runs a game without a display, sound or keyboard, as fast as possible unless `--speed` says otherwise (unthrottled, it keeps one CPU core busy; try `--speed 1`). With `--frames N` it ends after N frames, else it runs until it is killed or interrupted (Ctrl-C). It can write frames out as PPM images. `--core` works as for `play`, except that without `--playable` a system means its default core, not the active one.
 
 ```sh
 remoo run --headless --core snes9x --rom game.sfc --frames 600 \
