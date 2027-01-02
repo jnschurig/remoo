@@ -107,6 +107,14 @@ pub fn padPressed(h: *Host, port: ?u8, i: Input) Outcome {
     return h.apply();
 }
 
+pub fn padReleased(h: *Host, port: ?u8, i: Input) void {
+    h.screen.padReleased(port, i);
+}
+
+pub fn padGone(h: *Host, port: ?u8) void {
+    h.screen.padGone(port);
+}
+
 pub fn setGamepad(h: *Host, port: u8, identity: ?Ports.Identity) void {
     h.screen.setGamepad(port, identity);
 }

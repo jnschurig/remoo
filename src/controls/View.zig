@@ -569,6 +569,20 @@ test "the prompt box: the question, a refusal under it, and the move question" {
     try h.term.expectReads("\"k\" is controller 1 B. Enter: move it here · Esc: cancel");
 }
 
+test "the prompt of a run fits in 40 columns, with its progress and the row it is on" {
+    var h = try Harness.create(40, 20);
+    defer h.destroy();
+    h.openAt(.snes);
+    h.char('b');
+    for (0..11) |_| h.named(.escape);
+    try h.render();
+    try h.term.expectReads("12/12: Press a key or gamepad button for controller 1 Select · Esc skips");
+    try testing.expect(h.rowSelected(16, 12, 18));
+    h.char('e');
+    try h.render();
+    try h.term.expectReads("12/12: \"e\" is controller 1 Up. Enter: move it here · Esc: skip");
+}
+
 test "confirmation, error and help boxes; a message on the status line" {
     var h = try Harness.create(80, 14);
     defer h.destroy();

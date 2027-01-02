@@ -198,6 +198,14 @@ pub fn padPressed(p: *Panels, port: ?u8, i: Input) void {
     if (p.controls.padPressed(port, i).redraw) p.dirty = true;
 }
 
+pub fn padReleased(p: *Panels, port: ?u8, i: Input) void {
+    p.controls.padReleased(port, i);
+}
+
+pub fn padGone(p: *Panels, port: ?u8) void {
+    p.controls.padGone(port);
+}
+
 pub fn setGamepad(p: *Panels, port: u8, identity: ?Ports.Identity) void {
     p.controls.setGamepad(port, identity);
     p.dirty = true;

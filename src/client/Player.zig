@@ -332,6 +332,7 @@ pub fn padInput(p: *Player, r: ?*Remote, port: ?u8, i: Input, change: Reader.Eve
         if (p.bindsPads()) p.panels.padPressed(port, i);
         return .{};
     }
+    if (change == .released) p.panels.padReleased(port, i);
     p.modes.padInput(port, i, change, now, p.paused(r), &p.fx);
     return p.apply(r, now);
 }
@@ -344,6 +345,7 @@ pub fn padConnected(p: *Player, r: ?*Remote, at_start: bool, now: i96) Allocator
 }
 
 pub fn padGone(p: *Player, r: ?*Remote, port: ?u8, any_left: bool, now: i96) Allocator.Error!Outcome {
+    p.panels.padGone(port);
     p.modes.padGone(port, any_left, &p.fx);
     return p.apply(r, now);
 }
@@ -1499,6 +1501,26 @@ test "the controls screen binds new gamepad presses only: not a stick already he
     _ = try f.p.padInput(&f.r, null, .r3, .pressed, 0);
     try testing.expectEqual(null, screen.overlay);
     try testing.expectEqual(.r3, screen.mapping().getPad(up));
+}
+
+test "binding every button in turn waits until the whole gamepad is released" {
+    var f: Rig = undefined;
+    try f.init(&.{ "--playable", "--rom", rom });
+    defer f.deinit();
+    try f.until("mode", .game);
+    _ = try f.typed(" cb");
+    const screen = &f.panels.controls.screen;
+    _ = try f.p.padInput(&f.r, 0, .r3, .pressed, 0);
+    _ = try f.p.padInput(&f.r, 0, .l3, .pressed, 0);
+    _ = try f.p.padInput(&f.r, 0, .r3, .released, 0);
+    _ = try f.p.padInput(&f.r, 0, .l3, .released, 0);
+    try testing.expectEqual(1, screen.row);
+    _ = try f.p.padInput(&f.r, 0, .l3, .pressed, 0);
+    _ = try f.p.padGone(&f.r, 0, false, 0);
+    _ = try f.p.padInput(&f.r, 0, .l2, .pressed, 0);
+    try testing.expectEqual(3, screen.row);
+    for ([_]map.Button{ .up, .down, .left }, [_]Input{ .r3, .l3, .l2 }) |b, i|
+        try testing.expectEqual(i, screen.mapping().getPad(.{ .port = 0, .button = b }));
 }
 
 test "another client's switches and panels are told, this one's own and those before it aren't" {
