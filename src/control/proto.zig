@@ -15,6 +15,7 @@ const registry = @import("registry.zig");
 const term_text = @import("../term/text.zig");
 
 pub const Mode = @import("../ui/common.zig").Mode;
+const Kind = @import("../ui/common.zig").Kind;
 
 pub const version: u32 = 1;
 
@@ -849,12 +850,41 @@ pub const Status = struct {
     sound: ?SoundPlace = null,
     saving: ?Saving = null,
     notice: ?[]const u8 = null,
+    notice_level: ?NoticeLevel = null,
+    notice_result: bool = false,
     stats: Stats,
 
     pub const PausedBy = enum { panel, mode, pause };
     pub const SoundPlace = enum { here, elsewhere };
+    pub const NoticeLevel = enum {
+        info,
+        warning,
+        @"error",
+
+        pub fn jsonParseFromValue(_: Allocator, v: Value, _: std.json.ParseOptions) !NoticeLevel {
+            return if (v == .string) std.meta.stringToEnum(NoticeLevel, v.string) orelse .info else .info;
+        }
+    };
     pub const Saving = struct { sram: ?bool = null, state: bool, off: ?AutoSave.Reason = null };
     pub const Stats = struct { frame: u64, fps: f64, rebases: u64 };
+
+    pub fn setNotice(s: *Status, k: Kind, said: []const u8) void {
+        s.notice = said;
+        s.notice_level = switch (k) {
+            .news, .result => .info,
+            .warning => .warning,
+            .err => .@"error",
+        };
+        s.notice_result = k == .result;
+    }
+
+    pub fn kind(s: *const Status) Kind {
+        return switch (s.notice_level orelse .info) {
+            .info => if (s.notice_result) .result else .news,
+            .warning => .warning,
+            .@"error" => .err,
+        };
+    }
 };
 
 pub const Audio = struct {
@@ -1404,9 +1434,11 @@ test "events: their wire form, and back" {
             .sound = .elsewhere,
             .saving = .{ .sram = false, .state = false, .off = .other_session },
             .notice = "Saved slot 3",
+            .notice_level = .info,
+            .notice_result = true,
             .stats = .{ .frame = 61, .fps = 59.5, .rebases = 1 },
-        } }, "{\"event\":\"status\",\"mode\":\"tui\",\"paused\":true,\"paused_by\":\"mode\",\"speed\":2,\"aspect_ratio\":1.25,\"core_fps\":60.1,\"clients\":2,\"panel_elsewhere\":false,\"sound\":\"elsewhere\",\"saving\":{\"sram\":false,\"state\":false,\"off\":\"other_session\"},\"notice\":\"Saved slot 3\",\"stats\":{\"frame\":61,\"fps\":59.5,\"rebases\":1}}\n" },
-        .{ .{ .status = .{ .paused = false, .speed = .{ .value = .max }, .core_fps = 60, .clients = 1, .panel_elsewhere = false, .stats = .{ .frame = 0, .fps = 0, .rebases = 0 } } }, "{\"event\":\"status\",\"mode\":null,\"paused\":false,\"paused_by\":null,\"speed\":\"max\",\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":null,\"notice\":null,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}\n" },
+        } }, "{\"event\":\"status\",\"mode\":\"tui\",\"paused\":true,\"paused_by\":\"mode\",\"speed\":2,\"aspect_ratio\":1.25,\"core_fps\":60.1,\"clients\":2,\"panel_elsewhere\":false,\"sound\":\"elsewhere\",\"saving\":{\"sram\":false,\"state\":false,\"off\":\"other_session\"},\"notice\":\"Saved slot 3\",\"notice_level\":\"info\",\"notice_result\":true,\"stats\":{\"frame\":61,\"fps\":59.5,\"rebases\":1}}\n" },
+        .{ .{ .status = .{ .paused = false, .speed = .{ .value = .max }, .core_fps = 60, .clients = 1, .panel_elsewhere = false, .stats = .{ .frame = 0, .fps = 0, .rebases = 0 } } }, "{\"event\":\"status\",\"mode\":null,\"paused\":false,\"paused_by\":null,\"speed\":\"max\",\"aspect_ratio\":null,\"core_fps\":60,\"clients\":1,\"panel_elsewhere\":false,\"sound\":null,\"saving\":null,\"notice\":null,\"notice_level\":null,\"notice_result\":false,\"stats\":{\"frame\":0,\"fps\":0,\"rebases\":0}}\n" },
         .{ .{ .exit = .{ .reason = .frame_limit, .frame = 600 } }, "{\"event\":\"exit\",\"reason\":\"frame_limit\",\"frame\":600}\n" },
         .{ .{ .exit = .{ .reason = .@"error", .frame = 0 } }, "{\"event\":\"exit\",\"reason\":\"error\",\"frame\":0}\n" },
     }) |c| {
@@ -1414,6 +1446,21 @@ test "events: their wire form, and back" {
         try writeEvent(&out.writer, c[0]);
         try testing.expectEqualStrings(c[1], out.written());
         try testing.expectEqualDeep(c[0], (try parseMessage(a, out.written())).event);
+    }
+}
+
+test "each kind of notice survives the protocol" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    for (std.enums.values(Kind)) |k| {
+        var st: Status = .{ .paused = false, .speed = .{ .value = .max }, .core_fps = 60, .clients = 1, .panel_elsewhere = false, .stats = .{ .frame = 0, .fps = 0, .rebases = 0 } };
+        st.setNotice(k, "Saved slot 3");
+        var out: Io.Writer.Allocating = .init(arena);
+        try writeEvent(&out.writer, .{ .status = st });
+        const got = (try parseMessage(arena, out.written())).event.status;
+        try testing.expectEqual(k, got.kind());
+        try testing.expectEqualStrings("Saved slot 3", got.notice.?);
     }
 }
 

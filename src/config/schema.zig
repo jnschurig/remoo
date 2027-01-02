@@ -887,8 +887,8 @@ const global_example = "{ pad = { mode = \"r3\", pause = \"l3\" } }";
 const function_list = term_text.joinList(@typeInfo(map.Function).@"enum".field_names, " or ");
 const input_list = blk: {
     var names: []const []const u8 = &.{};
-    for (std.enums.values(gamepad.Input)) |i| names = names ++ &[_][]const u8{i.configName()};
-    break :blk term_text.joinList(names, " or ");
+    for (gamepad.positions) |i| names = names ++ &[_][]const u8{i.configName()};
+    break :blk term_text.joinList(names ++ &[_][]const u8{ "j01 to j32", "axis1- to axis8+", "hat1-up to hat4-left" }, " or ");
 };
 
 fn applyGlobal(ctx: *Ctx, v: Value) Fail!void {
@@ -993,7 +993,6 @@ fn mapping(ctx: *Ctx, sys: map.System, v: Value) Fail!map.Mapping {
         return error.Invalid;
     };
     var m: map.Mapping = .{ .system = sys, .len = @intCast(@min(v.table.len, map.max_controllers)) };
-    for (m.controllers[0..m.len]) |*c| c.pad = sys.defaultPad();
     if (v.table.len < 1 or v.table.len > sys.maxCount())
         try ctx.fail("", "expected 1 to {d} controllers, got {d}", .{ sys.maxCount(), v.table.len });
     for (v.table[0..m.len], 0..) |e, port| try controller(ctx, &m, @intCast(port), e.value);
@@ -1024,7 +1023,6 @@ fn controller(ctx: *Ctx, m: *map.Mapping, port: u8, v: Value) Fail!void {
                 try ctx.fail(table, "expected a table of button = key name, such as {{ a = \"l\" }}, got {f}", .{described(e.value)});
             continue;
         }
-        if (pad) m.controllers[port].pad = .initFill(null);
         for (e.value.table) |b| {
             if (pad) try padBinding(ctx, m, port, table, b) else try binding(ctx, m, port, table, b);
         }
@@ -1320,7 +1318,7 @@ test "every key: a valid value in the config" {
         .{ "saves.autosave_interval", "60 / 2", "30" },
         .{ "saves.resume", "false", "false" },
         .{ "controls.global", "{ pad = { mode = 'R3', volume_up = 'rstick-up' } }", "{ pad = { mode = \"r3\", volume_up = \"rstick-up\" } }" },
-        .{ "controls.nes", "{ { pad = { a = 'L2' } }, { pad = {} } }", "{ { keys = {}, pad = { a = \"l2\" } }, { keys = {}, pad = {} } }" },
+        .{ "controls.nes", "{ { pad = { a = 'L2' } }, { pad = {} } }", "{ { keys = {}, pad = { a = \"l2\" } }, { keys = {} } }" },
         .{ "controls.gb", "{ { keys = { a = 'L', start = 'Enter', select = 'rshift' } }, {} }", "{ { keys = { a = \"l\", start = \"enter\", select = \"rshift\" } }, { keys = {} } }" },
         .{ "controls.nes", "{ {}, { keys = { up = 'up', b = 'end', a = 'F5' } } }", "{ { keys = {} }, { keys = { up = \"up\", a = \"f5\", b = \"end\" } } }" },
         .{ "controls.retropad", "{ { keys = { a = \"'\", b = '\\\\' } } }", "{ { keys = { a = \"'\", b = \"\\\\\" } } }" },
@@ -1674,6 +1672,8 @@ test "controls: every error, with its key path" {
         .{ "{ gb = { {}, { pad = { x = 'south' } } } }", "controls.gb[2].pad.x: gb has no x button; it has up, down, left, right, a, b, start or select" },
         .{ "{ snes = { { pad = { a = 'sotuh' } } } }", "controls.snes[1].pad.a: unknown gamepad input \"sotuh\" (did you mean \"south\"?)" },
         .{ "{ snes = { { pad = { a = 'a' } } } }", "controls.snes[1].pad.a: expected a gamepad input (" ++ input_list ++ "), got \"a\"" },
+        .{ "{ snes = { { pad = { a = 'j3' } } } }", "controls.snes[1].pad.a: unknown gamepad input \"j3\" (did you mean \"j03\"?)" },
+        .{ "{ snes = { { pad = { a = 'j03', b = 'j03' } } } }", "controls.snes[1].pad.b: \"j03\" is also on controls.snes[1].pad.a; an input presses one button of a controller" },
         .{ "{ snes = { { pad = { a = 1 } } } }", "controls.snes[1].pad.a: expected a gamepad input (" ++ input_list ++ "), got 1" },
         .{ "{ snes = { {}, { pad = { a = 'east', b = 'East' } } } }", "controls.snes[2].pad.b: \"east\" is also on controls.snes[2].pad.a; an input presses one button of a controller" },
         .{ "{ global = 'r3' }", "controls.global: expected a table such as " ++ global_example ++ ", got \"r3\"" },
@@ -1726,7 +1726,7 @@ test "controls: one key reports every problem; warnings beside them" {
     try testing.expectEqual(Config.Source.default, c.cfg.source[controlsIndex(.nes)]);
 }
 
-test "controls: pad replaces a controller's gamepad inputs, and only where it is given" {
+test "controls: a missing pad and an empty one both leave a controller's gamepad unbound" {
     var c = try checkForTest(
         \\return { controls = { snes = {
         \\  { keys = { a = 'm' } },
@@ -1737,11 +1737,10 @@ test "controls: pad replaces a controller's gamepad inputs, and only where it is
     defer c.deinit();
     try expectReport(&c, &.{}, &.{});
     const m = c.cfg.controlsFor(.snes);
-    try testing.expect(m.hasDefaultPad(0));
+    try testing.expect(!m.controllers[0].padBound() and !m.controllers[2].padBound());
     try testing.expectEqual(map.Button.a, m.padButton(1, .r2).?);
     try testing.expectEqual(map.Button.b, m.padButton(1, .lstick_up).?);
     try testing.expectEqual(null, m.padButton(1, .south));
-    for (std.enums.values(gamepad.Input)) |i| try testing.expectEqual(null, m.padButton(2, i));
 }
 
 test "controls: unknown keys beside pad" {
@@ -1765,13 +1764,16 @@ test "controls: one warning for each input that global takes from games" {
     var c = try checkForTest(
         \\return { controls = {
         \\  global = { pad = { mode = 'select', pause = 'north', mute = 'south', step = 'r3', faster = 'lstick-up' } },
-        \\  nes = { { pad = { a = 'south' } }, { pad = { b = 'south' } } },
+        \\  nes = { { pad = { a = 'south' } }, { pad = { b = 'south', up = 'dpup' } } },
+        \\  snes = { { pad = { b = 'south', x = 'north', select = 'select' } } },
+        \\  gb = { { pad = { b = 'south', select = 'select' } } },
+        \\  retropad = { { pad = { b = 'south' } } },
         \\} }
     , .{});
     defer c.deinit();
     try expectReport(&c, &.{}, &.{
-        "controls.global.pad.mode: \"select\" is also bound to select (snes, gb, retropad); games no longer get it",
-        "controls.global.pad.pause: \"north\" is also bound to x (snes, retropad); games no longer get it",
+        "controls.global.pad.mode: \"select\" is also bound to select (snes, gb); games no longer get it",
+        "controls.global.pad.pause: \"north\" is also bound to x (snes); games no longer get it",
         "controls.global.pad.mute: \"south\" is also bound to b, a (nes); games no longer get it",
     });
 }

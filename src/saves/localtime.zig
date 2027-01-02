@@ -17,6 +17,14 @@ pub fn format(buf: *Buf, unix_s: i64) []const u8 {
     return std.mem.print(buf, "{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}", .{ t.month, t.day, t.hour, t.minute }) catch unreachable;
 }
 
+pub const ClockBuf = [5]u8;
+
+pub fn clock(buf: *ClockBuf, unix_s: i64) []const u8 {
+    var all: Buf = undefined;
+    @memcpy(buf, format(&all, unix_s)[all.len - buf.len ..]);
+    return buf;
+}
+
 const Parts = struct { month: u8, day: u8, hour: u8, minute: u8 };
 
 fn utc(unix_s: i64) Parts {
@@ -106,9 +114,12 @@ test "a time outside 1970-9999 shows as unknown, never overflowing" {
     try testing.expectEqual(Parts{ .month = 12, .day = 31, .hour = 23, .minute = 59 }, utc(max_unix_s));
 }
 
-test "local time has the shape MM-DD HH:MM" {
+test "local time has the shape MM-DD HH:MM, and the clock is its end" {
     var buf: Buf = undefined;
     const s = format(&buf, 1_765_375_320);
+    var cb: ClockBuf = undefined;
+    try testing.expectEqualStrings(s[6..], clock(&cb, 1_765_375_320));
+    try testing.expectEqualStrings("??:??", clock(&cb, -1));
     try testing.expectEqual(@as(usize, 11), s.len);
     try testing.expectEqual(@as(u8, '-'), s[2]);
     try testing.expectEqual(@as(u8, ' '), s[5]);

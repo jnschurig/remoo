@@ -471,9 +471,9 @@ test "config check: controls.lua, alone and required" {
     try t.d.write("remoo/controls.lua", "return { gb = { { keys = { a = 'm' } } } }");
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
     try testing.expectEqualStrings(try a.print("{s} and {s}: ok\n", .{ p, cp }), t.out.written());
-    try t.d.write("remoo/controls.lua", "return { global = { pad = { mode = 'select' } } }");
+    try t.d.write("remoo/controls.lua", "return { global = { pad = { mode = 'select' } }, nes = { { pad = { select = 'select' } } } }");
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
-    try testing.expect(std.mem.find(u8, t.out.written(), "controls.lua: global.pad.mode: \"select\" is also bound to select; games no longer get it\n") != null);
+    try testing.expect(std.mem.find(u8, t.out.written(), "controls.lua: global.pad.mode: \"select\" is also bound to select (nes); games no longer get it\n") != null);
     try t.d.write("remoo/config.lua", "return {}");
     try testing.expectEqual(0, try t.cmd(&.{ "config", "check" }));
     try testing.expect(std.mem.find(u8, t.out.written(), "note: the config doesn't require \"controls\"") != null);

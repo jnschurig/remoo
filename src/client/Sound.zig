@@ -68,6 +68,7 @@ follower: Follower = .{},
 dry_seen: u64 = 0,
 underruns: u64 = 0,
 restarts: u64 = 0,
+stopped: bool = false,
 
 pub fn init(gpa: Allocator, io: Io, cfg: Config) Sound {
     return .{ .gpa = gpa, .io = io, .cfg = cfg, .off = if (cfg.on) .waiting else .turned_off };
@@ -109,6 +110,7 @@ pub fn update(s: *Sound, r: *Remote) Allocator.Error!void {
     const o = s.output orelse return;
     if (o.failed()) {
         s.close(.stopped);
+        s.stopped = true;
         return s.giveUp(r);
     }
     if (s.playing or s.frame_samples == 0 or s.held.items.len < s.needed()) return;
@@ -119,6 +121,11 @@ pub fn update(s: *Sound, r: *Remote) Allocator.Error!void {
     s.dry_seen = o.shared.underruns.load(.monotonic);
     o.setPlaying(true);
     s.playing = true;
+}
+
+pub fn takeStopped(s: *Sound) bool {
+    defer s.stopped = false;
+    return s.stopped;
 }
 
 fn ask(s: *Sound, r: *Remote) Allocator.Error!void {
@@ -598,9 +605,11 @@ test "without a device, or when it stops, another client may have the sound" {
             s.output.?.events = &lost;
             try s.update(&r);
             try testing.expectEqualStrings("the audio device stopped", s.status().none);
+            try testing.expect(s.takeStopped());
         }
         try p.expect(&r.link, "\"cmd\":\"listen\",\"on\":false");
         try testing.expectEqual(null, s.stats());
+        try testing.expect(!s.takeStopped());
     }
 }
 

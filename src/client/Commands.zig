@@ -51,12 +51,13 @@ pub const Finished = struct {
         const said = if (!f.isLong())
             r.text
         else if (r.ok)
-            try arena.print("{s} is done; its answer is in :messages", .{f.name.string()})
+            try arena.print("{s}: answer in :messages", .{f.name.string()})
         else
             try arena.print("{s}; more in :messages", .{r.text[0..std.mem.findScalar(u8, r.text, '\n').?]});
         const s = if (r.session) |*s| s else return said;
         if (shown != null and f.isFor(shown.?)) return said;
         if (std.mem.find(u8, said, s.id) != null) return said;
+        if (std.mem.find(u8, said, try arena.print("{f}", .{pick.Title{ .meta = s }})) != null) return said;
         return arena.print("{f}: {s}", .{ pick.Which{ .meta = s }, said });
     }
 };
@@ -87,6 +88,10 @@ const Known = struct {
 
     fn attaches(k: *const Known) bool {
         return k.name == .own and k.name.own == .attach;
+    }
+
+    fn kills(k: *const Known) bool {
+        return k.name == .control and k.name.control == .kill;
     }
 };
 
@@ -189,7 +194,7 @@ pub fn start(c: *Commands, m: *Messages, palette: *const Palette, name: Palette.
                 },
                 .detach => {
                     if (args.len > 0) return c.mistake(extra(args[0].value));
-                    const s = shown orelse return .{ .mistake = "no session is shown" };
+                    const s = shown orelse return .{ .mistake = "Session not shown" };
                     session = try a.print("{f}", .{s});
                     break :own .{ .order = .{ .detach = s.id[0..registry.id_len].* } };
                 },
@@ -249,6 +254,9 @@ pub fn take(c: *Commands, m: *Messages) Allocator.Error!?Finished {
 fn finished(c: *const Commands, m: *Messages, known: Known, from: Runner.Result) Allocator.Error!Finished {
     var result = from;
     const arena = result.arena.allocator();
+    if (known.kills() and result.ok) if (result.session) |*s| if (std.mem.cutPrefix(u8, result.text, "killed at frame ")) |frame| {
+        result.text = try arena.print("Ended {f}: killed @ {s}", .{ pick.Title{ .meta = s }, frame });
+    };
     if (known.holds and result.ok) result.text = try arena.print("{s}" ++ held_note, .{result.text});
     try m.answered(known.entry, .{
         .ok = result.ok,

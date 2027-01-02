@@ -13,7 +13,7 @@ Support GBA, Genesis and software-rendered PS1, including BIOS file handling.
 - Choose cores per system and check buildbot availability on every target (e.g. mGBA, Genesis Plus GX, a software PS1 core).
 - Extend the system→core map and ROM-extension detection.
 - BIOS handling: where users put BIOS files, validating hashes, clear errors when missing.
-- Default control mappings for each new system (item 11's system), keys and gamepad.
+- Default keys for each new system (item 11's system). Gamepads start unbound on every system (D9).
 - Analog sticks, for PS1: since 15 sticks act only as buttons. Send their values to the session and on to the core (D6, D9), with settings for dead zone and sensitivity. Decide how `input.gamepad.stick_threshold` and an unbound left stick acting as the d-pad fit in.
 
 ## Out of scope
@@ -21,7 +21,7 @@ Support GBA, Genesis and software-rendered PS1, including BIOS file handling.
 - Disc-image formats beyond what the chosen PS1 core reads natively.
 
 ## Acceptance sketch
-- Each new system has a mapped core, default controls, and plays a test ROM.
+- Each new system has a mapped core, default keys, and plays a test ROM.
 - A missing or wrong BIOS produces a clear message naming the expected file and hash.
 
 ## Depends on

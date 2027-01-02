@@ -460,7 +460,7 @@ fn files(c: *Completer, arena: Allocator, p: *Palette, spot: *const Spot, opts: 
 
 fn unread(c: *Completer, p: *Palette, dir: []const u8, why: []const u8) Allocator.Error!?[]const Match {
     c.drop();
-    try p.say("cannot read {s}: {s}", .{ dir, why });
+    try p.say("Unreadable: {s} ({s})", .{ dir, why });
     return null;
 }
 
@@ -775,8 +775,8 @@ test "files: directories stay open, hidden ones are asked for, and names are wri
     const gone = try testing.allocator.print("import-sram {s}{s}gone{s}", .{ t.path, sep, sep });
     defer testing.allocator.free(gone);
     try r.expectTab(gone, gone, &.{});
-    try testing.expectStringStartsWith(r.p.said.?, "cannot read ");
-    try testing.expectStringEndsWith(r.p.said.?, "gone: no such directory");
+    try testing.expectStringStartsWith(r.p.said.?, "Unreadable: ");
+    try testing.expectStringEndsWith(r.p.said.?, "gone (no such directory)");
 }
 
 test "an answer is dropped once the text it was asked for has changed" {

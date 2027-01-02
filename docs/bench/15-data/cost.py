@@ -24,11 +24,11 @@ class Run:
     def __init__(self, exe, args, pads, root):
         self.fifo = None
         source = pads
-        if pads == "virtual":
+        if pads in ("virtual", "joystick"):
             source = f"{root}/pads"
             os.mkfifo(source)
             self.fifo = os.open(source, os.O_RDWR)
-            os.write(self.fifo, b"connect 1 Bench Pad\n")
+            os.write(self.fifo, b"connect 1 Bench Pad\n" if pads == "virtual" else b"joystick 1 Bench Pad\n")
         env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "HOME": os.environ["HOME"], "REMOO_RUNTIME_DIR": f"{root}/r",
                "__CF_USER_TEXT_ENCODING": os.environ.get("__CF_USER_TEXT_ENCODING", f"{os.getuid():#x}:0x0:0x0")}
         if source:
@@ -63,12 +63,15 @@ class Run:
             os.close(self.fifo)
 
 
-def cpu(name, exe, pads, args, play, unfocus, out):
+def cpu(name, exe, pads, args, play, unfocus, out, press=False):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="rb") as root:
         r = Run(exe, args, pads, root)
         r.read_until(r.began + 3)
         if unfocus:
             os.write(r.master, b"\x1b[O")
+            r.read_until(time.perf_counter() + 1)
+        if press:
+            os.write(r.fifo, b"press 1 j01\nrelease 1 j01\n")
             r.read_until(time.perf_counter() + 1)
         before, t0 = usage(r.proc.pid), time.perf_counter()
         down = False
@@ -95,9 +98,23 @@ def cpu_all():
         ("one idle, no focus", BRANCH, "virtual", debug, False, True),
         ("one in play", BRANCH, "virtual", debug, True, False),
     ]
+    cpu_rounds(cases)
+
+
+def cpu_joystick():
+    debug = ["--log.level", "debug"]
+    cpu_rounds([
+        ("none connected", BRANCH, None, debug, False, False),
+        ("one idle", BRANCH, "virtual", debug, False, False),
+        ("joystick, not pressed yet", BRANCH, "joystick", debug, False, False),
+        ("joystick, pressed once", BRANCH, "joystick", debug, False, False, True),
+    ])
+
+
+def cpu_rounds(cases):
     for _ in range(3):
         out = []
-        threads = [threading.Thread(target=cpu, args=(*c, out)) for c in cases]
+        threads = [threading.Thread(target=cpu, args=(*c[:6], out, *c[6:])) for c in cases]
         for t in threads:
             t.start()
         for t in threads:
@@ -131,4 +148,4 @@ def start_all():
                               "p95_ms": round(v[int(len(v) * 0.95)], 2)}))
 
 
-{"cpu": cpu_all, "start": start_all}[MODE]()
+{"cpu": cpu_all, "joystick": cpu_joystick, "start": start_all}[MODE]()

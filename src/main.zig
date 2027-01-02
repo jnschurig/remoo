@@ -127,8 +127,10 @@ fn runCommand(init: std.process.Init) !u8 {
     startup.logStartup(&started);
 
     startup.applyTo(&started, &opts);
-    if (opts.command == .play or opts.command == .attach or opts.command == .browse)
-        opts.startup_notice = try startup.startupNotice(init.arena.allocator(), &started);
+    switch (opts.command) {
+        .play, .attach, .browse => opts.startup_notice = try startup.startupNotice(init.arena.allocator(), &started),
+        else => startup.logWarnings(&started),
+    }
 
     const config_path = try config_load.resolvePath(init.arena.allocator(), .{ .explicit = opts.config_path, .env = env });
     const code: u8 = switch (opts.command) {
@@ -321,7 +323,7 @@ fn resolveState(init: std.process.Init, env: dirs.Env, arg: layout.StateArg, rom
                     var nb: States.Notice = undefined;
                     try stderr.print("remoo: {s} (no {s})\n", .{ States.loadFailedText(&nb, .{ .which = w }, error.Empty), file });
                 },
-                .path => try stderr.print("remoo: cannot load the state {s}: there is no such file\n", .{file}),
+                .path => try stderr.print("remoo: cannot load the state {s}: file not found\n", .{file}),
             },
             else => try stderr.print("remoo: cannot load the state {s}: {s}\n", .{ file, fs_reason.of(err) }),
         }
@@ -383,10 +385,13 @@ test {
     _ = @import("libretro/core_log.zig");
     _ = @import("gamepad/sdl.zig");
     _ = @import("gamepad/input.zig");
+    _ = @import("gamepad/labels.zig");
     _ = @import("gamepad/Analog.zig");
+    _ = @import("gamepad/Numbered.zig");
     _ = @import("gamepad/Ports.zig");
     _ = @import("gamepad/Reader.zig");
     _ = @import("gamepad/VirtualPad.zig");
+    _ = @import("gamepad/Warnings.zig");
     _ = @import("gamepad/mappings.zig");
     _ = @import("gamepad/linux_devices.zig");
     _ = @import("audio/ma.zig");
@@ -543,6 +548,7 @@ test {
     _ = @import("play/input_test.zig");
     _ = @import("play/Engine.zig");
     _ = @import("play/GameSaves.zig");
+    _ = @import("play/Notices.zig");
     _ = @import("play/Viewer.zig");
     _ = @import("play/Terminal.zig");
     _ = Runner;

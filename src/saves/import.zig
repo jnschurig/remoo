@@ -79,7 +79,7 @@ fn copy(io: Io, arena: Allocator, c: *const cli.SavesCmd, save_dir: ?[]const u8,
 }
 
 fn why(e: anyerror) []const u8 {
-    return if (e == error.FileNotFound) "there is no such file" else fs_reason.of(e);
+    return if (e == error.FileNotFound) "file not found" else fs_reason.of(e);
 }
 
 const testing = std.testing;
@@ -231,7 +231,7 @@ test "import errors exit 1 with a message" {
 
     try testing.expectEqual(1, try f.cmd(&.{ "saves", "import", try f.argZ("roms/Gone.gb") }, data, null));
     try f.expectErr("cannot read the ROM ");
-    try f.expectErr(": there is no such file\n");
+    try f.expectErr(": file not found\n");
 
     try testing.expectEqual(1, try f.cmd(&.{ "saves", "import", try f.argZ("roms/thing.rom") }, data, null));
     try f.expectErr("unknown system for ");

@@ -8,7 +8,10 @@ const keytable = @import("../ui/keytable.zig");
 const effects = @import("../ui/effects.zig");
 const map = @import("map.zig");
 const Store = @import("Store.zig");
-const Input = @import("../gamepad/input.zig").Input;
+const gamepad = @import("../gamepad/input.zig");
+const Input = gamepad.Input;
+const Ports = @import("../gamepad/Ports.zig");
+const labels = @import("../gamepad/labels.zig");
 
 const log = std.log.scoped(.controls);
 
@@ -16,10 +19,10 @@ const Screen = @This();
 
 pub const Config = keyname.Reserved;
 
-pub const not_saved_text = "--no-config: remaps here last only until remoo quits";
-pub const not_required_text = "config.lua doesn't require \"controls\": remaps here last only until remoo quits";
+pub const not_saved_text = "Remaps not saved: --no-config";
+pub const not_required_text = "Remaps not saved: \"controls\" not in config.lua";
 pub const overridden_text = "config.lua overrides controls.lua";
-const chord_text = "chords can't be bound: press the key alone";
+const chord_text = "Single keys only";
 
 pub const Effect = union(enum) {
     redraw,
@@ -43,6 +46,7 @@ pub const Action = enum {
     prev_tab,
     next_tab,
     bind,
+    bind_all,
     clear,
     add,
     remove,
@@ -60,7 +64,7 @@ pub const HelpSection = Keys.HelpSection;
 pub const actionFor = Keys.actionFor;
 
 pub const common_keys = [_]Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice, or Enter at the prompt)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
 };
 
 pub const list_keys = [_]Binding{
@@ -77,21 +81,22 @@ pub const view_keys = [_]Binding{
     .{ .keys = &.{ .{ .char = 'k' }, .{ .named = .up } }, .label = "up", .action = .up },
     .{ .keys = &.{ .{ .char = 'H' }, .{ .shift_named = .tab } }, .label = "previous controller", .action = .prev_tab },
     .{ .keys = &.{ .{ .char = 'L' }, .{ .named = .tab } }, .label = "next controller", .action = .next_tab },
-    .{ .keys = &.{.{ .named = .enter }}, .label = "bind to the next key or gamepad button pressed", .action = .bind },
-    .{ .keys = &.{ .{ .named = .backspace }, .{ .named = .delete } }, .label = "unbind the selected key or gamepad button", .action = .clear },
+    .{ .keys = &.{.{ .named = .enter }}, .label = "bind", .action = .bind },
+    .{ .keys = &.{.{ .char = 'b' }}, .label = "bind every button in turn", .action = .bind_all },
+    .{ .keys = &.{ .{ .named = .backspace }, .{ .named = .delete } }, .label = "unbind", .action = .clear },
     .{ .keys = &.{.{ .char = 'a' }}, .label = "add a controller", .action = .add },
     .{ .keys = &.{.{ .char = 'd' }}, .label = "remove the last controller", .action = .remove },
-    .{ .keys = &.{.{ .char = 'R' }}, .label = "reset to the built-in controls", .action = .reset },
+    .{ .keys = &.{.{ .char = 'R' }}, .label = "reset to defaults", .action = .reset },
     .{ .keys = &.{ .{ .char = 'l' }, .{ .named = .right } }, .label = "the gamepad column", .action = .right },
-    .{ .keys = &.{ .{ .char = 'h' }, .{ .named = .left } }, .label = "the key column, then the system list", .action = .left },
+    .{ .keys = &.{ .{ .char = 'h' }, .{ .named = .left } }, .label = "key column, then systems", .action = .left },
     .{ .keys = &.{.{ .char = '?' }}, .label = "help", .action = .help },
     .{ .keys = &.{.leader}, .label = "close", .action = .close },
     .{ .keys = &.{.{ .named = .escape }}, .label = "the system list", .action = .back },
 };
 
 pub const prompt_keys = [_]Binding{
-    .{ .keys = &.{.{ .named = .enter }}, .label = "move a key or gamepad button bound elsewhere here (when asked)", .action = .accept },
-    .{ .keys = &.{.{ .named = .escape }}, .label = "cancel", .action = .back },
+    .{ .keys = &.{.{ .named = .enter }}, .label = "move it here (when asked)", .action = .accept },
+    .{ .keys = &.{.{ .named = .escape }}, .label = "cancel, or skip (in turn)", .action = .back },
 };
 
 pub const help_keys = [_]Binding{
@@ -107,7 +112,7 @@ pub const help_keys = [_]Binding{
 pub const help_sections = [_]HelpSection{
     .{ .title = "Systems", .bindings = &(list_keys ++ common_keys) },
     .{ .title = "Controllers and Global", .bindings = &view_keys },
-    .{ .title = "Binding prompt (Enter): press the key or gamepad button to bind", .bindings = &prompt_keys },
+    .{ .title = "Binding", .bindings = &prompt_keys },
     .{ .title = "Help (?)", .bindings = &help_keys },
 };
 
@@ -127,6 +132,7 @@ pub const Target = union(enum) {
 
 pub const Prompt = struct {
     target: Target,
+    in_turn: bool = false,
     move: ?Move = null,
 
     const Move = union(enum) {
@@ -142,10 +148,18 @@ pub const Overlay = union(enum) {
     err,
 };
 
+const Holding = struct {
+    port: ?u8,
+    inputs: gamepad.Set,
+};
+
 const max_err_lines = 4;
 
 config: Config,
 store: *Store,
+gamepads: [map.max_controllers]?Ports.Identity = @splat(null),
+last_labels: [map.max_controllers]labels.Labels = @splat(.positions),
+label_style: labels.Style = .words,
 is_open: bool = false,
 layer: Layer = .list,
 section: map.Section = .snes,
@@ -153,6 +167,7 @@ column: Column = .key,
 tab: u8 = 0,
 row: u8 = 0,
 overlay: ?Overlay = null,
+holding: ?Holding = null,
 help_scroll: usize = 0,
 page_rows: usize = 1,
 msg: text.Message(256) = .{},
@@ -172,6 +187,23 @@ pub fn open(s: *Screen, at: ?map.System, out: *Effects) void {
     if (at) |sys| s.openSection(.of(sys));
     log.info("controls opened at {s}", .{if (at) |sys| @tagName(sys) else "the system list"});
     out.push(.redraw);
+}
+
+pub fn setGamepad(s: *Screen, port: u8, identity: ?Ports.Identity) void {
+    s.gamepads[port] = identity;
+    if (identity) |id| s.last_labels[port] = id.labels;
+}
+
+pub fn labelsFor(s: *const Screen, t: Target) *const labels.Labels {
+    switch (t) {
+        .button => |sl| return &s.last_labels[sl.port],
+        .function => for (&s.gamepads) |*g| if (g.*) |*id| return &id.labels,
+    }
+    return &.positions;
+}
+
+pub fn padLabel(s: *const Screen, t: Target, i: Input) []const u8 {
+    return s.labelsFor(t).text(i, s.label_style);
 }
 
 pub fn showError(s: *Screen, lines: []const []const u8, out: *Effects) void {
@@ -251,6 +283,7 @@ pub fn warning(s: *const Screen) ?[]const u8 {
 
 pub fn writePrompt(s: *const Screen, w: *Writer) Writer.Error!void {
     const p = s.overlay.?.prompt;
+    if (p.in_turn) try w.print("{d}/{d}: ", .{ s.row + 1, s.rowCount() });
     if (p.move) |m| {
         switch (m) {
             .key => |k| {
@@ -259,21 +292,22 @@ pub fn writePrompt(s: *const Screen, w: *Writer) Writer.Error!void {
                 try writeSlot(k.from, w);
             },
             .pad => |i| {
-                try w.print("{s} is ", .{i.input.label()});
+                try w.print("{s} is ", .{s.padLabel(p.target, i.input)});
                 try writeTarget(i.from, w);
             },
         }
-        return w.writeAll(".\nEnter: move it here · Esc: cancel");
+        try w.writeAll(".\nEnter: move it here · Esc: ");
+        return w.writeAll(if (p.in_turn) "skip" else "cancel");
     }
     try w.writeAll(if (p.target == .button) "Press a key or gamepad button\nfor " else "Press a gamepad button\nfor ");
     try writeTarget(p.target, w);
-    try w.writeAll(" · Esc cancels");
+    try w.writeAll(if (p.in_turn) " · Esc skips" else " · Esc cancels");
 }
 
 pub fn writeConfirm(s: *const Screen, w: *Writer) Writer.Error!void {
     switch (s.overlay.?.confirm) {
         .remove => try w.print("Remove controller {d} and its bindings?", .{s.mapping().len}),
-        .reset => try w.print("Reset {s} to the built-in controls, taking it out of controls.lua?", .{sectionLabel(s.section)}),
+        .reset => try w.print("Reset {s} to defaults?", .{sectionLabel(s.section)}),
     }
 }
 
@@ -393,25 +427,48 @@ fn writeKeyQuoted(k: keys.Key, w: *Writer) Writer.Error!void {
     try writeKey(k, w);
 }
 
-pub fn padPressed(s: *Screen, i: Input, out: *Effects) void {
+pub fn padPressed(s: *Screen, from_port: ?u8, i: Input, out: *Effects) void {
     const o = s.overlay orelse return;
     if (!s.is_open or o != .prompt) return;
     const p = &s.overlay.?.prompt;
+    if (!s.answers(from_port, p.target)) return;
+    if (p.in_turn) {
+        if (s.holding) |*h| if (h.port == from_port) return h.inputs.insert(i);
+        s.holding = .{ .port = from_port, .inputs = .initOne(i) };
+    }
     out.push(.redraw);
     p.move = null;
     s.msg.clear();
     const from: Target = switch (p.target) {
         .button => |sl| from: {
-            if (s.global().find(i)) |f| return s.msg.set("{s} can't be bound: Global uses it for {s}", .{ i.label(), functionLabel(f) });
+            if (s.global().find(i)) |f| return s.msg.set("{s} reserved as {s} (Global)", .{ s.padLabel(p.target, i), functionLabel(f) });
             break :from .{ .button = .{ .port = sl.port, .button = s.mapping().findPad(sl.port, i) orelse return s.bindPad(p.target, i, out) } };
         },
         .function => .{ .function = s.global().find(i) orelse return s.bindPad(p.target, i, out) },
     };
-    if (std.meta.eql(from, p.target)) {
-        s.overlay = null;
-        return;
-    }
+    if (std.meta.eql(from, p.target)) return s.answered();
+    if (from == .button and s.isStillToCome(from.button)) return s.bindPad(p.target, i, out);
     p.move = .{ .pad = .{ .input = i, .from = from } };
+}
+
+pub fn padReleased(s: *Screen, port: ?u8, i: Input) void {
+    const h = if (s.holding) |*h| h else return;
+    if (h.port != port) return;
+    h.inputs.remove(i);
+    if (h.inputs.count() == 0) s.holding = null;
+}
+
+pub fn padGone(s: *Screen, port: ?u8) void {
+    if (s.holding) |h| if (h.port == port) {
+        s.holding = null;
+    };
+}
+
+fn answers(s: *const Screen, from_port: ?u8, t: Target) bool {
+    return switch (t) {
+        .button => |sl| s.gamepads[sl.port] == null or from_port == sl.port,
+        .function => true,
+    };
 }
 
 pub fn handle(s: *Screen, input: keys.Input, out: *Effects) void {
@@ -488,6 +545,13 @@ fn run(s: *Screen, a: Action, out: *Effects) void {
         },
         .bind => {
             s.overlay = .{ .prompt = .{ .target = s.target() } };
+            out.push(.redraw);
+        },
+        .bind_all => if (s.section != .global) {
+            log.info("{t}: binding every button of controller {d}", .{ s.section, s.tab + 1 });
+            s.row = 0;
+            s.holding = null;
+            s.overlay = .{ .prompt = .{ .target = s.target(), .in_turn = true } };
             out.push(.redraw);
         },
         .clear => s.clearSelected(out),
@@ -646,11 +710,11 @@ fn add(s: *Screen, out: *Effects) void {
 fn remove(s: *Screen, out: *Effects) void {
     const m = s.mapping();
     if (m.len <= 1) {
-        s.msg.set("controller 1 can't be removed", .{});
+        s.msg.set("Controller 1 required", .{});
         out.push(.redraw);
         return;
     }
-    if (m.customized(m.len - 1)) {
+    if (m.controllers[m.len - 1].bound()) {
         s.overlay = .{ .confirm = .remove };
         out.push(.redraw);
         return;
@@ -673,7 +737,7 @@ fn resetNow(s: *Screen, out: *Effects) void {
     if (config_sets)
         s.msg.set("config.lua sets {s} itself: its value applies from the next start", .{sectionLabel(s.section)})
     else
-        s.msg.set("{s}: back to the built-in controls", .{sectionLabel(s.section)});
+        s.msg.clear();
     s.changed(out);
 }
 
@@ -683,7 +747,8 @@ fn promptKey(s: *Screen, e: keys.Event, out: *Effects) void {
     if (actionFor(&prompt_keys, e)) |a| switch (a) {
         .back => {
             s.msg.clear();
-            return s.closeOverlay(out);
+            s.answered();
+            return out.push(.redraw);
         },
         .accept => if (p.move) |m| {
             s.msg.clear();
@@ -710,13 +775,13 @@ fn capture(s: *Screen, e: keys.Event, out: *Effects) void {
     const modifier = e.isModifierKey();
     if (e.mods.chord() and !modifier) return s.msg.set(chord_text, .{});
     if (keyname.bindable(k)) |why| return s.msg.set("{f}: {s}", .{ quoted(k), why });
-    if (keyname.reservedWhy(k, s.config)) |why|
-        return s.msg.set("{f} can't be bound: it is {s}", .{ quoted(k), why });
+    if (keyname.reservedWhy(k, s.config)) |why| {
+        const role = std.mem.cutPrefix(u8, why, "the ") orelse std.mem.cutPrefix(u8, why, "a ") orelse why;
+        return s.msg.set("{f} key reserved as {s}", .{ quoted(k), role });
+    }
     if (s.mapping().find(k)) |at| {
-        if (std.meta.eql(at, sl)) {
-            s.overlay = null;
-            return;
-        }
+        if (std.meta.eql(at, sl)) return s.answered();
+        if (s.isStillToCome(at)) return s.bindNow(sl, k, out);
         p.move = .{ .key = .{ .key = k, .from = at } };
         return;
     }
@@ -726,13 +791,28 @@ fn capture(s: *Screen, e: keys.Event, out: *Effects) void {
 fn bindNow(s: *Screen, sl: map.Slot, k: keys.Key, out: *Effects) void {
     var m = s.mapping().*;
     const displaced = m.bind(sl, k);
-    s.overlay = null;
     log.info("{t}: controller {d} {t} bound to {f}{s}", .{ s.section, sl.port + 1, sl.button, keyname.gameFmt(k), if (displaced != null) " (moved)" else "" });
     s.apply(m, out);
+    s.answered();
+}
+
+fn answered(s: *Screen) void {
+    const in_turn = s.overlay.?.prompt.in_turn;
+    if (!in_turn or s.row + 1 >= s.rowCount()) {
+        s.overlay = null;
+        return;
+    }
+    s.row += 1;
+    s.overlay = .{ .prompt = .{ .target = s.target(), .in_turn = true } };
+}
+
+fn isStillToCome(s: *const Screen, sl: map.Slot) bool {
+    const p = s.overlay.?.prompt;
+    const row = std.mem.findScalar(map.Button, s.section.system().?.buttons(), sl.button).?;
+    return p.in_turn and sl.port == p.target.button.port and row > s.row;
 }
 
 fn bindPad(s: *Screen, t: Target, i: Input, out: *Effects) void {
-    s.overlay = null;
     switch (t) {
         .button => |sl| {
             var m = s.mapping().*;
@@ -744,13 +824,14 @@ fn bindPad(s: *Screen, t: Target, i: Input, out: *Effects) void {
             var g = s.global().*;
             const moved = g.bind(f, i) != null;
             log.info("global: {t} bound to gamepad {f}{s}", .{ f, i, if (moved) " (moved)" else "" });
-            s.tellCovered(i);
+            s.tellCovered(t, i);
             s.applyGlobal(g, out);
         },
     }
+    s.answered();
 }
 
-fn tellCovered(s: *Screen, i: Input) void {
+fn tellCovered(s: *Screen, t: Target, i: Input) void {
     var buttons: std.EnumSet(map.Button) = .empty;
     for (std.enums.values(map.System)) |sys| {
         const m = s.store.mapping(sys);
@@ -761,7 +842,7 @@ fn tellCovered(s: *Screen, i: Input) void {
     var w: Writer = .fixed(&buf);
     var it = buttons.iterator();
     while (it.next()) |b| w.print("{s}{s}", .{ if (w.end > 0) ", " else "", buttonLabel(b) }) catch break;
-    s.msg.set("{s} no longer presses {s} in games", .{ i.label(), w.buffered() });
+    s.msg.set("{s} no longer presses {s} in games", .{ s.padLabel(t, i), w.buffered() });
 }
 
 fn quoted(k: keys.Key) std.fmt.Alt(keys.Key, writeKeyQuoted) {
@@ -770,6 +851,7 @@ fn quoted(k: keys.Key) std.fmt.Alt(keys.Key, writeKeyQuoted) {
 
 const testing = std.testing;
 const ConfigFile = @import("../config/Config.zig");
+const pad_layout = @import("../testing/pad_layout.zig");
 
 pub const Harness = struct {
     cfg: ConfigFile = .{},
@@ -809,9 +891,22 @@ pub const Harness = struct {
     }
 
     pub fn pad(h: *Harness, i: Input) []const Effect {
+        return h.padFrom(0, i);
+    }
+
+    fn tap(h: *Harness, i: Input) []const Effect {
+        defer h.screen.padReleased(0, i);
+        return h.pad(i);
+    }
+
+    fn padFrom(h: *Harness, port: ?u8, i: Input) []const Effect {
         h.out.clear();
-        h.screen.padPressed(i, &h.out);
+        h.screen.padPressed(port, i, &h.out);
         return h.out.slice();
+    }
+
+    pub fn bindPads(h: *Harness, sys: map.System) void {
+        pad_layout.bindAll(&h.store.systems.getPtr(sys).mapping);
     }
 
     pub fn openGlobal(h: *Harness) void {
@@ -987,7 +1082,7 @@ test "prompt: Esc cancels; the leader and ? are keys like any other" {
     _ = h.named(.enter);
     _ = h.char(' ');
     try testing.expect(h.screen.is_open);
-    try testing.expectEqualStrings("Space can't be bound: it is the leader", h.msg());
+    try testing.expectEqualStrings("Space key reserved as leader", h.msg());
     _ = h.char('?');
     try testing.expectEqual(null, h.screen.overlay);
     try testing.expect(h.get(0, .a).?.eql(.{ .char = '?' }));
@@ -1000,11 +1095,11 @@ test "prompt: refusals keep it waiting and say why" {
     h.selectRow(.a);
     _ = h.named(.enter);
     const cases = [_]struct { keys.Event, []const u8 }{
-        .{ keys.Event.char(','), "\",\" can't be bound: it is the leader" },
+        .{ keys.Event.char(','), "\",\" key reserved as leader" },
         .{ keys.Event.named(.escape), "" },
-        .{ keys.Event.char('+'), "\"+\" can't be bound: it is a speed key" },
-        .{ keys.Event.char('0'), "\"0\" can't be bound: it is a speed key" },
-        .{ keys.Event.named(.tab), "Tab can't be bound: it is the mode key, as it arrives without the kitty keyboard protocol" },
+        .{ keys.Event.char('+'), "\"+\" key reserved as speed key" },
+        .{ keys.Event.char('0'), "\"0\" key reserved as speed key" },
+        .{ keys.Event.named(.tab), "Tab key reserved as mode key, as it arrives without the kitty keyboard protocol" },
         .{ .{ .key = .{ .char = 'x' }, .mods = .{ .ctrl = true } }, chord_text },
         .{ .{ .key = .{ .char = 'x' }, .mods = .{ .alt = true } }, chord_text },
         .{ .{ .key = .{ .char = 'x' }, .mods = .{ .super = true } }, chord_text },
@@ -1025,9 +1120,9 @@ test "prompt: refusals keep it waiting and say why" {
     q.selectRow(.a);
     _ = q.named(.enter);
     _ = q.named(.f5);
-    try testing.expectEqualStrings("F5 can't be bound: it is the quick-save key", q.msg());
+    try testing.expectEqualStrings("F5 key reserved as quick-save key", q.msg());
     _ = q.named(.backspace);
-    try testing.expectEqualStrings("Backspace can't be bound: it is the quick-load key, as it arrives without the kitty keyboard protocol", q.msg());
+    try testing.expectEqualStrings("Backspace key reserved as quick-load key, as it arrives without the kitty keyboard protocol", q.msg());
 
     _ = h.char(' ');
     try testing.expectEqual(null, h.screen.overlay);
@@ -1104,7 +1199,7 @@ test "d removes the last controller: at once when unbound, after a confirmation 
     try testing.expectEqual(1, h.screen.mapping().len);
     try testing.expectEqual(0, h.screen.tab);
     try testing.expect(!has(h.char('d'), .{ .changed = .snes }));
-    try testing.expectEqualStrings("controller 1 can't be removed", h.msg());
+    try testing.expectEqualStrings("Controller 1 required", h.msg());
 
     _ = h.char('a');
     _ = h.named(.enter);
@@ -1140,7 +1235,7 @@ test "R resets after a confirmation, and says when config.lua sets the system" {
     const def = map.System.snes.defaults();
     try testing.expect(h.screen.mapping().eql(&def));
     try testing.expectEqual(null, h.store.get(.snes).saved);
-    try testing.expectEqualStrings("SNES: back to the built-in controls", h.msg());
+    try testing.expectEqualStrings("", h.msg());
 
     h.store.systems.getPtr(.nes).config_sets = true;
     _ = h.named(.escape);
@@ -1216,6 +1311,7 @@ test "Ctrl-C closes from every layer, the prompt included, and is handed on" {
 test "gamepad column: l and h move between the columns, then to the list; Backspace clears only the selected one" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openAt(.snes);
     h.selectRow(.a);
     _ = h.char('l');
@@ -1243,6 +1339,7 @@ test "gamepad column: l and h move between the columns, then to the list; Backsp
 test "prompt: a gamepad press binds, from either column and on that controller only; without a prompt it does nothing" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openAt(.snes);
     h.selectRow(.a);
     try testing.expectEqual(0, h.pad(.r3).len);
@@ -1264,6 +1361,7 @@ test "prompt: a gamepad press binds, from either column and on that controller o
 test "prompt: a gamepad button bound elsewhere on the controller is moved after Enter; its own closes the prompt" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openAt(.snes);
     h.selectRow(.a);
     _ = h.named(.enter);
@@ -1287,6 +1385,44 @@ test "prompt: a gamepad button bound elsewhere on the controller is moved after 
     try testing.expectEqual(null, h.screen.overlay);
 }
 
+test "prompt: only the controller's own gamepad answers; any does where it has none, and in Global" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.screen.gamepads[0] = .init(.{ .name = "One" });
+    h.openAt(.snes);
+    h.selectRow(.a);
+    _ = h.named(.enter);
+    for ([_]?u8{ 1, 5, null }) |other| try testing.expectEqual(0, h.padFrom(other, .r3).len);
+    try testing.expect(h.screen.overlay.? == .prompt);
+    try testing.expect(has(h.padFrom(0, .r3), .{ .changed = .snes }));
+    try testing.expectEqual(.r3, h.getPad(0, .a));
+
+    _ = h.char('L');
+    for ([_]?u8{ 0, 1, null }, [_]Input{ .l3, .l2, .r2 }) |other, i| {
+        _ = h.named(.enter);
+        try testing.expect(has(h.padFrom(other, i), .{ .changed = .snes }));
+        try testing.expectEqual(i, h.getPad(1, .a));
+    }
+
+    h.openGlobal();
+    _ = h.named(.enter);
+    try testing.expect(has(h.padFrom(3, .l1), .{ .changed = .global }));
+}
+
+test "R leaves no gamepad button, and a controller with only those asks before it goes" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.bindPads(.snes);
+    h.openAt(.snes);
+    _ = h.char('d');
+    try testing.expectEqual(Confirm.remove, h.screen.overlay.?.confirm);
+    _ = h.named(.escape);
+    _ = h.char('R');
+    try testing.expect(has(h.named(.enter), .{ .changed = .snes }));
+    try testing.expect(h.screen.mapping().eql(&map.System.snes.defaults()));
+    for (h.screen.mapping().slice()) |*c| try testing.expect(!c.padBound());
+}
+
 test "prompt: a gamepad button of Global is refused, naming its function" {
     var h = try Harness.create(.{});
     defer h.destroy();
@@ -1294,7 +1430,7 @@ test "prompt: a gamepad button of Global is refused, naming its function" {
     h.openAt(.snes);
     _ = h.named(.enter);
     try testing.expect(!has(h.pad(.r3), .{ .changed = .snes }));
-    try testing.expectEqualStrings("R3 can't be bound: Global uses it for Normal speed", h.msg());
+    try testing.expectEqualStrings("R3 reserved as Normal speed (Global)", h.msg());
     try testing.expect(h.screen.overlay.? == .prompt);
     try testing.expect(has(h.pad(.l3), .{ .changed = .snes }));
     try testing.expectEqual(null, h.screen.message());
@@ -1303,6 +1439,7 @@ test "prompt: a gamepad button of Global is refused, naming its function" {
 test "Global: only gamepad buttons bind; one a game uses says so; moving, clearing and resetting" {
     var h = try Harness.create(.{});
     defer h.destroy();
+    h.bindPads(.snes);
     h.openGlobal();
     try testing.expectEqual(Layer.view, h.screen.layer);
     h.selectFunction(.pause);
@@ -1341,7 +1478,7 @@ test "Global: only gamepad buttons bind; one a game uses says so; moving, cleari
     try testing.expect(has(h.named(.enter), .{ .changed = .global }));
     try testing.expect(h.screen.global().eql(&.{}));
     try testing.expectEqual(null, h.store.global.saved);
-    try testing.expectEqualStrings("Global: back to the built-in controls", h.msg());
+    try testing.expectEqualStrings("", h.msg());
     _ = h.char('h');
     try testing.expectEqual(Layer.list, h.screen.layer);
 }
@@ -1430,4 +1567,178 @@ test "key labels" {
         try writeKey(c[0], &w);
         try testing.expectEqualStrings(c[1], w.buffered());
     }
+}
+
+test "prompts and messages name a button as it is printed on the gamepad" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.bindPads(.snes);
+    h.screen.label_style = .symbols;
+    h.screen.setGamepad(0, .init(.{ .name = "DualSense", .labels = labels.for_tests.sample(.ps5) }));
+    h.store.global.mapping.pad.set(.pause, .start);
+    h.openAt(.snes);
+    h.selectRow(.a);
+    _ = h.named(.enter);
+    _ = h.pad(.south);
+    try testing.expectEqualStrings("✕ is controller 1 B.\nEnter: move it here · Esc: cancel", try h.promptText());
+    _ = h.pad(.start);
+    try testing.expectEqualStrings("Options reserved as Pause (Global)", h.msg());
+    _ = h.named(.escape);
+
+    h.openGlobal();
+    h.selectFunction(.mute);
+    _ = h.named(.enter);
+    _ = h.pad(.east);
+    try testing.expectEqualStrings("○ no longer presses A in games", h.msg());
+    h.screen.setGamepad(0, null);
+    _ = h.named(.enter);
+    _ = h.pad(.west);
+    try testing.expectEqualStrings("West no longer presses Y in games", h.msg());
+}
+
+test "b asks for each button in turn: with keys, a gamepad or both; the last one ends it" {
+    const Answer = enum { key, pad, mixed };
+    const inputs = [_]Input{ .dpup, .dpdown, .dpleft, .dpright, .east, .south, .north, .west, .l1, .r1, .start, .select };
+    for (std.enums.values(Answer)) |answer| {
+        var h = try Harness.create(.{});
+        defer h.destroy();
+        h.openAt(.snes);
+        _ = h.char('L');
+        h.selectRow(.x);
+        try testing.expect(has(h.char('b'), .redraw));
+        const buttons = map.System.snes.buttons();
+        for (buttons, inputs, 0..) |b, i, n| {
+            var buf: [128]u8 = undefined;
+            try testing.expectEqualStrings(
+                try std.mem.print(&buf, "{d}/12: Press a key or gamepad button\nfor controller 2 {s} · Esc skips", .{ n + 1, buttonLabel(b) }),
+                try h.promptText(),
+            );
+            try testing.expectEqual(n, h.screen.row);
+            const f: keys.Named = @fromBackingInt(@intCast(@backingInt(keys.Named.f1) + n));
+            const with_key = answer == .key or (answer == .mixed and n % 2 == 0);
+            try testing.expect(has(if (with_key) h.named(f) else h.tap(i), .{ .changed = .snes }));
+            if (with_key) try testing.expect(h.get(1, b).?.eql(.{ .named = f })) else try testing.expectEqual(i, h.getPad(1, b));
+        }
+        try testing.expectEqual(null, h.screen.overlay);
+        try testing.expectEqual(Layer.view, h.screen.layer);
+        try testing.expect(h.store.get(.snes).saved != null);
+    }
+}
+
+test "b: Esc skips one button, and skipping all changes nothing" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.bindPads(.snes);
+    const before = h.store.mapping(.snes).*;
+    h.openAt(.snes);
+    _ = h.char('b');
+    for (0..12) |n| {
+        try testing.expectEqual(n, h.screen.row);
+        try testing.expect(h.screen.overlay.? == .prompt);
+        try testing.expect(!has(h.named(.escape), .{ .changed = .snes }));
+    }
+    try testing.expectEqual(null, h.screen.overlay);
+    try testing.expect(h.screen.is_open);
+    try testing.expect(h.screen.mapping().eql(&before));
+}
+
+test "b: an input of a button still to come moves at once; one of an earlier button or another controller asks" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.bindPads(.snes);
+    h.openAt(.snes);
+    _ = h.char('b');
+    try testing.expect(has(h.char('k'), .{ .changed = .snes }));
+    try testing.expect(h.get(0, .up).?.eql(.{ .char = 'k' }));
+    try testing.expectEqual(null, h.get(0, .b));
+    try testing.expect(has(h.tap(.south), .{ .changed = .snes }));
+    try testing.expectEqual(.south, h.getPad(0, .down));
+    try testing.expectEqual(null, h.getPad(0, .b));
+
+    try testing.expect(!has(h.char('k'), .{ .changed = .snes }));
+    try testing.expectEqualStrings("3/12: \"k\" is controller 1 Up.\nEnter: move it here · Esc: skip", try h.promptText());
+    try testing.expect(!has(h.tap(.south), .{ .changed = .snes }));
+    try testing.expectEqualStrings("3/12: South is controller 1 Down.\nEnter: move it here · Esc: skip", try h.promptText());
+    try testing.expect(has(h.named(.enter), .{ .changed = .snes }));
+    try testing.expectEqual(.south, h.getPad(0, .left));
+    try testing.expectEqual(null, h.getPad(0, .down));
+
+    _ = h.char('k');
+    try testing.expect(!has(h.named(.escape), .{ .changed = .snes }));
+    try testing.expectEqual(4, h.screen.row);
+    try testing.expect(h.get(0, .up).?.eql(.{ .char = 'k' }));
+
+    try testing.expect(!has(h.char('l'), .{ .changed = .snes }));
+    try testing.expectEqual(5, h.screen.row);
+    try testing.expect(h.get(0, .a).?.eql(.{ .char = 'l' }));
+
+    _ = h.press(.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } });
+    h.openAt(.snes);
+    _ = h.char('L');
+    _ = h.char('b');
+    try testing.expect(!has(h.char('j'), .{ .changed = .snes }));
+    try testing.expectEqualStrings("1/12: \"j\" is controller 1 Y.\nEnter: move it here · Esc: skip", try h.promptText());
+}
+
+test "b: an input Global uses or a key that can't be bound is refused, and the same button is asked for again" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.store.global.mapping.pad.set(.pause, .r3);
+    h.openAt(.snes);
+    _ = h.char('b');
+    try testing.expect(!has(h.tap(.r3), .{ .changed = .snes }));
+    try testing.expectEqualStrings("R3 reserved as Pause (Global)", h.msg());
+    _ = h.char(' ');
+    try testing.expectEqualStrings("Space key reserved as leader", h.msg());
+    try testing.expectEqual(0, h.screen.row);
+    try testing.expect(has(h.tap(.l3), .{ .changed = .snes }));
+    try testing.expectEqual(.l3, h.getPad(0, .up));
+    try testing.expectEqual(1, h.screen.row);
+    try testing.expectEqual(null, h.screen.message());
+}
+
+test "b: nothing held falls through to the next button" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.openAt(.snes);
+    _ = h.char('b');
+    _ = h.char('m');
+    _ = h.press(.{ .key = .{ .char = 'm' }, .kind = .repeat });
+    _ = h.press(.{ .key = .{ .char = 'm' }, .kind = .release });
+    try testing.expectEqual(1, h.screen.row);
+    try testing.expectEqual(null, h.screen.overlay.?.prompt.move);
+
+    _ = h.pad(.j07);
+    try testing.expectEqual(2, h.screen.row);
+    _ = h.pad(.@"axis5+");
+    h.screen.padReleased(0, .j07);
+    _ = h.pad(.j08);
+    h.screen.padReleased(0, .@"axis5+");
+    try testing.expectEqual(2, h.screen.row);
+    h.screen.padReleased(0, .j08);
+    _ = h.tap(.j08);
+    try testing.expectEqual(.j08, h.getPad(0, .left));
+
+    _ = h.pad(.j09);
+    h.screen.padGone(0);
+    _ = h.tap(.j10);
+    try testing.expectEqual(.j10, h.getPad(0, .a));
+}
+
+test "b: Ctrl-C closes, keeping what was bound; in Global b does nothing" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.openAt(.snes);
+    _ = h.char('b');
+    _ = h.char('m');
+    const ctrl_c: keys.Event = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    const fx = h.press(ctrl_c);
+    try testing.expectEqual(Effect.closed, fx[0]);
+    try testing.expect(fx[1].handoff.eql(ctrl_c));
+    try testing.expect(!h.screen.is_open);
+    try testing.expect(h.get(0, .up).?.eql(.{ .char = 'm' }));
+
+    h.openGlobal();
+    try testing.expectEqual(0, h.char('b').len);
+    try testing.expectEqual(null, h.screen.overlay);
 }

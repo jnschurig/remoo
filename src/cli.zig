@@ -854,8 +854,8 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\                          or --emulation.speed=2 (keys below)
         \\
         \\Explorer (bare 'remoo' in a terminal; prints this help elsewhere):
-        \\It opens on an empty screen: e explores directories to launch a ROM, and
-        \\Space q e lists the running sessions. The ROM explorer starts in the directory
+        \\It opens on an empty screen: o opens the ROM explorer to launch a ROM, and
+        \\Space q s lists the running sessions. The ROM explorer starts in the directory
         \\a ROM was last launched from, else roms.dir, else the working directory;
         \\~ goes to roms.dir. Press ? for its keys.
         \\      --core <name|path>  The core for every launch (default: the system for
@@ -888,7 +888,7 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  Game:  e s d f  Up Left Down Right   l k i j  A B X Y   a ;  L R
         \\         h  Start   g  Select   + - 0  Faster, slower, normal speed
         \\  TUI:   p  Stay paused in game mode   .  Step one frame (also in game
-        \\         mode while paused)   o  Detailed stats
+        \\         mode while paused)   d  Detailed stats
         \\         + or =  Faster          -  Slower            0  Normal speed
         \\         i, Enter  Back to game  Space  Menu (q: quit)   Esc  Back out
         \\         :  Command palette (Space : in game mode): the session commands
@@ -896,8 +896,8 @@ pub fn usage(w: *std.Io.Writer, log_dir: []const u8, cores_dir: []const u8, conf
         \\  Saves: Space s / Space l, then 1-9 (a slot), e (named states) or
         \\         s (export SRAM to a file, import it from one);
         \\         Ctrl-S / Ctrl-L quick save and load (--input.quick_save, quick_load)
-        \\  Quit:  Space q, then q (quit remoo), x (end the session), d (detach: it
-        \\         keeps running) or e (the session explorer); or Ctrl-C twice.
+        \\  Quit:  Space q, then q (quit remoo), x (end the session), d (detach)
+        \\         or s (sessions); or Ctrl-C twice.
         \\         Stuck: Ctrl-C twice quits (exit 130).
         \\  Space is the leader (--input.leader): it opens the menu in every mode.
         \\Game input needs a gamepad or key releases: the kitty keyboard protocol

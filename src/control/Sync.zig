@@ -49,7 +49,7 @@ pub const Result = struct {
         });
         if (r.skipped > 0) try w.print(", {d} skipped", .{r.skipped});
         if (r.failed > 0) try w.print(", {d} failed", .{r.failed});
-        if (r.alone) try w.writeAll("; can't find the others (see the log)");
+        if (r.alone) try w.writeAll("; others not found");
     }
 };
 
@@ -249,7 +249,7 @@ test "what a result says" {
     for ([_]struct { Result, []const u8 }{
         .{ .{ .act = .normal_speed, .changed = 3 }, "Sync: normal speed on 3 instances" },
         .{ .{ .act = .{ .step = 4 }, .changed = 1, .skipped = 2, .failed = 1 }, "Sync: stepped 1 instance, 2 skipped, 1 failed" },
-        .{ .{ .act = .pause, .changed = 1, .alone = true }, "Sync: paused 1 instance; can't find the others (see the log)" },
+        .{ .{ .act = .pause, .changed = 1, .alone = true }, "Sync: paused 1 instance; others not found" },
     }) |c| try testing.expectEqualStrings(c[1], try std.mem.print(&buf, "{f}", .{c[0]}));
 }
 

@@ -19,6 +19,7 @@ const ExplorerView = @import("../saves/ExplorerView.zig");
 const Modes = @import("../play/Modes.zig");
 const proto = @import("../control/proto.zig");
 const SameSaves = @import("../control/SameSaves.zig");
+const fs_reason = @import("../fs/reason.zig");
 const Link = @import("Link.zig");
 const Messages = @import("Messages.zig");
 const MessagesView = @import("MessagesView.zig");
@@ -36,7 +37,6 @@ const Panels = @This();
 pub const Done = struct {
     closed: bool = false,
     handoff: ?keys.Event = null,
-    notice: ?struct { level: common.Level, text: []const u8 } = null,
     controls: bool = false,
     sessions: bool = false,
     command: bool = false,
@@ -66,7 +66,6 @@ messages_view: MessagesView,
 fx: Explorer.Effects = .{},
 waiting: ?Waiting = null,
 deleting: ?Link.Ticket = null,
-said: text.Message(256) = .{},
 shown: ?Shown = null,
 stale: bool = false,
 dirty: bool = false,
@@ -83,7 +82,7 @@ pub fn init(p: *Panels, gpa: Allocator, io: Io, env: ?dirs.Env, controls: Store,
         .states_view = .init(frame),
         .sram = .init(gpa, io, env, reserved.leader, frame),
         .sessions = .init(gpa, io, env, reserved.leader, frame),
-        .messages = .init(gpa),
+        .messages = .init(gpa, time.real(io)),
         .messages_view = .init(gpa, reserved.leader, frame),
         .out = .init(gpa),
     };
@@ -160,6 +159,7 @@ pub fn openSessions(p: *Panels, game: []const u8, only: ?SameSaves.Place, now: i
 pub fn tick(p: *Panels, now: i96) Allocator.Error!Done {
     try p.sessions.tick(&p.messages, now);
     try p.sram.tick(now);
+    if (p.controls.takeSaveError()) |err| try p.messages.say(.err, "controls.lua not saved ({s})", .{fs_reason.of(err)});
     const roms = p.roms orelse return .{};
     return p.romsDid(try roms.tick(now));
 }
@@ -169,8 +169,14 @@ pub fn nextDeadline(p: *const Panels, now: i96) ?i96 {
     return time.earliest(own, if (p.roms) |r| r.nextDeadline(now) else null);
 }
 
+pub fn hearRoms(p: *Panels) Allocator.Error!void {
+    const browser = &p.roms.?.browser;
+    for (browser.news.items) |n| try p.messages.say(n.kind, "{s}", .{n.text});
+    browser.dropNews();
+}
+
 fn romsDid(p: *Panels, did: Roms.Did) Allocator.Error!Done {
-    if (p.roms.?.browser.takeNews()) |n| try p.messages.notice(n.level, n.text);
+    try p.hearRoms();
     if (did.closed) {
         app_log.info("back to the {s}", .{if (p.roms.?.browser.loaded == null) "empty screen" else if (p.was_running) "game, running" else "game, paused"});
         p.uncovered = true;
@@ -188,8 +194,16 @@ pub fn bindsPads(p: *const Panels) bool {
     return p.controls.isOpen() and !p.messages_view.is_open;
 }
 
-pub fn padPressed(p: *Panels, i: Input) void {
-    if (p.controls.padPressed(i).redraw) p.dirty = true;
+pub fn padPressed(p: *Panels, port: ?u8, i: Input) void {
+    if (p.controls.padPressed(port, i).redraw) p.dirty = true;
+}
+
+pub fn padReleased(p: *Panels, port: ?u8, i: Input) void {
+    p.controls.padReleased(port, i);
+}
+
+pub fn padGone(p: *Panels, port: ?u8) void {
+    p.controls.padGone(port);
 }
 
 pub fn setGamepad(p: *Panels, port: u8, identity: ?Ports.Identity) void {
@@ -277,10 +291,9 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
     if (p.deleting != null and p.deleting.? == reply.ticket) {
         const name = if (p.states.selected()) |s| s.name else "";
         switch (reply.result) {
-            .ok => p.said.set("Deleted '{s}'", .{name}),
-            .failed => |f| p.said.set("Couldn't delete '{s}' ({s})", .{ name, f.message }),
+            .ok => try p.messages.say(.result, "Deleted '{s}'", .{name}),
+            .failed => |f| try p.messages.say(.err, "'{s}': not deleted ({s})", .{ name, f.message }),
         }
-        try p.messages.notice(if (reply.result == .ok) .info else .err, p.said.message());
         return .{};
     }
     const w = p.waiting orelse return .{};
@@ -299,10 +312,13 @@ pub fn take(p: *Panels, r: *Remote, reply: Link.Reply) Allocator.Error!Done {
     return p.applyStates(r);
 }
 
-fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Done {
+fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Allocator.Error!Done {
     const why = switch (result) {
         .ok => |ok| why: {
-            if (!ok.list_states.supported) break :why "this core doesn't support save states";
+            if (!ok.list_states.supported) {
+                try p.messages.say(.err, "States unsupported by core", .{});
+                return .{ .closed = true };
+            }
             p.openListing(dir, ok.list_states.named) catch {
                 p.states.is_open = false;
                 break :why "out of memory";
@@ -313,8 +329,8 @@ fn show(p: *Panels, dir: common.StateDir, result: Link.Reply.Result) Done {
         },
         .failed => |f| f.message,
     };
-    p.said.set("Can't {t}: {s}", .{ dir, why });
-    return .{ .closed = true, .notice = .{ .level = .err, .text = p.said.message() } };
+    try p.messages.say(.err, "Can't {t}: {s}", .{ dir, why });
+    return .{ .closed = true };
 }
 
 fn openListing(p: *Panels, dir: common.StateDir, named: []const proto.StateList.Named) Allocator.Error!void {
@@ -340,7 +356,6 @@ fn relist(p: *Panels, result: Link.Reply.Result) void {
         } else |_| p.outOfMemory(),
         .failed => |f| log.warn("no list of the named states: {s}", .{f.message}),
     }
-    p.states.setMessage(p.said.message(), &p.fx);
 }
 
 fn outOfMemory(p: *Panels) void {

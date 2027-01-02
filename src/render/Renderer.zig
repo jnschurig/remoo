@@ -53,6 +53,32 @@ pub fn backend(r: *const Renderer) Backend {
     return r.impl;
 }
 
+pub const Method = union(Backend) {
+    kitty: caps.Transport,
+    halfblock,
+    ascii,
+
+    pub fn format(m: Method, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.writeAll(switch (m) {
+            .kitty => |t| switch (t) {
+                .shm => "kitty, shared memory",
+                .file => "kitty, temporary files",
+                .zlib => "kitty, inline",
+            },
+            .halfblock => "half-blocks",
+            .ascii => "ASCII",
+        });
+    }
+};
+
+pub fn method(r: *const Renderer) Method {
+    return switch (r.impl) {
+        .kitty => |*k| .{ .kitty = k.transport() },
+        .halfblock => .halfblock,
+        .ascii => .ascii,
+    };
+}
+
 pub fn present(r: *Renderer, w: *std.Io.Writer, frame: Frame, rect: Rect, opts: PresentOptions) !Presented {
     switch (r.impl) {
         .kitty => |*k| return k.present(w, frame, rect, opts.aspect),
@@ -128,6 +154,15 @@ fn testChoice(b: Backend) caps.Choice {
         .ascii_color = .truecolor,
         .cell_px = golden.cell_px,
     };
+}
+
+test "the method names the backend, and for kitty the transport in use" {
+    for ([_]struct { Backend, []const u8 }{ .{ .kitty, "kitty, inline" }, .{ .halfblock, "half-blocks" }, .{ .ascii, "ASCII" } }) |c| {
+        var r: Renderer = try .init(testing.allocator, testing.io, testChoice(c[0]), .{});
+        defer r.deinit();
+        try testing.expectFmt(c[1], "{f}", .{r.method()});
+    }
+    try testing.expectFmt("kitty, shared memory", "{f}", .{Method{ .kitty = .shm }});
 }
 
 fn draw(r: *Renderer, frame: Frame, rect: Rect) ![]u8 {

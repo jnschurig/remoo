@@ -40,8 +40,8 @@ fx: Screen.Effects = .{},
 origin: Origin = .browser,
 was_running: bool = false,
 backdrop_stale: bool = true,
+save_error: ?anyerror = null,
 out: Io.Writer.Allocating,
-err_buf: [160]u8 = undefined,
 
 pub fn init(h: *Host, gpa: Allocator, io: Io, store: Store, screen_cfg: Screen.Config, frame: panel.Frame) void {
     h.* = .{
@@ -53,6 +53,7 @@ pub fn init(h: *Host, gpa: Allocator, io: Io, store: Store, screen_cfg: Screen.C
         .out = .init(gpa),
     };
     h.screen = .init(screen_cfg, &h.store);
+    h.screen.label_style = if (frame.icons == .ascii) .words else .symbols;
     h.pinned.pin();
 }
 
@@ -99,15 +100,23 @@ pub fn handle(h: *Host, in: keys.Input) Outcome {
     return h.apply();
 }
 
-pub fn padPressed(h: *Host, i: Input) Outcome {
+pub fn padPressed(h: *Host, port: ?u8, i: Input) Outcome {
     h.pinned.assertNotMoved();
     h.fx.clear();
-    h.screen.padPressed(i, &h.fx);
+    h.screen.padPressed(port, i, &h.fx);
     return h.apply();
 }
 
+pub fn padReleased(h: *Host, port: ?u8, i: Input) void {
+    h.screen.padReleased(port, i);
+}
+
+pub fn padGone(h: *Host, port: ?u8) void {
+    h.screen.padGone(port);
+}
+
 pub fn setGamepad(h: *Host, port: u8, identity: ?Ports.Identity) void {
-    h.view.gamepads[port] = identity;
+    h.screen.setGamepad(port, identity);
 }
 
 pub fn resize(h: *Host, cols: u32, rows: u32) void {
@@ -148,9 +157,14 @@ fn apply(h: *Host) Outcome {
 fn save(h: *Host, sec: map.Section) void {
     log.info("controls.{t} changed", .{sec});
     h.store.save(h.io, h.gpa) catch |err| {
-        const first = std.mem.print(&h.err_buf, "Could not save controls.lua: {t}", .{err}) catch &h.err_buf;
-        h.screen.showError(&.{ first, "The change lasts until remoo quits." }, &h.fx);
+        h.save_error = err;
+        h.screen.showError(&.{"controls.lua not saved"}, &h.fx);
     };
+}
+
+pub fn takeSaveError(h: *Host) ?anyerror {
+    defer h.save_error = null;
+    return h.save_error;
 }
 
 fn close(h: *Host) Origin {
@@ -230,6 +244,22 @@ test "a rebind changes the mapping at once, and is saved" {
     try testing.expect(!f.h.isOpen());
 }
 
+test "controls that can't be saved show a box, and the error is given once" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var f = try Fixture.create();
+    defer f.destroy();
+    try f.tmp.dir.createDir(testing.io, "controls.lua", .default_dir);
+    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "controls.lua/file", .data = "" });
+    _ = f.h.open(.game_mode, over_game);
+    f.selectRow(.a);
+    _ = f.named(.enter);
+    _ = f.char('m');
+    try testing.expect(f.h.screen.overlay.? == .err);
+    try testing.expect(f.h.takeSaveError() != null);
+    try testing.expectEqual(null, f.h.takeSaveError());
+}
+
 test "over a game it opens at its system, and from the browser at the list; closing says where it came from" {
     var f = try Fixture.create();
     defer f.destroy();
@@ -284,8 +314,7 @@ test "a failed save keeps the change and shows a box" {
     try testing.expect(f.h.mapping(.snes).get(.{ .port = 0, .button = .a }).?.eql(.{ .char = 'm' }));
     try testing.expect(f.h.screen.overlay.? == .err);
     const lines = f.h.screen.errLines();
-    try testing.expect(std.mem.startsWith(u8, lines[0], "Could not save controls.lua: "));
-    try testing.expectEqualStrings("The change lasts until remoo quits.", lines[1]);
+    try testing.expectEqualStrings("controls.lua not saved", lines[0]);
     _ = f.char('x');
     try testing.expect(f.h.screen.overlay == null and f.h.isOpen());
 }
@@ -295,14 +324,14 @@ test "a gamepad button bound here is saved, and Global applies at once" {
     defer f.destroy();
     _ = f.h.open(.game_mode, over_game);
     f.selectRow(.a);
-    try testing.expect(!f.h.padPressed(.r3).redraw);
+    try testing.expect(!f.h.padPressed(0, .r3).redraw);
     _ = f.named(.enter);
-    try testing.expect(f.h.padPressed(.r3).redraw);
+    try testing.expect(f.h.padPressed(0, .r3).redraw);
     try testing.expectEqual(.r3, f.h.mapping(.retropad).getPad(.{ .port = 0, .button = .a }));
     f.h.screen.section = .global;
     f.h.screen.row = 0;
     _ = f.named(.enter);
-    _ = f.h.padPressed(.l3);
+    _ = f.h.padPressed(0, .l3);
     try testing.expectEqual(.l3, f.h.global().pad.get(.mode));
     const saved = try f.tmp.dir.readFileAlloc(testing.io, "controls.lua", testing.allocator, .limited(1 << 16));
     defer testing.allocator.free(saved);

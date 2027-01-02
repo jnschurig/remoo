@@ -40,9 +40,14 @@ pub const Store = struct {
     dir: ?Io.Dir,
     state: State = .{},
     save_at: ?i96 = null,
+    save_failed: bool = false,
+    warning: ?[]const u8 = null,
 
     pub fn open(gpa: Allocator, io: Io, env: *const std.process.Environ.Map) Store {
-        return .openIn(gpa, io, openDir(gpa, io, env));
+        const dir = openDir(gpa, io, env);
+        var s: Store = .openIn(gpa, io, dir);
+        if (dir == null) s.warning = not_written;
+        return s;
     }
 
     pub fn openIn(gpa: Allocator, io: Io, dir: ?Io.Dir) Store {
@@ -55,7 +60,15 @@ pub const Store = struct {
     }
 
     pub fn init(gpa: Allocator, io: Io, dir: ?Io.Dir) Store {
-        return .{ .io = io, .gpa = gpa, .dir = dir, .state = if (dir) |d| load(io, gpa, d) else .{} };
+        var s: Store = .{ .io = io, .gpa = gpa, .dir = dir };
+        const d = dir orelse return s;
+        s.state = load(io, gpa, d, &s.warning);
+        return s;
+    }
+
+    pub fn takeWarning(s: *Store) ?[]const u8 {
+        defer s.warning = null;
+        return s.warning;
     }
 
     pub fn deinit(s: *Store) void {
@@ -107,7 +120,13 @@ pub const Store = struct {
     fn save(s: *Store) void {
         s.save_at = null;
         const d = s.dir orelse return;
-        write(s.io, s.gpa, d, s.state) catch |err| log.warn("cannot save {s}: {t}", .{ file_name, err });
+        write(s.io, s.gpa, d, s.state) catch |err| {
+            log.warn("cannot save {s}: {t}", .{ file_name, err });
+            if (!s.save_failed) s.warning = not_written;
+            s.save_failed = true;
+            return;
+        };
+        s.save_failed = false;
     }
 };
 
@@ -155,27 +174,33 @@ fn openDir(gpa: Allocator, io: Io, env: *const std.process.Environ.Map) ?Io.Dir 
     };
 }
 
-pub fn load(io: Io, gpa: Allocator, dir: Io.Dir) State {
-    var st = loadFile(io, gpa, dir, file_name, .state);
+pub fn load(io: Io, gpa: Allocator, dir: Io.Dir, warning: *?[]const u8) State {
+    var st = loadFile(io, gpa, dir, file_name, .state, warning);
     if (st.dir == null) {
-        const legacy = loadFile(io, gpa, dir, legacy_file_name, .legacy);
+        var only_logged: ?[]const u8 = null;
+        const legacy = loadFile(io, gpa, dir, legacy_file_name, .legacy, &only_logged);
         st.dir = legacy.dir;
         if (st.dir) |d| log.info("the launch directory {f} is from {s}", .{ text.escaped(d), legacy_file_name });
     }
     return st;
 }
 
-fn loadFile(io: Io, gpa: Allocator, dir: Io.Dir, name: []const u8, kind: enum { state, legacy }) State {
+const not_json = file_name ++ " contains invalid json";
+const not_written = file_name ++ " cannot be written";
+
+fn loadFile(io: Io, gpa: Allocator, dir: Io.Dir, name: []const u8, kind: enum { state, legacy }, warning: *?[]const u8) State {
     const bytes = dir.readFileAlloc(io, name, gpa, .limited(max_bytes)) catch |err| switch (err) {
         error.FileNotFound => return .{},
         else => {
             log.warn("ignoring {s}: cannot read it: {t}", .{ name, err });
+            warning.* = file_name ++ " cannot be read";
             return .{};
         },
     };
     defer gpa.free(bytes);
     var parsed = std.json.parseFromSlice(std.json.Value, gpa, bytes, .{}) catch |err| {
         log.warn("ignoring {s}: it doesn't parse: {t}", .{ name, err });
+        warning.* = not_json;
         return .{};
     };
     defer parsed.deinit();
@@ -183,12 +208,14 @@ fn loadFile(io: Io, gpa: Allocator, dir: Io.Dir, name: []const u8, kind: enum { 
         .object => |o| o,
         else => {
             log.warn("ignoring {s}: it isn't an object", .{name});
+            warning.* = not_json;
             return .{};
         },
     };
     const v = obj.get("version") orelse .null;
     if (v != .integer or v.integer != version) {
         log.warn("ignoring {s}: unknown version", .{name});
+        warning.* = file_name ++ " is from another remoo version";
         return .{};
     }
     var st: State = .{};
@@ -287,7 +314,8 @@ fn writeFile(dir: Io.Dir, name: []const u8, data: []const u8) !void {
 }
 
 fn loadTest(dir: Io.Dir) State {
-    return load(testing.io, testing.allocator, dir);
+    var warning: ?[]const u8 = null;
+    return load(testing.io, testing.allocator, dir, &warning);
 }
 
 fn expectStr(want: ?[]const u8, got: ?[]const u8) !void {
@@ -347,6 +375,46 @@ test "a missing file loads nothing; garbage loads nothing" {
         const st = loadTest(tmp.dir);
         try testing.expectEqual(State{}, st);
     }
+}
+
+test "a state file or directory that can't be used is told once, and so is a save that fails, again after one that worked" {
+    const lv = logs.quiet();
+    defer logs.restore(lv);
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for ([_]struct { ?[]const u8, ?[]const u8 }{
+        .{ null, null },
+        .{ "{\"version\":1}", null },
+        .{ "not json {", "state.json contains invalid json" },
+        .{ "{\"version\":2}", "state.json is from another remoo version" },
+    }) |c| {
+        if (c[0]) |data| try writeFile(tmp.dir, file_name, data);
+        var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
+        defer s.deinit();
+        try expectStr(c[1], s.takeWarning());
+        try expectStr(null, s.takeWarning());
+    }
+
+    var s: Store = .init(testing.allocator, testing.io, try ownDir(&tmp));
+    defer s.deinit();
+    _ = s.takeWarning();
+    for (0..2) |_| {
+        try tmp.dir.deleteFile(testing.io, file_name);
+        try tmp.dir.createDir(testing.io, file_name, .default_dir);
+        s.launched(abs, abs_rom, abs_core);
+        try expectStr("state.json cannot be written", s.takeWarning());
+        s.launched(abs, abs_rom, abs_core);
+        try expectStr(null, s.takeWarning());
+        try tmp.dir.deleteDir(testing.io, file_name);
+        s.launched(abs, abs_rom, abs_core);
+        try expectStr(null, s.takeWarning());
+    }
+
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    var homeless: Store = .open(testing.allocator, testing.io, &env);
+    defer homeless.deinit();
+    try expectStr("state.json cannot be written", homeless.takeWarning());
 }
 
 test "an unusable field is dropped alone" {

@@ -11,7 +11,7 @@ const Attached = @This();
 
 pub const first_picture = "info(client): first picture: frame ";
 pub const menu_shown = "quit / sessions";
-pub const session_menu_shown = "detach: it keeps running";
+pub const session_menu_shown = "end the session";
 pub const quiet_kitty: []const [:0]const u8 = &.{ "--no-audio", "--keyboard", "kitty" };
 
 pub const Keys = struct {
@@ -44,11 +44,14 @@ pub fn runWith(in: *const Instances, id: *const registry.Id, opts: Options, scri
     defer gpa.free(log_path);
     const runtime = try gpa.printSentinel("REMOO_RUNTIME_DIR={s}", .{in.path}, 0);
     defer gpa.free(runtime);
+    const home = try gpa.printSentinel("HOME={s}", .{Io.Dir.path.dirname(in.path).?}, 0);
+    defer gpa.free(home);
     const ref = try gpa.dupeSentinel(u8, id, 0);
     defer gpa.free(ref);
     var envs: std.ArrayList([:0]const u8) = .empty;
     defer envs.deinit(gpa);
     try envs.append(gpa, runtime);
+    try envs.append(gpa, home);
     try envs.appendSlice(gpa, opts.env);
     var args: std.ArrayList([:0]const u8) = .empty;
     defer args.deinit(gpa);

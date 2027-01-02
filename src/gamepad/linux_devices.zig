@@ -2,6 +2,9 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 
+const Warnings = @import("Warnings.zig");
+const text = @import("../term/text.zig");
+
 const log = std.log.scoped(.gamepad);
 
 const max_devices = 1024;
@@ -9,6 +12,7 @@ const event_prefix = "event";
 
 pub const Watch = struct {
     io: Io,
+    warnings: *Warnings,
     class_path: []const u8 = "/sys/class/input",
     dev_path: []const u8 = "/dev/input",
     changed: ?i96 = null,
@@ -55,10 +59,10 @@ pub const Watch = struct {
             unreadable.set(number);
             if (w.reported.isSet(number)) continue;
             var name_buf: [256]u8 = undefined;
-            log.warn("no permission to read {s}/{s} ({s}), so this gamepad can't be used", .{
+            w.warnings.add("Can't use {f}: no permission for {s}/{s}", .{
+                text.escaped(attribute(w.io, class, entry.name, "name", &name_buf) orelse "gamepad"),
                 w.dev_path,
                 entry.name,
-                attribute(w.io, class, entry.name, "name", &name_buf) orelse "unknown name",
             });
         }
         w.reported = unreadable;
@@ -81,8 +85,8 @@ fn hasGamepadButtons(bitmap: []const u8) bool {
     const btn_gamepad_last = 0x13e;
     var words = std.mem.splitBackwardsScalar(u8, bitmap, ' ');
     var first_bit: usize = 0;
-    while (words.next()) |text| : (first_bit += 64) {
-        const word = std.fmt.parseUnsigned(u64, text, 16) catch return false;
+    while (words.next()) |digits| : (first_bit += 64) {
+        const word = std.fmt.parseUnsigned(u64, digits, 16) catch return false;
         var bits: std.bit_set.Integer(64) = .{ .mask = word };
         while (bits.toggleFirstSet()) |bit| {
             const code = first_bit + bit;
@@ -127,9 +131,10 @@ const Devices = struct {
         try d.tmp.dir.setFilePermissions(testing.io, try std.mem.print(&buf, "dev/{s}", .{event}), .fromMode(mode), .{});
     }
 
-    fn watch(d: *Devices) Watch {
+    fn watch(d: *Devices, warnings: *Warnings) Watch {
         return .{
             .io = testing.io,
+            .warnings = warnings,
             .class_path = tmp_path.tmpPath(&d.class_buf, &d.tmp, "class"),
             .dev_path = tmp_path.tmpPath(&d.dev_buf, &d.tmp, "dev"),
         };
@@ -149,8 +154,14 @@ test "only gamepads that can't be read are reported, once, and again after they 
     try d.add("event3", xbox_keys);
     for ([_][]const u8{ "event1", "event2" }) |e| try d.allow(e, 0);
 
-    var w = d.watch();
+    var warnings: Warnings = .{};
+    var w = d.watch(&warnings);
     w.check(0);
+    try testing.expectEqual(1, warnings.len);
+    try testing.expectStringStartsWith(warnings.first().?.message(), "Can't use gamepad: no permission for ");
+    try testing.expectStringEndsWith(warnings.first().?.message(), "/event2");
+    try w.scan();
+    try testing.expectEqual(1, warnings.len);
     try testing.expectEqual(1, w.reported.count());
     try testing.expect(w.reported.isSet(2));
 
@@ -164,7 +175,8 @@ test "a change is scanned only after udev had time to set permissions" {
     var d: Devices = .{ .tmp = testing.tmpDir(.{}) };
     defer d.tmp.cleanup();
     try d.tmp.dir.createDirPath(testing.io, "dev");
-    var w = d.watch();
+    var warnings: Warnings = .{};
+    var w = d.watch(&warnings);
     w.check(0);
     try testing.expectEqual(null, w.scan_at);
     w.changed.? -= 1;
@@ -175,7 +187,8 @@ test "a change is scanned only after udev had time to set permissions" {
 }
 
 test "without the directories there is nothing to report" {
-    var w: Watch = .{ .io = testing.io, .class_path = "no/such/class", .dev_path = "no/such/dev" };
+    var warnings: Warnings = .{};
+    var w: Watch = .{ .io = testing.io, .warnings = &warnings, .class_path = "no/such/class", .dev_path = "no/such/dev" };
     w.check(0);
     try testing.expectEqual(null, w.changed);
 }

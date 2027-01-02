@@ -105,6 +105,7 @@ test "play --no-audio opens no device and says so" {
     defer r.deinit(gpa);
     try r.expectExit(0);
     try expectContains(r.log_text, "info(play): audio: off (--no-audio)");
+    try expectContains(r.log_text, "warning(messages): state.json cannot be written");
     if (std.mem.find(u8, r.log_text, "(audio):") != null) return error.DeviceOpened;
     const leave = try r.leaveAt();
     try expectBetween(r.out.items, leave, r.out.items.len, "audio: none (turned off with --no-audio)");
@@ -247,7 +248,7 @@ test "play: two Ctrl-Cs stop a session whose core is stuck in retro_run" {
     defer r.deinit(gpa);
     try r.expectExit(1);
     const out = r.out.items;
-    const not_responding = std.mem.find(u8, out, " didn't answer, so it was stopped") orelse {
+    const not_responding = std.mem.find(u8, out, ": unresponsive, stopped") orelse {
         r.dump();
         return error.NoMessage;
     };
@@ -380,10 +381,12 @@ test "play: a configured leader opens the menu and names itself; one that shadow
         if (std.mem.find(u8, r.log_text, "shadows") != null) return error.TestUnexpectedResult;
     }
     {
-        var r = try runPlay(gpa, &.{ "--duration", "0.5", "--input.leader", "k" }, &.{});
+        var sd: SavesDir = try .init(gpa);
+        defer sd.deinit(gpa);
+        var r = try runPlayEnv(gpa, &.{sd.home}, false, &.{ "--duration", "0.5", "--input.leader", "k", "--saves.dir", sd.path }, &.{});
         defer r.deinit(gpa);
         try r.expectExit(0);
-        try expectContains(r.log_text, "warning(config): input.leader k shadows b (game)");
+        try expectContains(r.log_text, "warning(messages): Leader k shadows");
         try expectContains(r.out.items, "Leader k shadows");
     }
 }
@@ -391,16 +394,20 @@ test "play: a configured leader opens the menu and names itself; one that shadow
 const SavesDir = struct {
     tmp: testing.TmpDir,
     path: [:0]u8,
+    home: [:0]u8,
 
     fn init(gpa: std.mem.Allocator) !SavesDir {
         var tmp = testing.tmpDir(.{});
         errdefer tmp.cleanup();
         const p = try tmp.dir.realPathFileAlloc(testing.io, ".", gpa);
         defer gpa.free(p);
-        return .{ .tmp = tmp, .path = try gpa.dupeSentinel(u8, p, 0) };
+        const path = try gpa.dupeSentinel(u8, p, 0);
+        errdefer gpa.free(path);
+        return .{ .tmp = tmp, .path = path, .home = try gpa.printSentinel("HOME={s}", .{p}, 0) };
     }
 
     fn deinit(s: *SavesDir, gpa: std.mem.Allocator) void {
+        gpa.free(s.home);
         gpa.free(s.path);
         s.tmp.cleanup();
     }
@@ -547,7 +554,7 @@ test "play: slots, quick keys and named states survive a restart; Ctrl-C twice q
     }
 
     const loaded = "info(saves): load ";
-    var second = try runPlay(gpa, &.{ "--saves.dir", sd.path }, &.{
+    var second = try runPlayEnv(gpa, &.{sd.home}, false, &.{ "--saves.dir", sd.path }, &.{
         .{ .bytes = " ", .log = loaded ++ "resume: loaded states/other/testcore/resume.state (" },
         .{ .bytes = "l", .log = "info(input): menu opened" },
         .{ .bytes = "3", .log = "info(input): load_menu opened" },
@@ -736,7 +743,7 @@ test "play: the sync menu drives play and two detached runs, each from its own s
     });
     defer r.deinit(gpa);
     try r.expectExit(0);
-    try expectContains(r.log_text, "info(play): Sync: paused 3 instances\n");
+    try expectContains(r.log_text, "info(messages): Sync: paused 3 instances\n");
     try expectContains(r.out.items, "sync every instance");
 }
 
@@ -778,7 +785,7 @@ test "play: a core that crashes leaves the terminal restored and the session's l
     defer r.deinit(gpa);
     try r.expectExit(1);
     const leave = try r.leaveAt();
-    try expectBetween(r.out.items, leave, r.out.items.len, " is gone: it crashed, or was killed; its log: ");
+    try expectBetween(r.out.items, leave, r.out.items.len, ": crashed or killed. Log: ");
     try expectBetween(r.out.items, leave, r.out.items.len, "play.log.session");
     try expectContains(r.log_text, "remoo test core: crashing after 30 frames");
 }
@@ -853,9 +860,9 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
     for ([_]struct { []const [:0]const u8, u8, []const u8 }{
         .{ &.{ "--state", "saves/a.state" }, 2, "'saves/a.state' is a relative path; use an absolute path or a state name" },
         .{ &.{ "--state", "~/a.state" }, 2, "'~/a.state' is a relative path (no home directory for ~)" },
-        .{ &.{ "--state", "3" }, 1, "remoo: slot 3 is empty (no " },
-        .{ &.{ "--state", "boss" }, 1, "remoo: no state named 'boss' (no " },
-        .{ &.{ "--state", bad }, 1, "bad.state: not a remoo save state" },
+        .{ &.{ "--state", "3" }, 1, "remoo: State not found (no " },
+        .{ &.{ "--state", "boss" }, 1, "remoo: State not found (no " },
+        .{ &.{ "--state", bad }, 1, "bad.state: invalid state" },
     }) |case| {
         var r = try runRun(gpa, &sd, case[0]);
         defer r.deinit(gpa);
@@ -872,7 +879,7 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
         var r = try runPlay(gpa, &.{ "--saves.dir", sd.path, "--state", "quick" }, &.{});
         defer r.deinit(gpa);
         try r.expectExit(1);
-        try expectContains(r.out.items, "remoo: no quick save (no ");
+        try expectContains(r.out.items, "remoo: State not found (no ");
         try testing.expect(std.mem.findScalar(u8, r.out.items, 0x1b) == null);
     }
     {
@@ -880,7 +887,7 @@ test "--state: a bad value exits 2, a missing state 1, before the terminal; a re
         defer r.deinit(gpa);
         try r.expectExit(1);
         const leave = try r.leaveAt();
-        try expectContains(r.out.items[leave..], "bad.state: not a remoo save state");
+        try expectContains(r.out.items[leave..], "bad.state: invalid state");
         try testing.expect(!sd.exists(resume_file));
     }
 }
@@ -989,7 +996,7 @@ test "play: a ROM with a running session asks; cancelling starts nothing, attach
     } ++ quitMenuThen("d")[1..].*));
     defer r.deinit(gpa);
     try r.expectExit(0);
-    try expectBetween(r.out.items, try r.leaveAt(), r.out.items.len, "(first); it keeps running");
+    try expectBetween(r.out.items, try r.leaveAt(), r.out.items.len, "(session first)");
     try b.expectNames(&.{"first"});
 }
 
@@ -1022,7 +1029,7 @@ test "play: another session of a running ROM: neither saves by itself, until a s
         .{ .bytes = "ga", .out = "attached" },
         .{ .bytes = "", .log = first_picture, .out = "no autosave", .act = .{ .ctx = &b, .func = Beside.endUnnamed } },
         .{ .bytes = "\x13" },
-        .{ .bytes = "", .out = "Quick saved", .act = .{ .ctx = &b, .func = Beside.savingIsBack } },
+        .{ .bytes = "", .log = "info(messages): Quick saved", .act = .{ .ctx = &b, .func = Beside.savingIsBack } },
         .{ .bytes = " " },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "q", .log = "info(input): quit menu opened" },
@@ -1054,7 +1061,7 @@ test "play: a ROM with several sessions lists only those to choose from; Esc goe
     try r.expectExit(0);
     try expectContains(r.out.items, "Sessions of testcore");
     try testing.expect(std.mem.find(u8, r.out.items, "apart") == null);
-    try expectBetween(r.out.items, try r.leaveAt(), r.out.items.len, "(second); it keeps running");
+    try expectBetween(r.out.items, try r.leaveAt(), r.out.items.len, "(session second)");
     try b.expectNames(&.{ "first", "second", "apart" });
 }
 

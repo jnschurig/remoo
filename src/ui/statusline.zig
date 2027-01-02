@@ -228,7 +228,7 @@ fn writeComponent(w: *std.Io.Writer, st: State, c: Component) std.Io.Writer.Erro
             try w.writeAll("a panel is open elsewhere");
         } else switch (st.mode) {
             .tui, .watching => try w.print("{f}: menu", .{leader.fmt(st.leader)}),
-            .empty => try w.print("{s}?: help  {f}: menu", .{ if (st.browser) "e: explore ROMs  " else "", leader.fmt(st.leader) }),
+            .empty => try w.print("{s}?: help  {f}: menu", .{ if (st.browser) "o: open ROM  " else "", leader.fmt(st.leader) }),
             .browse => try w.print("?: help  {f}: menu", .{leader.fmt(st.leader)}),
             .controls, .states, .sessions, .messages => try w.print("?: help  Esc: back  {f}: close", .{leader.fmt(st.leader)}),
             .game, .search, .path, .sram => {},

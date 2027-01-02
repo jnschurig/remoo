@@ -164,10 +164,12 @@ test "conflicts: what each leader shadows" {
     try expectConflicts("k", "Leader k shadows: b (game); volume up (or ↑) (audio menu); up (ROM explorer)");
     try expectConflicts("q", "Leader q shadows: quit / sessions (menu, ROM explorer menu); quit remoo (quit menu)");
     try expectConflicts("c", "Leader c shadows: controls (menu, ROM explorer menu)");
-    try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu); sharp (video menu); export SRAM… (state menu); import SRAM… (state menu)");
+    try expectConflicts("s", "Leader s shadows: left (game); save state (menu); sync all (framerate menu); sharp (video menu); export SRAM… (state menu); import SRAM… (state menu); sessions (quit menu)");
+    try expectConflicts("o", "Leader o shadows: open ROM (TUI, menu)");
+    try expectConflicts("d", "Leader d shadows: down (game); detailed stats (TUI, menu); detach (quit menu)");
     try expectConflicts("l", "Leader l shadows: a (game); load state (menu); into directory (ROM explorer)");
     try expectConflicts("1", "Leader 1 shadows: 1x (video menu); slot 1 (state menu)");
-    try expectConflicts("e", "Leader e shadows: up (game); explore ROMs (TUI, menu); named states… (state menu); explore sessions (quit menu)");
+    try expectConflicts("e", "Leader e shadows: up (game); named states… (state menu)");
     try expectConflicts("+", "Leader + shadows: faster (game, TUI, framerate menu)");
     try expectConflicts("=", "Leader = shadows: faster (game, TUI, framerate menu)");
     try expectConflicts("G", "Leader G shadows: select (game); last entry (ROM explorer)");

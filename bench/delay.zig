@@ -427,9 +427,14 @@ const Pty = struct {
         var settings: std.ArrayList([:0]const u8) = .empty;
         if (t.buffer_ms) |v| try settings.appendSlice(arena, &.{ "--audio.buffer_ms", try arena.printSentinel("{d}", .{v}, 0) });
         if (t.period_ms) |v| try settings.appendSlice(arena, &.{ "--audio.period_ms", try arena.printSentinel("{d}", .{v}, 0) });
+        if (pads == null) try settings.append(arena, "--no-config") else {
+            const config = try arena.printSentinel("{s}/config.lua", .{t.root}, 0);
+            try Io.Dir.cwd().writeFile(io, .{ .sub_path = config, .data = "return { controls = { retropad = { { pad = { a = 'east' } } } } }\n" });
+            try settings.appendSlice(arena, &.{ "--config", config });
+        }
         if (t.count_restarts) try settings.appendSlice(arena, &.{ "--log.level", "debug" });
         const args = try std.mem.concat(arena, [:0]const u8, &.{
-            &.{t.exe}, what, &.{ "--renderer", "ascii", "--keyboard", "kitty", "--no-config", "--log-file", log_path }, settings.items,
+            &.{t.exe}, what, &.{ "--renderer", "ascii", "--keyboard", "kitty", "--log-file", log_path }, settings.items,
         });
         const argv = try arena.allocSentinel(?[*:0]const u8, args.len + @intFromBool(!t.audio), null);
         for (args, argv[0..args.len]) |a, *p| p.* = a.ptr;

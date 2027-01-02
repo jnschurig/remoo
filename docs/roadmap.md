@@ -108,7 +108,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 
 ### 08 · TUI shell and ROM browser
 - **Goal:** `remoo` with no arguments opens a browser and launches games.
-- **Scope:** the TUI shell; a one-directory-at-a-time browser starting in the last launch directory; vim-style navigation; the `?` help overlay; `/` search; the `:` path prompt; launching a ROM with its mapped core (installing the core after asking); `e` back to the browser with the game paused; Space `r` reset.
+- **Scope:** the TUI shell; a one-directory-at-a-time browser starting in the last launch directory; vim-style navigation; the `?` help overlay; `/` search; the `:` path prompt; launching a ROM with its mapped core (installing the core after asking); `e` back to the browser with the game paused (`o` since 2027-01); Space `r` reset.
 - **Decisions:** D15, D4, D11.
 - **Acceptance sketch:** pick a ROM with `j`/`k` and Enter, play it, press `e` in TUI mode, and return to the browser with the game paused. Search filters the list as you type. `?` lists the key bindings.
 - **Seed:** [roadmap/08-tui-shell-and-rom-browser.md](roadmap/08-tui-shell-and-rom-browser.md)
@@ -213,7 +213,7 @@ Spike items (02, and the spikes inside 07, 12 and 15) exist to retire risks befo
 - **Goal:** Homebrew, Scoop, and macOS signing/notarization. **Decisions:** D12. **Acceptance sketch:** `brew install` and `scoop install` work; a notarized binary passes Gatekeeper. **Seed:** [roadmap/20-packaging.md](roadmap/20-packaging.md)
 
 ### 21 · More systems
-- **Goal:** GBA, Genesis, and software-rendered PS1 (handling BIOS files). **Decisions:** D3, D4. **Acceptance sketch:** each system has a mapped core, default controls, and BIOS handling where needed. **Seed:** [roadmap/21-more-systems.md](roadmap/21-more-systems.md)
+- **Goal:** GBA, Genesis, and software-rendered PS1 (handling BIOS files). **Decisions:** D3, D4. **Acceptance sketch:** each system has a mapped core, default keys, and BIOS handling where needed. **Seed:** [roadmap/21-more-systems.md](roadmap/21-more-systems.md)
 
 ### 22 · Multi-instance input broadcast
 - **Goal:** game mode attached to N selected instances, sending each input to all of them at once. **Decisions:** D6, D15. **Acceptance sketch:** one keypress reaches every instance in the group, and the group is visible in the session list. **Seed:** [roadmap/22-multi-instance-input-broadcast.md](roadmap/22-multi-instance-input-broadcast.md)

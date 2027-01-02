@@ -6,9 +6,11 @@ const Events = @import("../play/Events.zig");
 const Input = @import("../gamepad/input.zig").Input;
 const Ports = @import("../gamepad/Ports.zig");
 const Reader = @import("../gamepad/Reader.zig");
+const Warnings = @import("../gamepad/Warnings.zig");
 const mappings = @import("../gamepad/mappings.zig");
 const map = @import("../controls/map.zig");
 const sdl = @import("../gamepad/sdl.zig");
+const fs_reason = @import("../fs/reason.zig");
 const text = @import("../term/text.zig");
 
 const log = std.log.scoped(.gamepad);
@@ -18,6 +20,7 @@ const Gamepads = @This();
 reader: ?Reader = null,
 known: Known = .{},
 scanned: bool = false,
+failed: ?Warnings.Text = null,
 
 pub const Options = struct {
     config: Config.Gamepad,
@@ -31,6 +34,7 @@ pub const News = union(enum) {
     disconnected: Pad,
     input: struct { port: ?u8, input: Input, change: Reader.Event.Change },
     first_scan_done,
+    warning: Warnings.Text,
 };
 
 pub const Pad = struct {
@@ -53,8 +57,9 @@ pub fn start(gpa: Allocator, io: Io, opts: Options) Allocator.Error!Gamepads {
     }) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => {
-            log.warn("no gamepads: cannot start their thread: {t}", .{err});
-            return .{};
+            var failed: Warnings.Text = .{};
+            failed.set("Gamepads are off: {s}", .{fs_reason.of(err)});
+            return .{ .failed = failed };
         },
     };
     return .{ .reader = reader };
@@ -70,6 +75,10 @@ pub fn setActive(g: *const Gamepads, active: bool) void {
 }
 
 pub fn next(g: *Gamepads) ?News {
+    if (g.failed) |w| {
+        g.failed = null;
+        return .{ .warning = w };
+    }
     const r = g.reader orelse return null;
     while (r.next()) |e| if (g.known.take(e)) |news| {
         if (news == .first_scan_done) g.scanned = true;
@@ -92,7 +101,7 @@ pub const Notice = struct {
         const name = n.pad.identity.name.slice();
         try w.print("{f}", .{text.escaped(if (name.len > 0) name else "Gamepad")});
         const port = n.pad.port orelse return switch (n.what) {
-            .connected => w.print(": not used, since {d} gamepads are connected already", .{map.max_controllers}),
+            .connected => w.print(": not used, {d} gamepads at most", .{map.max_controllers}),
             .disconnected => w.writeAll(" disconnected"),
         };
         switch (n.what) {
@@ -103,7 +112,7 @@ pub const Notice = struct {
         if (port < m.len) return;
         const most = m.system.maxCount();
         if (port >= most) return w.print(", but this system has only {d}", .{most});
-        try w.writeAll(", which isn't set up: add it in the controls screen");
+        try w.writeAll(", not set up");
     }
 };
 
@@ -132,6 +141,7 @@ const Known = struct {
             },
             .input => |i| return .{ .input = .{ .port = k.find(i.pad).*.?.pad.port, .input = i.input, .change = i.change } },
             .first_scan_done => return .first_scan_done,
+            .warning => |w| return .{ .warning = w },
         }
     }
 
@@ -178,12 +188,12 @@ test "notices name the gamepad and its controller, and say when it can't play" {
     for ([_]Case{
         .{ "DualSense", 0, .connected, .snes, "DualSense: controller 1" },
         .{ "DualSense", 1, .connected, .snes, "DualSense: controller 2" },
-        .{ "DualSense", 4, .connected, .snes, "DualSense: controller 5, which isn't set up: add it in the controls screen" },
+        .{ "DualSense", 4, .connected, .snes, "DualSense: controller 5, not set up" },
         .{ "DualSense", 5, .connected, .snes, "DualSense: controller 6, but this system has only 5" },
-        .{ "DualSense", 1, .connected, .gb, "DualSense: controller 2, which isn't set up: add it in the controls screen" },
+        .{ "DualSense", 1, .connected, .gb, "DualSense: controller 2, not set up" },
         .{ "DualSense", 2, .connected, .gb, "DualSense: controller 3, but this system has only 2" },
         .{ "DualSense", 2, .connected, null, "DualSense: controller 3" },
-        .{ "DualSense", null, .connected, .snes, "DualSense: not used, since 8 gamepads are connected already" },
+        .{ "DualSense", null, .connected, .snes, "DualSense: not used, 8 gamepads at most" },
         .{ "DualSense", 2, .disconnected, .gb, "DualSense disconnected (controller 3)" },
         .{ "DualSense", null, .disconnected, null, "DualSense disconnected" },
         .{ "", 0, .connected, null, "Gamepad: controller 1" },

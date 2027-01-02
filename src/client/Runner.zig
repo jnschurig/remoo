@@ -439,7 +439,7 @@ test "a command, a refusal, and a session that isn't there" {
         try testing.expect(std.mem.find(u8, result.reply, "\"ok\":false") != null);
     }
     const missing = try startTyped(&r, "info @gone", null);
-    try expectResult(&r, missing, false, "no instance 'gone'; running: ");
+    try expectResult(&r, missing, false, "Session unknown: gone");
 
     var arena = r.newArena();
     const listed = try r.start(&arena, .ls, testNow());
@@ -455,7 +455,7 @@ test "a command, a refusal, and a session that isn't there" {
     }
     arena = r.newArena();
     const unreached = try r.start(&arena, .{ .attach = "gone" }, testNow());
-    try expectResult(&r, unreached, false, "no instance 'gone'");
+    try expectResult(&r, unreached, false, "Session unknown: gone");
 }
 
 test "kill leaves the session shown to the caller, and ends any other" {
@@ -478,7 +478,7 @@ test "kill leaves the session shown to the caller, and ends any other" {
     try expectResult(&r, killed, true, "killed at frame 0");
     try in.waitForNone();
     const gone = try startTyped(&r, "info @bot", null);
-    try expectResult(&r, gone, false, "no instance 'bot': none are running");
+    try expectResult(&r, gone, false, "Session unknown: bot");
 }
 
 test "a long step holds up no other command, and a pause ends it" {

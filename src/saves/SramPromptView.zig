@@ -138,10 +138,8 @@ const Harness = struct {
         return std.mem.trimEnd(u8, h.term.line(&h.line_buf, r), " ");
     }
 
-    fn expectSomewhere(h: *Harness, needle: []const u8) !void {
-        for (1..h.term.rows + 1) |r| if (std.mem.find(u8, h.row(@intCast(r)), needle) != null) return;
-        std.debug.print("not on the screen: {s}\n", .{needle});
-        return error.TestExpectedText;
+    fn expectSomewhere(h: *const Harness, needle: []const u8) !void {
+        try h.term.expectReads(needle);
     }
 };
 
@@ -155,9 +153,9 @@ test "the path, what it does, a failure, the candidates and the question" {
     try testing.expect(h.term.at(11, prefix.len + "/s/a.srm".len + 1).bg);
     try testing.expectEqualStrings(" SRAM  " ++ comptime hint(.load), h.row(12));
 
-    try h.x.failed("there is no such file", &h.out);
+    try h.x.failed("file not found", &h.out);
     try h.render();
-    try testing.expectEqualStrings(" there is no such file", h.row(4));
+    try testing.expectEqualStrings(" file not found", h.row(4));
 
     try h.press(.named(.enter));
     try h.render();

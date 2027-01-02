@@ -12,7 +12,7 @@ const testcore = @import("testcore_spec");
 const Step = pty.Step;
 const read_done = "info(app): read ";
 const new_game = "info(input): new game: tui mode";
-const open_browser: Step = .{ .bytes = "e", .out = "e: explore ROMs" };
+const open_browser: Step = .{ .bytes = "o", .out = "o: open ROM" };
 const expectContains = pty.expectContains;
 
 const Tree = struct {
@@ -99,7 +99,8 @@ const Tree = struct {
     fn loadState(t: *Tree, gpa: std.mem.Allocator) !state.State {
         var d = try t.stateDir(gpa);
         defer d.close(testing.io);
-        return state.load(testing.io, gpa, d);
+        var warning: ?[]const u8 = null;
+        return state.load(testing.io, gpa, d, &warning);
     }
 
     fn run(t: *Tree, gpa: std.mem.Allocator, script: []const Step) !pty.Run {
@@ -196,9 +197,9 @@ test "browser: a saved directory that is gone opens the working directory with a
 
     var buf: [1024]u8 = undefined;
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): starting in the saved directory {s}\n", .{gone}));
-    try expectContains(r.log_text, try std.mem.print(&buf, "warning(app): cannot read the saved directory {s}: no such directory; opening the working directory", .{gone}));
+    try expectContains(r.log_text, try std.mem.print(&buf, "warning(messages): Unreadable: {s} (no such directory)", .{gone}));
     try expectContains(r.log_text, try std.mem.print(&buf, "info(app): read {s}: 4 entries", .{t.roms}));
-    try pty.expectBetween(r.out.items, 0, r.out.items.len, "Cannot read ");
+    try pty.expectBetween(r.out.items, 0, r.out.items.len, "Unreadable: ");
 }
 
 test "browser: roms.dir is the start directory without a saved one, and ~ goes back to it; a missing one falls back with a notice" {
@@ -234,9 +235,9 @@ test "browser: roms.dir is the start directory without a saved one, and ~ goes b
     });
     defer m.deinit(gpa);
     try m.expectExit(0);
-    try expectContains(m.log_text, try std.mem.print(&buf, "warning(app): cannot read roms.dir {s}: no such directory; opening the working directory", .{gone}));
+    try expectContains(m.log_text, try std.mem.print(&buf, "warning(messages): Unreadable: roms.dir {s} (no such directory)", .{gone}));
     try expectContains(m.log_text, try std.mem.print(&buf, "info(app): read {s}: 4 entries", .{t.roms}));
-    try pty.expectBetween(m.out.items, 0, m.out.items.len, "Cannot read roms.dir ");
+    try pty.expectBetween(m.out.items, 0, m.out.items.len, "Unreadable: roms.dir ");
 }
 
 test "browser: without key releases, a game starts in game mode when a gamepad is connected" {
@@ -251,7 +252,7 @@ test "browser: without key releases, a game starts in game mode when a gamepad i
 
     var r = try t.runWithCore(gpa, &.{
         .{ .bytes = "", .out = "TUI  GAMEPAD ONLY" },
-        .{ .bytes = "e" },
+        .{ .bytes = "o" },
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
         .{ .bytes = " ", .out = "GAME  GAMEPAD ONLY" },
@@ -286,7 +287,7 @@ test "browser: an on-screen keyboard, which sends plain characters in the kitty 
         .{ .bytes = " ", .log = "info(input): reset cancelled" },
         .{ .bytes = ":", .log = "info(input): menu opened" },
         .{ .bytes = "messages" ++ enter, .log = "command prompt opened" },
-        .{ .bytes = " ", .out = "key release events. Use one that does" },
+        .{ .bytes = " ", .out = "No game keys" },
         .{ .bytes = " ", .out = "NO GAME KEYS" },
         .{ .bytes = "c", .log = "info(input): menu opened" },
         .{ .bytes = " ", .log = "info(controls): controls opened from tui_mode" },
@@ -310,9 +311,9 @@ test "browser: launches, returns with e, resumes with i, switches games, resets;
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
-        .{ .bytes = "e", .log = new_game },
+        .{ .bytes = "o", .log = new_game },
         .{ .bytes = "i", .log = read_done },
-        .{ .bytes = "e", .log = "info(app): back to the game, running" },
+        .{ .bytes = "o", .log = "info(app): back to the game, running" },
         .{ .bytes = "k", .log = read_done },
         .{ .bytes = "l", .log = "debug(app): input: \"k\"" },
         .{ .bytes = "\r", .log = read_done },
@@ -407,24 +408,24 @@ test "browser: a game is an instance while it is loaded; kill unloads it and lea
     const gpa = testing.allocator;
     var t: Tree = try .init(gpa);
     defer t.deinit(gpa);
-    const ending = ": it was killed";
+    const ending = ": killed @ ";
     const gone = ": gone (kill, frame ";
     var r = try t.runWithCore(gpa, &.{
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
         .{ .bytes = "", .log = new_game, .act = act(&t, killShown) },
-        .{ .bytes = "e", .log = ending },
+        .{ .bytes = "o", .log = ending },
         .{ .bytes = "", .log = read_done, .act = act(&t, noGame) },
         .{ .bytes = "\r" },
-        .{ .bytes = "e", .log = new_game },
+        .{ .bytes = "o", .log = new_game },
         .{ .bytes = "", .log = read_done, .act = act(&t, killCovered) },
         .{ .bytes = "\r", .log = ending },
         .{ .bytes = " ", .log = new_game },
         .{ .bytes = "c", .log = "info(input): menu opened" },
         .{ .bytes = "", .log = "info(controls): controls opened from tui_mode", .act = act(&t, killCovered) },
         .{ .bytes = " ", .log = ending },
-        .{ .bytes = "e", .log = "info(controls): controls closed: back to " },
+        .{ .bytes = "o", .log = "info(controls): controls closed: back to " },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "q", .log = "info(browse): menu opened" },
         .{ .bytes = "\r", .log = "info(browse): box: quit" },
@@ -468,7 +469,7 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
         .{ .bytes = " ", .log = "info(saves): load resume: loaded states/nes/mario/resume.state (" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "x", .log = "info(input): quit menu opened" },
-        .{ .bytes = "e", .out = "Ended mario" },
+        .{ .bytes = "o", .out = "Ended mario" },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "q", .log = "info(browse): menu opened" },
         .{ .bytes = "\r", .log = "info(browse): box: quit" },
@@ -488,10 +489,10 @@ test "browser: roms.open_last launches the last ROM played; a missing one opens 
     });
     defer m.deinit(gpa);
     try m.expectExit(0);
-    try expectContains(m.log_text, try std.mem.print(&buf, "warning(app): roms.open_last: the last ROM {s} is missing; opening its directory", .{gone}));
+    try expectContains(m.log_text, "warning(messages): Last ROM missing: gone.sfc");
     try expectContains(m.log_text, try std.mem.print(&buf, "info(app): read {s}/beta: 1 entries", .{t.roms}));
     try pty.expectCount(m.log_text, "info(app): launched ", 2);
-    try pty.expectBetween(m.out.items, 0, m.out.items.len, "Last ROM gone.sfc is missing");
+    try pty.expectBetween(m.out.items, 0, m.out.items.len, "Last ROM missing: gone.sfc");
 }
 
 test "browser: its own leader menu has no save or load items; quitting from it still writes the resume state" {
@@ -504,7 +505,7 @@ test "browser: its own leader menu has no save or load items; quitting from it s
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
-        .{ .bytes = "e", .log = new_game },
+        .{ .bytes = "o", .log = new_game },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "sl", .log = "info(browse): menu opened" },
         .{ .bytes = "q", .log = "debug(app): input: \"sl\"" },
@@ -568,7 +569,7 @@ test "empty screen: help, the browser closed again with Esc, controls, and both 
     defer t.deinit(gpa);
 
     var r = try t.run(gpa, &.{
-        .{ .bytes = "?", .out = "e: explore ROMs" },
+        .{ .bytes = "?", .out = "o: open ROM" },
         .{ .bytes = "x", .out = "quit (twice)" },
         open_browser,
         .{ .bytes = "\x1b", .log = read_done },
@@ -584,7 +585,7 @@ test "empty screen: help, the browser closed again with Esc, controls, and both 
     try testing.expect(std.mem.find(u8, r.log_text, "_menu opened") == null);
 
     var again = try t.run(gpa, &.{
-        .{ .bytes = " ", .out = "e: explore ROMs" },
+        .{ .bytes = " ", .out = "o: open ROM" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "q", .log = "info(input): quit menu opened" },
     });
@@ -606,7 +607,7 @@ test "empty screen: after a detach the session keeps running and another game ca
         .{ .bytes = " ", .log = "info(client): first picture" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
         .{ .bytes = "d", .log = "info(input): quit menu opened" },
-        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "o", .out = "Detached from mario (session " },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
         .{ .bytes = " ", .log = "info(client): first picture" },
@@ -635,7 +636,7 @@ test "browser: a session that can't start says why in the browser, and nothing i
         open_browser,
         .{ .bytes = "jj", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"jj\"" },
-        .{ .bytes = "x", .out = "Cannot launch mario" },
+        .{ .bytes = "x", .out = "Launch failed: mario" },
         .{ .bytes = "\x1b", .log = "debug(app): input: \"x\"" },
         .{ .bytes = " ", .log = "info(app): back to the empty screen" },
         .{ .bytes = "q", .log = "info(input): menu opened" },
@@ -644,6 +645,7 @@ test "browser: a session that can't start says why in the browser, and nothing i
     defer r.deinit(gpa);
     try r.expectExit(0);
     try expectContains(r.log_text, "error(app): cannot launch ");
+    try pty.expectCount(r.log_text, "error(messages): Launch failed: mario (", 1);
     try testing.expect(std.mem.find(u8, r.log_text, "info(app): launched ") == null);
     try t.in.expectNone();
 }
@@ -666,7 +668,7 @@ test "session explorer: two games started, switched, detached, attached again an
     const opened = "info(browse): session explorer opened";
     const menu: [2]Step = .{
         .{ .bytes = "q", .log = "info(input): menu opened" },
-        .{ .bytes = "e", .log = "info(input): quit menu opened" },
+        .{ .bytes = "s", .log = "info(input): quit menu opened" },
     };
 
     var r = try t.runWithCore(gpa, &([_]Step{
@@ -676,17 +678,17 @@ test "session explorer: two games started, switched, detached, attached again an
         .{ .bytes = " ", .log = picture },
     } ++ menu ++ [_]Step{
         .{ .bytes = "d", .log = opened, .out = "here" },
-        .{ .bytes = "\x1b", .out = "; it keeps running" },
-        .{ .bytes = "e", .log = "info(browse): session explorer closed", .act = act(&t, nextSecond) },
+        .{ .bytes = "\x1b", .out = "Detached from mario (session " },
+        .{ .bytes = "o", .log = "info(browse): session explorer closed", .act = act(&t, nextSecond) },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
         .{ .bytes = " ", .log = picture },
     } ++ menu ++ [_]Step{
         .{ .bytes = "ga", .log = opened, .out = "here" },
-        .{ .bytes = "e", .log = picture },
+        .{ .bytes = "o", .log = picture },
         .{ .bytes = " ", .log = read_done },
         .{ .bytes = "q", .log = "info(browse): menu opened" },
-        .{ .bytes = "e", .log = "info(browse): box: quit" },
+        .{ .bytes = "s", .log = "info(browse): box: quit" },
         .{ .bytes = "Ga", .log = opened, .out = "here" },
         .{ .bytes = " ", .log = picture },
     } ++ menu ++ [_]Step{
@@ -703,7 +705,20 @@ test "session explorer: two games started, switched, detached, attached again an
     defer r.deinit(gpa);
     try r.expectExit(0);
     try pty.expectCount(r.log_text, "info(app): launched ", 2);
-    try pty.expectCount(r.log_text, "info(app): attached to ", 2);
+    for ([_]struct { []const u8, usize }{
+        .{ "Started mario\n", 1 },
+        .{ "Started zelda\n", 1 },
+        .{ "Attached to mario (session ", 1 },
+        .{ "Attached to zelda (session ", 1 },
+        .{ "Detached from mario (session ", 2 },
+        .{ "Detached from zelda (session ", 1 },
+        .{ "Ended mario (session ", 1 },
+        .{ "Ended zelda (session ", 1 },
+        .{ "Graphics: ", 1 },
+    }) |event| {
+        var buf: [64]u8 = undefined;
+        try pty.expectCount(r.log_text, try std.mem.print(&buf, "info(messages): {s}", .{event[0]}), event[1]);
+    }
     var left = try t.in.list();
     defer left.deinit();
     try testing.expectEqual(1, left.entries.len);
@@ -724,7 +739,7 @@ test "browser: a ROM with running sessions asks: cancel, attach, start another, 
         .{ .bytes = "d", .log = "info(input): quit menu opened" },
     };
     const again: [2]Step = .{
-        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "o", .out = "Detached from mario (session " },
         .{ .bytes = "\r", .log = read_done },
     };
 
@@ -741,10 +756,10 @@ test "browser: a ROM with running sessions asks: cancel, attach, start another, 
         .{ .bytes = "", .out = "Autosave off: this game has another session", .act = act(&t, nextSecond) },
         .{ .bytes = " " },
     } ++ detach[1..].* ++ [_]Step{
-        .{ .bytes = "e", .out = "; it keeps running" },
+        .{ .bytes = "o", .log = "info(messages): Detached from mario" },
         .{ .bytes = "j", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"j\"" },
-        .{ .bytes = "e", .log = picture },
+        .{ .bytes = "o", .log = picture },
         .{ .bytes = "k", .log = read_done },
         .{ .bytes = "\r", .log = "debug(app): input: \"k\"" },
         .{ .bytes = "\r", .log = "info(browse): box: switch_game" },
@@ -756,7 +771,7 @@ test "browser: a ROM with running sessions asks: cancel, attach, start another, 
     defer r.deinit(gpa);
     try r.expectExit(0);
     try pty.expectCount(r.log_text, "info(app): launched ", 3);
-    try pty.expectCount(r.log_text, "info(app): attached to ", 2);
+    try pty.expectCount(r.log_text, "info(messages): Attached to ", 2);
     try expectContains(r.out.items, "Sessions of mario");
     var left = try t.in.list();
     defer left.deinit();

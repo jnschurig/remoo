@@ -5,12 +5,11 @@ const boxes = @import("../ui/boxes.zig");
 const common = @import("../ui/common.zig");
 const panel = @import("../ui/panel.zig");
 const text = @import("../term/text.zig");
-const Geom = panel.Geom;
 const Line = panel.Line;
 const map = @import("map.zig");
 const Screen = @import("Screen.zig");
-const Ports = @import("../gamepad/Ports.zig");
 const gamepad = @import("../gamepad/input.zig");
+const Color = @import("../gamepad/labels.zig").Color;
 
 const View = @This();
 
@@ -20,7 +19,7 @@ const unbound_text = "unbound";
 
 const no_gamepad = "Gamepad: none";
 const covered_mark = "*";
-const covered_text = "* Global uses this gamepad button, so the game never gets it";
+const covered_text = "* used by Global, not by the game";
 
 const systems_cols = 10;
 const pad_cols = 1 + gamepad.longest_label + covered_mark.len;
@@ -42,7 +41,6 @@ const Cols = struct {
 frame: panel.Frame,
 game: []const u8 = "",
 notice: ?[]const u8 = null,
-gamepads: [map.max_controllers]?Ports.Identity = @splat(null),
 help_buf: [panel.help_buf_len]u8 = undefined,
 help_lines: [panel.max_help_lines][]const u8 = undefined,
 overflow_buf: [1024]u8 = undefined,
@@ -56,7 +54,7 @@ pub fn init(frame: panel.Frame) View {
 pub fn draw(v: *View, w: *Writer, s: *Screen) Writer.Error!void {
     if (try v.frame.drawTooSmall(w)) return;
     try drawHeader(w, v.frame);
-    try v.drawBody(w, v.frame.geom(), s);
+    try drawBody(w, v.frame, s);
     try v.frame.drawBottom(w);
     const overflow = try v.drawOverlay(w, s);
     try v.drawStatus(w, s, overflow);
@@ -68,7 +66,8 @@ fn drawHeader(w: *Writer, frame: panel.Frame) Writer.Error!void {
     try frame.endHeader(&l);
 }
 
-fn drawBody(v: *const View, w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
+fn drawBody(w: *Writer, frame: panel.Frame, s: *Screen) Writer.Error!void {
+    const g = frame.geom();
     const total = g.bodyRows();
     var row = g.firstRow();
     const last = row + total;
@@ -122,12 +121,12 @@ fn drawBody(v: *const View, w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
             1 => try ruleRow(&l, s),
             2 => {
                 try l.plain("│");
-                try v.headerRow(&l, s);
+                try headerRow(&l, s);
             },
             else => {
                 try l.plain("│");
                 const at = row_scroll + i - 3;
-                if (at < s.rowCount()) try bindingRow(&l, s, at);
+                if (at < s.rowCount()) try bindingRow(&l, s, at, frame.basic_color);
             },
         } else try l.plain(if (i == 1) "┤" else "│");
         try l.end();
@@ -189,7 +188,7 @@ fn ruleRow(l: *Line, s: *const Screen) Writer.Error!void {
     l.pad = "─";
 }
 
-fn headerRow(v: *const View, l: *Line, s: *const Screen) Writer.Error!void {
+fn headerRow(l: *Line, s: *const Screen) Writer.Error!void {
     const cols: Cols = .of(l, s);
     const base = l.at;
     try l.w.writeAll(sgr.dim);
@@ -201,7 +200,7 @@ fn headerRow(v: *const View, l: *Line, s: *const Screen) Writer.Error!void {
     try l.plain(" ");
     if (s.section == .global) {
         try l.plain("Gamepad");
-    } else if (v.gamepads[s.tab]) |*id| {
+    } else if (s.gamepads[s.tab]) |*id| {
         const name = id.name.slice();
         const prefix = "Gamepad: ";
         if (prefix.len + text.escapedWidth(name, .{}) <= l.cols - l.at) try l.plain(prefix);
@@ -210,7 +209,7 @@ fn headerRow(v: *const View, l: *Line, s: *const Screen) Writer.Error!void {
     try l.w.writeAll(sgr.no_dim);
 }
 
-fn bindingRow(l: *Line, s: *const Screen, at: usize) Writer.Error!void {
+fn bindingRow(l: *Line, s: *const Screen, at: usize, basic_color: bool) Writer.Error!void {
     const cols: Cols = .of(l, s);
     const selected = at == s.row;
     const base = l.at;
@@ -248,9 +247,10 @@ fn bindingRow(l: *Line, s: *const Screen, at: usize) Writer.Error!void {
     var buf: [gamepad.longest_label + covered_mark.len]u8 = undefined;
     const input = s.padOf(t);
     try cell(l, .{
-        .text = if (input) |i| std.mem.print(&buf, "{s}{s}", .{ i.label(), if (covered) covered_mark else "" }) catch unreachable else unbound_text,
+        .text = if (input) |i| std.mem.print(&buf, "{s}{s}", .{ s.padLabel(t, i), if (covered) covered_mark else "" }) catch unreachable else unbound_text,
         .dim = input == null or covered,
         .selected = selected and (t == .function or s.column == .pad),
+        .color = if (input == null or covered or basic_color) null else s.labelsFor(t).color(input.?),
         .cols = pad_cols,
     });
 }
@@ -259,15 +259,29 @@ const Cell = struct {
     text: []const u8,
     dim: bool,
     selected: bool,
+    color: ?Color = null,
     cols: usize,
 };
+
+fn colorCode(c: Color) []const u8 {
+    return switch (c) {
+        .blue => sgr.info_fg,
+        .red => sgr.warning_fg,
+        .pink => sgr.pink_fg,
+        .green => sgr.green_fg,
+        .yellow => sgr.caution_fg,
+    };
+}
 
 fn cell(l: *Line, c: Cell) Writer.Error!void {
     const base = l.at;
     if (c.selected) try l.w.writeAll(sgr.reverse);
     try l.plain(" ");
     if (c.dim) try l.w.writeAll(sgr.dim);
+    const color = if (c.selected) null else c.color;
+    if (color) |k| try l.w.writeAll(colorCode(k));
     try l.escaped(c.text, c.cols - 1, false);
+    if (color != null) try l.w.writeAll(sgr.default_fg);
     if (c.dim) try l.w.writeAll(sgr.no_dim);
     try l.padTo(base + c.cols);
     if (c.selected) try l.w.writeAll(sgr.no_reverse);
@@ -393,11 +407,6 @@ const Harness = struct {
         return std.mem.find(u8, h.line(row), needle) != null;
     }
 
-    fn rowOf(h: *Harness, needle: []const u8) ?u32 {
-        for (1..h.term.rows + 1) |r| if (h.lineHas(@intCast(r), needle)) return @intCast(r);
-        return null;
-    }
-
     fn rowSelected(h: *const Harness, row: u32, from: u32, to: u32) bool {
         for (from..to + 1) |c| if (!h.term.at(row, @intCast(c)).bg) return false;
         return true;
@@ -454,6 +463,7 @@ test "system list: a pane of system names, the selection; the status line" {
 test "system view: the systems pane stays, a divider, tabs, button rows, the selection" {
     var h = try Harness.create(50, 16);
     defer h.destroy();
+    h.ctl.bindPads(.nes);
     h.openAt(.nes);
     try h.render();
     try testing.expect(isTitleRule(h.line(1)));
@@ -505,6 +515,18 @@ test "system view: the systems pane stays, a divider, tabs, button rows, the sel
     try testing.expect(h.rowSelected(6, 1, 10));
 }
 
+test "an unbound gamepad button is shown like an unbound key, on every controller" {
+    var h = try Harness.create(50, 16);
+    defer h.destroy();
+    h.openAt(.nes);
+    try h.render();
+    try testing.expectEqualStrings(" SNES     │ Up      e            unbound", h.trimmed(5));
+    h.char('L');
+    try h.render();
+    try testing.expectEqualStrings(" SNES     │ Up      unbound      unbound", h.trimmed(5));
+    try testing.expect(h.term.at(5, 21).dim and h.term.at(5, 34).dim);
+}
+
 test "system view: short tab labels when the long ones don't fit" {
     var h = try Harness.create(40, 16);
     defer h.destroy();
@@ -518,6 +540,7 @@ test "system view: short tab labels when the long ones don't fit" {
 test "system view scrolls to keep the selected row in view" {
     var h = try Harness.create(40, 9);
     defer h.destroy();
+    h.ctl.bindPads(.snes);
     h.openAt(.snes);
     for (0..11) |_| h.char('j');
     try h.render();
@@ -534,17 +557,30 @@ test "the prompt box: the question, a refusal under it, and the move question" {
     h.openAt(.snes);
     h.named(.enter);
     try h.render();
-    try testing.expect(h.lineHas(h.rowOf("Press a key or gamepad button").? + 1, "for controller 1 Up · Esc cancels"));
+    try h.term.expectReads("Press a key or gamepad button for controller 1 Up · Esc cancels");
 
     h.char(' ');
     try h.render();
-    const refusal = h.rowOf("Space can't be bound: it is the leader").?;
-    try testing.expect(h.lineHas(refusal - 1, "for controller 1 Up"));
-    try testing.expect(!h.lineHas(16, "can't be bound"));
+    try h.term.expectReads("for controller 1 Up · Esc cancels Space key reserved as leader");
+    try testing.expect(!h.lineHas(16, "reserved as"));
 
     h.char('k');
     try h.render();
-    try testing.expect(h.lineHas(h.rowOf("\"k\" is controller 1 B.").? + 1, "Enter: move it here · Esc: cancel"));
+    try h.term.expectReads("\"k\" is controller 1 B. Enter: move it here · Esc: cancel");
+}
+
+test "the prompt of a run fits in 40 columns, with its progress and the row it is on" {
+    var h = try Harness.create(40, 20);
+    defer h.destroy();
+    h.openAt(.snes);
+    h.char('b');
+    for (0..11) |_| h.named(.escape);
+    try h.render();
+    try h.term.expectReads("12/12: Press a key or gamepad button for controller 1 Select · Esc skips");
+    try testing.expect(h.rowSelected(16, 12, 18));
+    h.char('e');
+    try h.render();
+    try h.term.expectReads("12/12: \"e\" is controller 1 Up. Enter: move it here · Esc: skip");
 }
 
 test "confirmation, error and help boxes; a message on the status line" {
@@ -553,17 +589,15 @@ test "confirmation, error and help boxes; a message on the status line" {
     h.openAt(.snes);
     h.char('R');
     try h.render();
-    const q = h.rowOf("Reset SNES to the built-in controls, taking it out of controls.lua?").?;
-    try testing.expect(h.lineHas(q + 1, common.confirm_hint));
+    try h.term.expectReads("Reset SNES to defaults? " ++ common.confirm_hint);
     h.named(.enter);
     try h.render();
-    try testing.expect(h.lineHas(14, "SNES: back to the built-in controls"));
+    try testing.expect(!h.term.reads("Reset SNES"));
 
     h.ctl.out.clear();
     h.ctl.screen.showError(&.{ "could not save controls.lua: AccessDenied", "kept until remoo quits" }, &h.ctl.out);
     try h.render();
-    const e = h.rowOf("could not save controls.lua: AccessDenied").?;
-    try testing.expect(h.lineHas(e + 1, "kept until remoo quits"));
+    try h.term.expectReads("could not save controls.lua: AccessDenied kept until remoo quits");
     h.char('x');
 
     h.char('?');
@@ -623,6 +657,7 @@ test "too small, a box with no room on the status line, and a panel over a game"
     const p = panel.panelFor(80, 24).?;
     h.view.frame.panel = p;
     h.view.game = "Zel\x1bda";
+    h.ctl.bindPads(.nes);
     for (1..24) |r| {
         var buf: [16]u8 = undefined;
         try h.term.feed(try std.mem.print(&buf, "\x1b[{d};1H", .{r}));
@@ -653,12 +688,13 @@ test "too small, a box with no room on the status line, and a panel over a game"
 test "the gamepad column names the controller's gamepad, and marks what Global covers" {
     var h = try Harness.create(60, 18);
     defer h.destroy();
-    h.view.gamepads[0] = .init(.{ .name = "DualSense" });
-    h.view.gamepads[1] = .init(.{ .name = "Xbox Series X\x1b Controller" });
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.gamepads[0] = .init(.{ .name = "DualSense" });
+    h.ctl.screen.gamepads[1] = .init(.{ .name = "Xbox Series X\x1b Controller" });
     h.ctl.store.global.mapping.pad.set(.mute, .south);
     h.openAt(.snes);
     try h.render();
-    try testing.expect(std.mem.startsWith(u8, h.line(2), " * Global uses this gamepad button"));
+    try testing.expect(std.mem.startsWith(u8, h.line(2), " * used by Global, not by the game"));
     try testing.expectEqualStrings(" Global   │         Key          Gamepad: DualSense", h.trimmed(5));
     try testing.expectEqualStrings("          │ B       k            South*", h.trimmed(11));
     try testing.expect(h.term.at(11, 34).dim and !h.term.at(10, 34).dim);
@@ -698,7 +734,8 @@ test "Global: its functions, their keys for reference, and in a narrow window wi
 test "every key and gamepad label is readable in 40 columns" {
     var h = try Harness.create(40, 20);
     defer h.destroy();
-    h.view.gamepads[0] = .init(.{ .name = "Wireless Controller" });
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.gamepads[0] = .init(.{ .name = "Wireless Controller" });
     h.openAt(.snes);
     h.named(.backspace);
     h.char('j');
@@ -718,7 +755,107 @@ test "every key and gamepad label is readable in 40 columns" {
     h.named(.enter);
     _ = h.ctl.pad(.r3);
     try h.render();
-    const row = h.rowOf("R3 can't be bound").?;
-    try testing.expect(h.lineHas(row - 1, "for controller 1 Left"));
-    try testing.expect(h.lineHas(row + 1, "Normal speed"));
+    try h.term.expectReads("for controller 1 Left · Esc cancels R3 reserved as Normal speed (Global)");
+}
+
+const labels = @import("../gamepad/labels.zig");
+
+fn gamepadOf(name: []const u8, model: labels.Model) @import("../gamepad/Ports.zig").Identity {
+    return .init(.{ .name = name, .labels = labels.for_tests.sample(model) });
+}
+
+test "the gamepad column shows what is printed on the controller's own gamepad, also after it is gone" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.label_style = .symbols;
+    h.ctl.screen.setGamepad(0, gamepadOf("DualSense", .ps5));
+    h.ctl.screen.setGamepad(1, gamepadOf("Odd Pad", .unknown));
+    h.openAt(.snes);
+    try h.render();
+    try testing.expectEqualStrings(" SNES     │ Up      e            D-pad ↑", h.trimmed(5));
+    try testing.expectEqualStrings("          │ B       k            ✕", h.trimmed(10));
+    try testing.expectEqualStrings("          │ X       i            △", h.trimmed(11));
+    h.ctl.screen.setGamepad(0, null);
+    try h.render();
+    try testing.expect(h.lineHas(4, "Gamepad: none"));
+    try testing.expectEqualStrings("          │ B       k            ✕", h.trimmed(10));
+    h.ctl.screen.setGamepad(0, gamepadOf("Xbox", .xbox));
+    try h.render();
+    try testing.expectEqualStrings("          │ B       k            A", h.trimmed(10));
+    h.ctl.screen.label_style = .words;
+    h.ctl.screen.setGamepad(0, gamepadOf("DualSense", .ps5));
+    try h.render();
+    try testing.expectEqualStrings("          │ B       k            Cross", h.trimmed(10));
+    h.char('L');
+    try h.render();
+    try testing.expectEqualStrings("          │ B       unbound      j01", h.trimmed(10));
+    try testing.expectEqualStrings(" SNES     │ Up      unbound      D-pad up", h.trimmed(5));
+}
+
+test "symbols have their brand's color, but not when selected, covered or in basic colors" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.label_style = .symbols;
+    h.ctl.screen.setGamepad(0, gamepadOf("DualSense", .ps5));
+    h.openAt(.snes);
+    try h.render();
+    try testing.expectEqual(75, h.term.at(10, 34).fg);
+    try testing.expectEqual(114, h.term.at(11, 34).fg);
+    try testing.expectEqual(null, h.term.at(10, 22).fg);
+    try testing.expectEqual(null, h.term.at(5, 34).fg);
+    h.ctl.screen.column = .pad;
+    for (0..5) |_| h.char('j');
+    try h.render();
+    try testing.expect(h.term.at(10, 34).bg);
+    try testing.expectEqual(null, h.term.at(10, 34).fg);
+    h.view.frame.basic_color = true;
+    try h.render();
+    try testing.expectEqual(null, h.term.at(11, 34).fg);
+    h.view.frame.basic_color = false;
+    h.ctl.store.global.mapping.pad.set(.mute, .north);
+    try h.render();
+    try testing.expect(h.lineHas(12, "△*"));
+    try testing.expectEqual(null, h.term.at(12, 34).fg);
+}
+
+test "Global shows the labels of the connected gamepad with the lowest number" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.ctl.screen.label_style = .symbols;
+    h.ctl.store.global.mapping.pad.set(.pause, .south);
+    h.ctl.openGlobal();
+    try h.render();
+    try testing.expect(h.lineHas(6, " South"));
+    h.ctl.screen.setGamepad(3, gamepadOf("DualSense", .ps5));
+    try h.render();
+    try testing.expect(h.lineHas(6, " ✕"));
+    h.ctl.screen.setGamepad(1, gamepadOf("Pro Controller", .nintendo_switch));
+    try h.render();
+    try testing.expect(h.lineHas(6, " B"));
+    h.ctl.screen.setGamepad(1, null);
+    try h.render();
+    try testing.expect(h.lineHas(6, " ✕"));
+}
+
+test "every model's labels fit in 40 columns" {
+    for (std.enums.values(labels.Model)) |m| for ([_]labels.Style{ .symbols, .words }) |style| {
+        var h = try Harness.create(40, 24);
+        defer h.destroy();
+        h.ctl.screen.label_style = style;
+        h.ctl.screen.setGamepad(0, gamepadOf("Pad", m));
+        h.openAt(.retropad);
+        const buttons = map.System.retropad.buttons();
+        const inputs = std.enums.values(gamepad.Input);
+        var from: usize = 0;
+        while (from < inputs.len) : (from += buttons.len) {
+            const some = inputs[from..@min(from + buttons.len, inputs.len)];
+            const pad = &h.ctl.store.systems.getPtr(.retropad).mapping.controllers[0].pad;
+            pad.* = .initFill(null);
+            for (some, buttons[0..some.len]) |i, b| pad.set(b, i);
+            try h.render();
+            for (some, 0..) |i, n| try testing.expect(std.mem.endsWith(u8, h.trimmed(@intCast(5 + n)), h.ctl.screen.padLabel(.{ .button = .{ .port = 0, .button = .a } }, i)));
+        }
+    };
 }

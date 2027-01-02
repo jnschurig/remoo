@@ -31,16 +31,16 @@ pub fn update(a: *Analog, state: sdl.State, thresholds: Thresholds) input.Set {
     return set;
 }
 
-fn past(amount: f32, threshold_pct: u8, held: bool) bool {
+pub fn past(amount: f32, most: f32, threshold_pct: u8, held: bool) bool {
     const pct = if (held) threshold_pct -| release_below_pct else threshold_pct;
-    return amount * 100 >= @as(f32, @floatFromInt(pct)) * full;
+    return amount * 100 >= @as(f32, @floatFromInt(pct)) * most;
 }
 
 const Trigger = struct {
     held: bool = false,
 
     fn update(t: *Trigger, value: i16, threshold_pct: u8) bool {
-        t.held = past(@floatFromInt(value), threshold_pct, t.held);
+        t.held = past(@floatFromInt(value), full, threshold_pct, t.held);
         return t.held;
     }
 };
@@ -51,7 +51,7 @@ const Stick = struct {
     fn update(s: *Stick, x: i16, y: i16, threshold_pct: u8) ?Direction {
         const fx: f32 = @floatFromInt(x);
         const fy: f32 = @floatFromInt(y);
-        if (!past(std.math.hypot(fx, fy), threshold_pct, s.direction != null)) {
+        if (!past(std.math.hypot(fx, fy), full, threshold_pct, s.direction != null)) {
             s.direction = null;
             return null;
         }

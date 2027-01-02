@@ -198,7 +198,7 @@ fn keyboardAnswer(answer: key_decoder.Answer, decoder: *key_decoder.Decoder, mod
         .inactive => if (modes.path == .kitty) {
             log.warn("the kitty keyboard protocol isn't active", .{});
             decoder.switchToLegacy();
-            modes.switchToDisabled(t, fx);
+            modes.switchToDisabled(fx);
         },
     }
 }

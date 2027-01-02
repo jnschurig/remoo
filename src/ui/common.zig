@@ -7,6 +7,21 @@ pub const Flag = enum { none, legacy, game_disabled, gamepad_only, no_game_keys 
 
 pub const Level = enum { info, warning, err };
 
+pub const Kind = enum {
+    news,
+    result,
+    warning,
+    err,
+
+    pub fn level(k: Kind) Level {
+        return switch (k) {
+            .news, .result => .info,
+            .warning => .warning,
+            .err => .err,
+        };
+    }
+};
+
 pub const StateDir = enum { save, load };
 
 pub const confirm_hint = "Enter to confirm";
@@ -24,8 +39,8 @@ pub fn confirmsQuit(e: keys.Event) bool {
 pub const Running = enum { attach, another, cancel };
 
 pub const running_choices = struct {
-    pub const one = [_][]const u8{ "a  attach to it", another };
-    pub const several = [_][]const u8{ "a  choose one to attach to", another };
+    pub const one = [_][]const u8{ "a  attach", another };
+    pub const several = [_][]const u8{ "a  choose one", another };
     const another = "s  start another, which saves by hand only";
 };
 

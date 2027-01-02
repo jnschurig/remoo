@@ -10,6 +10,7 @@ pub fn earliest(a: ?i96, b: ?i96) ?i96 {
 
 pub const Clock = union(enum) {
     awake: Io,
+    real: Io,
     custom: struct {
         ctx: ?*anyopaque = null,
         nowFn: *const fn (?*anyopaque) i96,
@@ -18,6 +19,7 @@ pub const Clock = union(enum) {
     pub fn now(c: Clock) i96 {
         return switch (c) {
             .awake => |io| Io.Clock.awake.now(io).nanoseconds,
+            .real => |io| Io.Clock.real.now(io).nanoseconds,
             .custom => |f| f.nowFn(f.ctx),
         };
     }
@@ -25,6 +27,10 @@ pub const Clock = union(enum) {
 
 pub fn awake(io: Io) Clock {
     return .{ .awake = io };
+}
+
+pub fn real(io: Io) Clock {
+    return .{ .real = io };
 }
 
 pub const FakeClock = struct {

@@ -41,7 +41,7 @@ const Action = enum { type, backspace, delete_word, clear, complete, complete_ba
 const Keys = keytable.KeyTable(Action);
 
 const prompt_keys = [_]Keys.Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
     .{ .keys = &.{.printable}, .label = "type", .action = .type },
     .{ .keys = &.{.{ .named = .backspace }}, .label = "delete a character", .action = .backspace },
     .{ .keys = &.{.{ .ctrl = 'w' }}, .label = "delete a path component", .action = .delete_word },
@@ -312,8 +312,8 @@ test "import asks first; only Enter goes on, and a failure is told until the nex
     try h.press(.named(.enter));
     try h.press(.named(.enter));
     try testing.expectEqualStrings("/s/a.srm", h.sent().?.import);
-    try h.x.failed("there is no such file", &h.out);
-    try testing.expectEqualStrings("there is no such file", h.x.prompt.msg.?);
+    try h.x.failed("file not found", &h.out);
+    try testing.expectEqualStrings("file not found", h.x.prompt.msg.?);
     try h.press(.named(.backspace));
     try testing.expectEqual(null, h.x.prompt.msg);
 }

@@ -13,7 +13,7 @@ Play with a game controller on every platform, using the mapping system from ite
 ## In scope
 - Spike first: build SDL3 statically with only the gamepad and joystick subsystems for all six targets with `zig build`.
 - Initialize SDL3 without video; poll gamepad events in the input loop.
-- Default gamepad → RetroPad mapping; gamepad entries in item 11's remapping UI and config.
+- Default gamepad → RetroPad mapping (removed 2027-01, D9); gamepad entries in item 11's remapping UI and config.
 - Hotplug: connect and disconnect during play.
 - Multiple controllers mapped to RetroPad ports 1–N.
 

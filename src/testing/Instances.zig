@@ -207,6 +207,15 @@ pub fn start(in: *const Instances, args: []const []const u8) !registry.Id {
     }
 }
 
+pub fn startSaving(in: *const Instances, args: []const []const u8) !registry.Id {
+    const gpa = testing.allocator;
+    const dir = try Io.Dir.path.join(gpa, &.{ Io.Dir.path.dirname(in.path).?, "saves" });
+    defer gpa.free(dir);
+    const all = try std.mem.concat(gpa, []const u8, &.{ args, &.{ "--saves.dir", dir, "--saves.resume", "false" } });
+    defer gpa.free(all);
+    return in.start(all);
+}
+
 pub const Output = struct {
     term: std.process.Child.Term,
     stdout: []u8,

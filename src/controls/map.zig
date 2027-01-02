@@ -87,14 +87,7 @@ pub const System = enum {
         @setEvalBranchQuota(10_000);
         var m: Mapping = .{ .system = s, .len = s.defaultCount() };
         for (layout) |l| if (s.has(l[1])) m.controllers[0].keys.set(l[1], .{ .char = l[0] });
-        for (m.controllers[0..m.len]) |*c| c.pad = s.defaultPad();
         return m;
-    }
-
-    pub fn defaultPad(s: System) Pad {
-        var pad: Pad = .initFill(null);
-        for (pad_layout) |l| if (s.has(l[1])) pad.set(l[1], l[0]);
-        return pad;
     }
 };
 
@@ -102,12 +95,6 @@ const layout = [_]struct { u21, Button }{
     .{ 'e', .up }, .{ 's', .left }, .{ 'd', .down },  .{ 'f', .right },
     .{ 'l', .a },  .{ 'k', .b },    .{ 'i', .x },     .{ 'j', .y },
     .{ 'a', .l },  .{ ';', .r },    .{ 'h', .start }, .{ 'g', .select },
-};
-
-const pad_layout = [_]struct { Input, Button }{
-    .{ .dpup, .up }, .{ .dpleft, .left }, .{ .dpdown, .down }, .{ .dpright, .right },
-    .{ .east, .a },  .{ .south, .b },     .{ .north, .x },     .{ .west, .y },
-    .{ .l1, .l },    .{ .r1, .r },        .{ .start, .start }, .{ .select, .select },
 };
 
 pub const Pad = std.EnumArray(Button, ?Input);
@@ -122,6 +109,11 @@ pub const Controller = struct {
 
     pub fn bound(c: *const Controller) bool {
         for (std.enums.values(Button)) |btn| if (c.keys.get(btn) != null) return true;
+        return c.padBound();
+    }
+
+    pub fn padBound(c: *const Controller) bool {
+        for (std.enums.values(Button)) |btn| if (c.pad.get(btn) != null) return true;
         return false;
     }
 };
@@ -198,20 +190,12 @@ pub const Mapping = struct {
         m.controllers[s.port].pad.set(s.button, null);
     }
 
-    pub fn hasDefaultPad(m: *const Mapping, port: u8) bool {
-        return std.meta.eql(m.controllers[port].pad, m.system.defaultPad());
-    }
-
-    pub fn customized(m: *const Mapping, port: u8) bool {
-        return m.controllers[port].bound() or !m.hasDefaultPad(port);
-    }
-
     pub const AddError = error{AtMaximum};
     pub const RemoveError = error{AtMinimum};
 
     pub fn addController(m: *Mapping) AddError!void {
         if (m.len >= m.system.maxCount()) return error.AtMaximum;
-        m.controllers[m.len] = .{ .pad = m.system.defaultPad() };
+        m.controllers[m.len] = .{};
         m.len += 1;
     }
 
@@ -335,6 +319,7 @@ pub fn normalize(k: keys.Key) keys.Key {
 }
 
 const testing = std.testing;
+const pad_layout = @import("../testing/pad_layout.zig");
 
 test "button numbers match libretro" {
     const c = @import("libretro");
@@ -393,31 +378,28 @@ test "defaults: controller 1 is item 06's table; the rest unbound" {
     }
 }
 
-test "default gamepad inputs: every controller, only the buttons the system has" {
-    const table = [_]struct { Input, Button }{
-        .{ .dpup, .up }, .{ .dpdown, .down }, .{ .dpleft, .left }, .{ .dpright, .right },
-        .{ .south, .b }, .{ .east, .a },      .{ .west, .y },      .{ .north, .x },
-        .{ .l1, .l },    .{ .r1, .r },        .{ .start, .start }, .{ .select, .select },
-    };
+test "no controller of any system starts with gamepad buttons" {
     for (std.enums.values(System)) |s| {
         var m = s.defaults();
         while (m.len < s.maxCount()) try m.addController();
         for (0..m.len) |port| {
-            const p: u8 = @intCast(port);
-            try testing.expect(m.hasDefaultPad(p));
-            for (table) |t| {
-                const want: ?Button = if (s.has(t[1])) t[1] else null;
-                try testing.expectEqual(want, m.padButton(p, t[0]));
-            }
-            for ([_]Input{ .l2, .r2, .l3, .r3, .guide, .rstick_up, .paddle1, .touchpad, .misc }) |i| try testing.expectEqual(null, m.padButton(p, i));
+            try testing.expect(!m.controllers[port].padBound());
+            for (std.enums.values(Input)) |i| try testing.expectEqual(null, m.padButton(@intCast(port), i));
         }
-        try testing.expectEqual(null, m.padButton(m.len, .dpup));
-        try testing.expectEqual(null, m.padButton(255, .dpup));
     }
 }
 
+test "padButton: each controller's own, and none past the last" {
+    var m = pad_layout.mapping(.nes);
+    try testing.expectEqual(Button.up, m.padButton(0, .dpup));
+    try testing.expectEqual(Button.b, m.padButton(1, .south));
+    try testing.expectEqual(null, m.padButton(0, .north));
+    for ([_]Input{ .l2, .guide, .rstick_up, .misc }) |i| try testing.expectEqual(null, m.padButton(0, i));
+    for ([_]u8{ m.len, 255 }) |port| try testing.expectEqual(null, m.padButton(port, .dpup));
+}
+
 test "the left stick acts as the d-pad where it isn't bound itself" {
-    var m = System.snes.defaults();
+    var m = pad_layout.mapping(.snes);
     const sticks = [_]struct { Input, Button }{ .{ .lstick_up, .up }, .{ .lstick_down, .down }, .{ .lstick_left, .left }, .{ .lstick_right, .right } };
     for (sticks) |s| try testing.expectEqual(s[1], m.padButton(0, s[0]));
     _ = m.bindPad(.{ .port = 0, .button = .l }, .dpup);
@@ -431,7 +413,7 @@ test "the left stick acts as the d-pad where it isn't bound itself" {
 }
 
 test "bindPad keeps one input to one button of a controller" {
-    var m = System.snes.defaults();
+    var m = pad_layout.mapping(.snes);
     const before = m;
     try testing.expectEqual(Button.b, m.bindPad(.{ .port = 0, .button = .a }, .south).?);
     try testing.expectEqual(null, m.getPad(.{ .port = 0, .button = .b }));
@@ -440,25 +422,25 @@ test "bindPad keeps one input to one button of a controller" {
     try testing.expectEqual(Button.b, m.findPad(1, .south).?);
     try testing.expectEqual(null, m.bindPad(.{ .port = 0, .button = .a }, .south));
     try testing.expect(!m.eql(&before));
-    try testing.expect(!m.hasDefaultPad(0) and m.hasDefaultPad(1));
+    try testing.expect(m.controllers[1].eql(&before.controllers[1]));
     _ = m.bindPad(.{ .port = 0, .button = .b }, .south);
     _ = m.bindPad(.{ .port = 0, .button = .a }, .east);
     try testing.expect(m.eql(&before));
 }
 
-test "a controller is customized by a key or by other gamepad inputs" {
+test "a controller is bound by a key or by a gamepad input" {
     var m = System.snes.defaults();
-    try testing.expect(m.customized(0));
-    try testing.expect(!m.customized(1));
+    try testing.expect(m.controllers[0].bound() and !m.controllers[0].padBound());
+    try testing.expect(!m.controllers[1].bound());
     _ = m.bind(.{ .port = 1, .button = .a }, .{ .char = 'm' });
-    try testing.expect(m.customized(1));
+    try testing.expect(m.controllers[1].bound());
     m.clear(.{ .port = 1, .button = .a });
-    try testing.expect(!m.customized(1));
-    m.clearPad(.{ .port = 1, .button = .a });
-    try testing.expect(m.customized(1));
+    try testing.expect(!m.controllers[1].bound());
+    _ = m.bindPad(.{ .port = 1, .button = .a }, .south);
+    try testing.expect(m.controllers[1].bound() and m.controllers[1].padBound());
     try m.removeLast();
     try m.addController();
-    try testing.expect(!m.customized(1));
+    try testing.expect(!m.controllers[1].bound());
 }
 
 test "global: unbound by default; one input runs one function" {

@@ -1,0 +1,12 @@
+{"case": "none connected", "cpu_percent": 2.7864443243458195, "mcycles_per_s": 34.136107094925904, "minstructions_per_s": 80.25691832548941, "sdl_started": true, "gamepads": 0}
+{"case": "one idle", "cpu_percent": 4.072899272996124, "mcycles_per_s": 48.36251113349802, "minstructions_per_s": 107.898703060711, "sdl_started": true, "gamepads": 1}
+{"case": "joystick, not pressed yet", "cpu_percent": 3.080372298891871, "mcycles_per_s": 36.75335859578008, "minstructions_per_s": 83.48033078626027, "sdl_started": true, "gamepads": 0}
+{"case": "joystick, pressed once", "cpu_percent": 3.984785086483018, "mcycles_per_s": 46.80870731635012, "minstructions_per_s": 105.70465103068122, "sdl_started": true, "gamepads": 1}
+{"case": "none connected", "cpu_percent": 2.8566047035788014, "mcycles_per_s": 33.53474210829364, "minstructions_per_s": 80.11088816417879, "sdl_started": true, "gamepads": 0}
+{"case": "one idle", "cpu_percent": 4.2216030340713955, "mcycles_per_s": 49.624315065955614, "minstructions_per_s": 107.67483055277036, "sdl_started": true, "gamepads": 1}
+{"case": "joystick, not pressed yet", "cpu_percent": 2.9116502544350924, "mcycles_per_s": 35.043814673700425, "minstructions_per_s": 83.61447644482314, "sdl_started": true, "gamepads": 0}
+{"case": "joystick, pressed once", "cpu_percent": 3.9373331286787905, "mcycles_per_s": 47.29361790576712, "minstructions_per_s": 105.93471325936703, "sdl_started": true, "gamepads": 1}
+{"case": "none connected", "cpu_percent": 2.8459621751021946, "mcycles_per_s": 33.98060597533406, "minstructions_per_s": 80.25375825529947, "sdl_started": true, "gamepads": 0}
+{"case": "one idle", "cpu_percent": 4.222940780442207, "mcycles_per_s": 50.03918559948704, "minstructions_per_s": 107.90069478756885, "sdl_started": true, "gamepads": 1}
+{"case": "joystick, not pressed yet", "cpu_percent": 3.037797378473424, "mcycles_per_s": 36.341777367457354, "minstructions_per_s": 83.59564736149169, "sdl_started": true, "gamepads": 0}
+{"case": "joystick, pressed once", "cpu_percent": 4.059598794567827, "mcycles_per_s": 49.023330745941166, "minstructions_per_s": 105.86561297108668, "sdl_started": true, "gamepads": 1}

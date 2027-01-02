@@ -228,7 +228,7 @@ pub const Kitty = struct {
                 if (k.transport() == .zlib) return err;
                 const failed = k.transport();
                 k.current += 1;
-                log.warn("kitty {t} transport failed ({t}); using {t} from now on", .{ failed, err, k.transport() });
+                log.info("kitty {t} transport failed ({t}); using {t} from now on", .{ failed, err, k.transport() });
             }
         };
 

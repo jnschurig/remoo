@@ -74,7 +74,7 @@ pub const HelpSection = Keys.HelpSection;
 pub const actionFor = Keys.actionFor;
 
 pub const common_keys = [_]Binding{
-    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "close, and quit (twice, or Enter at the prompt)", .action = .ctrl_c },
+    .{ .keys = &.{.{ .ctrl = 'c' }}, .label = "quit (twice)", .action = .ctrl_c },
 };
 
 const load_keys = [_]Binding{
@@ -236,11 +236,6 @@ pub fn setListing(x: *Explorer, listing: []Entry, out: *Effects) Allocator.Error
         x.cursor.sel = v;
     };
     x.cursor.clamp(x.visible.items.len);
-    out.push(.redraw);
-}
-
-pub fn setMessage(x: *Explorer, msg: []const u8, out: *Effects) void {
-    x.msg.set("{s}", .{msg});
     out.push(.redraw);
 }
 
@@ -1048,12 +1043,6 @@ test "delete asks first, then the host's new listing keeps the selection" {
     try testing.expectEqualStrings("new", h.selName());
     try h.setListing(&.{});
     try testing.expectEqual(@as(?Entry, null), h.x.selected());
-
-    h.out.clear();
-    h.x.setMessage("could not delete 'x': AccessDenied", &h.out);
-    try testing.expectEqualStrings("could not delete 'x': AccessDenied", h.msg());
-    _ = try h.char('j');
-    try testing.expectEqualStrings("", h.msg());
 }
 
 test "an empty list: Enter and d do nothing" {

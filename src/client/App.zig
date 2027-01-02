@@ -25,6 +25,7 @@ const proto = @import("../control/proto.zig");
 const registry = @import("../control/registry.zig");
 const rundir = @import("../control/rundir.zig");
 const common = @import("../ui/common.zig");
+const Renderer = @import("../render/Renderer.zig");
 const scale = @import("../render/scale.zig");
 const Events = @import("../play/Events.zig");
 const GamepadReader = @import("../gamepad/Reader.zig");
@@ -54,7 +55,6 @@ const is_windows = builtin.os.tag == .windows;
 const App = @This();
 
 const connect_timeout_s = 5;
-const max_notice = 512;
 const last_words: Io.Duration = .fromMilliseconds(500);
 const gone_within: Io.Duration = .fromSeconds(2);
 const poll: Io.Duration = .fromMilliseconds(5);
@@ -82,6 +82,7 @@ audio_level: ?state.Audio = null,
 look: scale.Look,
 to_play: ?ToPlay = null,
 next_log: i96,
+graphics: ?Renderer.Method = null,
 
 const Face = struct {
     overlay: bool,
@@ -127,6 +128,7 @@ const Shown = struct {
     over_at: ?i96 = null,
     last_frame: u64 = 0,
     introduced: bool = false,
+    by_command: bool = false,
 
     fn id(s: *const Shown) registry.Id {
         return s.meta.id[0..registry.id_len].*;
@@ -327,7 +329,7 @@ fn shownWithRoms(
     if (last_rom) |l| {
         const now = a.clock.now();
         if (l.launch) try roms.launchAtStart(l, now) else {
-            try a.player.showNotice(.warning, l.notice, now);
+            try a.player.say(.warning, "{s}", .{l.notice}, now);
             try a.player.openRoms(null, now);
         }
     }
@@ -338,7 +340,16 @@ const Runtime = union(enum) { ok: Io.Dir, none: []const u8 };
 
 const Summary = text.Message(512);
 
-const Told = struct { code: u8 = 0, text: []const u8 = "" };
+const Told = struct {
+    code: u8 = 0,
+    text: []const u8 = "",
+
+    fn line(t: *const Told) []const u8 {
+        return std.mem.trim(u8, if (std.mem.startsWith(u8, t.text, prefix)) t.text[prefix.len..] else t.text, "\n");
+    }
+
+    const prefix = "remoo: ";
+};
 
 const Last = struct {
     told: Told,
@@ -401,10 +412,7 @@ fn init(
     if (roms) |r| a.panels.showRoms(r);
     a.player = .init(.{ .path = term.path, .keys = reserved, .browser = roms != null, .background_pads = opts.gamepad.accept_background_input }, &a.panels, .init(gpa, .init(gpa, io, dirs_env), opts), .init(gpa, io, dirs_env), dirs_env);
     errdefer a.deinit();
-    if (opts.startup_notice.len > 0) {
-        try a.panels.messages.notice(.warning, opts.startup_notice);
-        a.player.modes.showNotice(opts.startup_notice, clock.now());
-    }
+    if (opts.startup_notice.len > 0) try a.player.say(.warning, "{s}", .{opts.startup_notice}, clock.now());
     a.gamepads = try .start(gpa, io, .{
         .config = opts.gamepad,
         .source = .fromEnv(env.get(GamepadReader.Source.env_name)),
@@ -444,20 +452,26 @@ fn closeStore(store: *state.Store) void {
 }
 
 fn told(arena: Allocator, io: Io, closed: Closed, meta: *const registry.Metadata, logging: launch.Log) !Told {
-    const which: pick.Which = .{ .meta = meta };
+    const said = try toldOf(arena, io, closed, meta, logging);
+    if (said.text.len == 0) return said;
+    if (said.code == 0) log.info("{s}", .{said.line()}) else log.err("{s}", .{said.line()});
+    return said;
+}
+
+fn toldOf(arena: Allocator, io: Io, closed: Closed, meta: *const registry.Metadata, logging: launch.Log) !Told {
+    const which: pick.Title = .{ .meta = meta };
     return switch (closed) {
         .ended => |end| ended: {
             const ending: Ending = .{ .meta = meta, .end = end, .log_path = try logging.ofSession(arena, io, meta.pid) };
-            if (ending.code() == 0) log.info("{f}", .{ending}) else log.err("{f}", .{ending});
             break :ended .{ .code = ending.code(), .text = try arena.print("remoo: {f}\n", .{ending}) };
         },
         .as_asked, .terminal_gone, .not_started => .{},
-        .detached => .{ .text = try arena.print("remoo: detached from session {f}; it keeps running\n", .{which}) },
-        .others_stay => |n| .{ .text = try arena.print("remoo: session {f} keeps running: {d} other client{s} it\n", .{ which, n, if (n == 1) " shows" else "s show" }) },
-        .still_saving => .{ .text = try arena.print("remoo: session {f} is still saving\n", .{which}) },
-        .stopped => .{ .code = 1, .text = try arena.print("remoo: session {f} didn't answer, so it was stopped; what it hadn't saved is lost\n", .{which}) },
-        .told_to_stop => .{ .code = 1, .text = try arena.print("remoo: session {f} hasn't answered; it was told to stop\n", .{which}) },
-        .unanswered => .{ .code = 1, .text = try arena.print("remoo: session {f} hasn't answered, so it may still be running\n", .{which}) },
+        .detached => .{ .text = try arena.print("remoo: Detached from {f}\n", .{which}) },
+        .others_stay => |n| .{ .text = try arena.print("remoo: Left {f}, clients: {d}\n", .{ which, n }) },
+        .still_saving => .{ .text = try arena.print("remoo: {f} is still saving\n", .{which}) },
+        .stopped => .{ .code = 1, .text = try arena.print("remoo: {f}: unresponsive, stopped\n", .{which}) },
+        .told_to_stop => .{ .code = 1, .text = try arena.print("remoo: {f}: unresponsive, stopping\n", .{which}) },
+        .unanswered => .{ .code = 1, .text = try arena.print("remoo: {f}: unresponsive, may still be running\n", .{which}) },
     };
 }
 
@@ -581,7 +595,7 @@ fn answerRunning(a: *App, answer: common.Running, now: i96) !?Closed {
                 1 => {
                     const ignored = p.game.state != null;
                     try a.attachTo(try .of(a.gpa, &found.sessions[0]));
-                    if (ignored) try a.player.showNotice(.warning, "Already running, so --state wasn't loaded", now);
+                    if (ignored) try a.player.say(.warning, "Already running, so --state wasn't loaded", .{}, now);
                 },
                 else => try a.player.chooseSession(found.place, now),
             }
@@ -621,12 +635,10 @@ fn goesOn(a: *App, closed: Closed) !bool {
     var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const said = try told(arena, a.io, closed, &s.meta, a.logOf(s));
-    const name = try arena.dupe(u8, Io.Dir.path.stem(s.meta.rom));
+    const said = try toldOf(arena, a.io, closed, &s.meta, a.logOf(s));
     const id = s.id();
     const pid = s.held.pid;
     const meta = try s.meta.dupe(arena);
-    const last_frame = s.last_frame;
     a.unshow();
     a.player.end();
     if (a.roms) |roms| try roms.unloaded();
@@ -636,25 +648,16 @@ fn goesOn(a: *App, closed: Closed) !bool {
         if (pid) |p| detach.waitForExit(a.io, p, gone_within);
     } else if (pid != null) a.logging.nth += 1;
     const now = a.clock.now();
-    const switching = a.next != null and a.next.? == .attach and closed == .detached;
-    const ended = if (said.text.len > 0) std.mem.trim(u8, said.text["remoo: ".len..], "\n") else null;
-    const doing = if (a.player.commands.doing) |known| known.name else null;
-    if (doing != null and a.next == null) {
-        const kills = doing.? == .control;
+    const line = if (said.text.len > 0) said.line() else try arena.print("Ended {f}", .{pick.Title{ .meta = &meta }});
+    const by_command = a.player.commands.doing != null;
+    if (by_command and a.next == null) {
         a.panels.closeMessages();
-        try a.player.conclude(null, said.code == 0, ended orelse if (kills)
-            try arena.print("killed at frame {d}", .{last_frame})
-        else
-            try arena.print("Ended {s}", .{name}), &meta, now);
-    } else if (switching) {
-        app_log.info("detached from {s}; it keeps running", .{id});
-    } else if (ended) |why| {
-        try a.player.showNotice(if (said.code == 0) .info else .err, why, now);
-    } else if (a.next == null) try a.player.showNotice(.info, try arena.print("Ended {s}", .{name}), now);
+        try a.player.conclude(null, said.code == 0, line, &meta, now);
+    } else if (!by_command or said.code != 0) try a.player.say(if (said.code == 0) .result else .err, "{s}", .{line}, now);
     const next = a.next orelse return true;
     a.next = null;
     switch (next) {
-        .launch => |l| try a.launchRom(l, true),
+        .launch => |l| try a.launchRom(l),
         .attach => |t| try a.attachTo(t),
     }
     return true;
@@ -749,15 +752,15 @@ fn attachTo(a: *App, t: SessionsPanel.Target) !void {
         defer a.diag.* = .{};
         const now = a.clock.now();
         if (a.player.commands.isSwitching()) return a.player.conclude(null, false, a.diag.message(), null, now);
-        return a.player.showNotice(.err, a.diag.message(), now);
+        return a.player.say(.err, "{s}", .{a.diag.message()}, now);
     };
-    app_log.info("attached to {s}", .{target.meta.id});
     if (a.roms) |roms| try roms.launched(target.meta.rom);
     a.playing();
     if (!a.player.commands.isSwitching()) return;
+    a.shown.?.by_command = true;
     a.panels.closeMessages();
     const meta = &a.shown.?.meta;
-    const said = try a.gpa.print("attached to {f}", .{pick.Which{ .meta = meta }});
+    const said = try a.gpa.print("Attached to {f}", .{pick.Title{ .meta = meta }});
     defer a.gpa.free(said);
     try a.player.conclude(a.remote(), true, said, meta, a.clock.now());
 }
@@ -765,7 +768,7 @@ fn attachTo(a: *App, t: SessionsPanel.Target) !void {
 fn launchOver(a: *App, l: Roms.Launch) !?Closed {
     if (try a.asked(l)) return null;
     if (a.shown == null) {
-        try a.launchRom(l, false);
+        try a.launchRom(l);
         return null;
     }
     a.next = .{ .launch = l };
@@ -773,15 +776,17 @@ fn launchOver(a: *App, l: Roms.Launch) !?Closed {
     return a.startLeaving(.quit, a.clock.now());
 }
 
-fn launchFailed(a: *App, rom_path: []const u8, why: []const u8, stopped: bool) Allocator.Error!void {
-    try a.roms.?.launchFailed(rom_path, why, stopped, a.clock.now());
+fn launchFailed(a: *App, rom_path: []const u8, why: []const u8) Allocator.Error!void {
+    const now = a.clock.now();
+    try a.roms.?.launchFailed(rom_path, why, now);
+    try a.player.hearRoms(now);
     a.panels.redrawAll();
 }
 
-fn launchRom(a: *App, l: Roms.Launch, stopped: bool) !void {
+fn launchRom(a: *App, l: Roms.Launch) !void {
     defer l.free(a.gpa);
     const roms = a.roms.?;
-    const dir = a.dir orelse return a.launchFailed(l.rom, a.no_dir, stopped);
+    const dir = a.dir orelse return a.launchFailed(l.rom, a.no_dir);
     var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
     var kept = false;
     defer if (!kept) arena_state.deinit();
@@ -798,14 +803,14 @@ fn launchRom(a: *App, l: Roms.Launch, stopped: bool) !void {
         .saves = saves,
     }, a.logging, roms.cfg.cwd, dir, &said.writer) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return a.launchFailed(l.rom, @errorName(err), stopped),
-    } orelse return a.launchFailed(l.rom, said.written(), stopped);
+        else => return a.launchFailed(l.rom, @errorName(err)),
+    } orelse return a.launchFailed(l.rom, said.written());
 
     app_log.info("launched {f} with {f}", .{ text.escaped(l.rom), text.escaped(l.core) });
     a.show(arena_state, started.meta, started.held) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         defer a.diag.* = .{};
-        return a.launchFailed(l.rom, a.diag.message(), stopped);
+        return a.launchFailed(l.rom, a.diag.message());
     };
     kept = true;
     try roms.launched(l.rom);
@@ -826,6 +831,8 @@ fn turn(a: *App) !?Closed {
     if (a.asksAgain()) if (try a.playOrAsk()) |closed| return closed;
     if (a.isStranded()) return .as_asked;
     const now = a.clock.now();
+    a.store.tick(now);
+    if (a.store.takeWarning()) |w| try a.player.say(.warning, "{s}", .{w}, now);
     if (a.shown) |*s| if (try a.follow(s, now)) |closed| return closed;
     while (true) {
         while (a.player.nextEarly(a.remote())) |in| if (try a.key(in, now)) |closed| return closed;
@@ -834,13 +841,10 @@ fn turn(a: *App) !?Closed {
         const order = try a.player.nextOrder(a.remote(), here, now) orelse continue;
         if (try a.perform(order, now)) |closed| return closed;
     }
-    a.draw(now) catch |err| {
-        a.diag.set("drawing failed: {t}", .{err});
-        return err;
-    };
+    try a.drawOrSay(now);
+    if (try a.tellGraphics(now)) try a.drawOrSay(now);
     if (a.term.drainPtr()) |d| d.drain(stdio.LogSink{});
     if (a.shown) |*s| a.logStats(s, now);
-    a.store.tick(now);
 
     const wake = try a.wait() orelse return .terminal_gone;
     if (wake.link) if (a.remote()) |r| r.link.service(a.clock.now());
@@ -865,9 +869,10 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
     while (try s.client.next(now)) |e| {
         try a.player.take(&s.client.remote, e, now);
         switch (e) {
+            .ready => try a.greet(s, now),
             .status => |st| {
                 s.last_frame = st.stats.frame;
-                if (s.leaving == null) if (st.notice) |n| try a.player.showNotice(null, n, now);
+                if (s.leaving == null) try a.player.relay(&st, now);
             },
             .exit => |x| {
                 s.last_frame = x.frame;
@@ -878,10 +883,27 @@ fn follow(a: *App, s: *Shown, now: i96) !?Closed {
             else => {},
         }
     }
+    if (s.client.sound.takeStopped()) try a.player.say(.warning, "Audio device not detected", .{}, now);
     introduce(s, now);
     if (try a.durationOver(s, now)) |closed| return closed;
     if (try a.keepWaiting(s, now)) |closed| return closed;
     return null;
+}
+
+fn greet(a: *App, s: *const Shown, now: i96) !void {
+    if (s.held.pid != null) return a.player.say(.news, "Started {f}", .{pick.Game{ .rom = s.meta.rom }}, now);
+    if (!s.by_command) try a.player.say(.news, "Attached to {f}", .{pick.Title{ .meta = &s.meta }}, now);
+}
+
+fn tellGraphics(a: *App, now: i96) !bool {
+    const s = if (a.shown) |*s| s else return false;
+    if (!s.client.drawn) return false;
+    const method = s.client.picture.viewer.renderer.method();
+    if (std.meta.eql(a.graphics, method)) return false;
+    a.graphics = method;
+    try a.player.say(.news, "Graphics: {f}", .{method}, now);
+    s.client.picture.viewer.statusChanged();
+    return true;
 }
 
 fn introduce(s: *Shown, now: i96) void {
@@ -940,6 +962,13 @@ const SummaryText = struct {
         try s.sound.summary(w);
     }
 };
+
+fn drawOrSay(a: *App, now: i96) !void {
+    a.draw(now) catch |err| {
+        a.diag.set("drawing failed: {t}", .{err});
+        return err;
+    };
+}
 
 fn draw(a: *App, now: i96) !void {
     const p = &a.panels;
@@ -1034,12 +1063,13 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
         const o = switch (news) {
             .connected => |*pad| here: {
                 if (pad.port) |n| a.panels.setGamepad(n, pad.identity);
-                try a.tellGamepad(.{ .pad = pad, .what = .connected, .mapping = if (a.system()) |s| a.panels.controls.mapping(s) else null }, t);
+                const mapping = if (a.system()) |s| a.panels.controls.mapping(s) else null;
+                try a.player.say(.news, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .connected, .mapping = mapping }}, t);
                 break :here try a.player.padConnected(a.remote(), !a.gamepads.scanned, t);
             },
             .disconnected => |*pad| gone: {
                 if (pad.port) |n| a.panels.setGamepad(n, null);
-                try a.tellGamepad(.{ .pad = pad, .what = .disconnected, .mapping = null }, t);
+                try a.player.say(.news, "{f}", .{Gamepads.Notice{ .pad = pad, .what = .disconnected, .mapping = null }}, t);
                 break :gone try a.player.padGone(a.remote(), pad.port, a.gamepads.anyConnected(), t);
             },
             .input => |i| input: {
@@ -1047,17 +1077,14 @@ fn feedGamepads(a: *App, t: i96) !?Closed {
                 break :input try a.player.padInput(a.remote(), i.port, i.input, i.change, t);
             },
             .first_scan_done => continue,
+            .warning => |*w| {
+                try a.player.say(.warning, "{s}", .{w.message()}, t);
+                continue;
+            },
         };
         if (try a.act(o, t)) |closed| return closed;
     }
     return null;
-}
-
-fn tellGamepad(a: *App, notice: Gamepads.Notice, t: i96) Allocator.Error!void {
-    var buf: [max_notice]u8 = undefined;
-    var w: Io.Writer = .fixed(&buf);
-    w.print("{f}", .{notice}) catch {};
-    try a.player.tellGamepad(w.buffered(), t);
 }
 
 fn system(a: *App) ?map.System {
@@ -1129,7 +1156,7 @@ fn keepWaiting(a: *App, s: *Shown, now: i96) !?Closed {
     switch (l.due(now)) {
         .nothing => {},
         .show => {
-            try a.player.holdNotice(if (l.stopped) .warning else .info, l.text());
+            try a.player.sayAndHold(if (l.stopped) .warning else .news, l.text(), now);
             s.client.picture.viewer.statusChanged();
         },
         .stop => {
@@ -1219,7 +1246,7 @@ fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) Allocator.Error!?Cl
                 return .detached;
             }
             s.leaving = null;
-            a.player.modes.holdNotice(null);
+            a.player.modes.dropNotice();
             if (a.player.commands.doing != null) {
                 const refused: command.Refused = .{ .meta = &s.meta, .action = &.{ .ask = .{ .kill = .{} } }, .refusal = f };
                 const why = try a.gpa.print("{f}", .{refused});
@@ -1240,14 +1267,12 @@ fn answered(a: *App, s: *Shown, reply: Link.Reply, now: i96) Allocator.Error!?Cl
     };
     switch (reply.cmd) {
         .kill, .pause, .@"resume", .step, .set_speed, .reset => {
-            var buf: [max_notice]u8 = undefined;
-            var w: Io.Writer = .fixed(&buf);
-            w.print("Can't {s}: {s}", .{ switch (reply.cmd) {
+            const what = switch (reply.cmd) {
                 .kill => "end the session",
                 .set_speed => "change the speed",
                 else => |c| @tagName(c),
-            }, f.message }) catch {};
-            try a.player.showNotice(.err, w.buffered(), now);
+            };
+            try a.player.say(.err, "Can't {s}: {s}", .{ what, f.message }, now);
         },
         else => log.debug("{t} refused: {s}", .{ reply.cmd, f.message }),
     }
@@ -1271,32 +1296,40 @@ const Ending = struct {
         return if (e.end == .exit and e.end.exit.reason != .@"error") 0 else 1;
     }
 
+    fn writeLog(e: Ending, w: *Io.Writer) Io.Writer.Error!void {
+        if (e.log_path) |p| try w.print(". Log: {s}", .{p});
+    }
+
     pub fn format(e: Ending, w: *Io.Writer) Io.Writer.Error!void {
-        const which: pick.Which = .{ .meta = e.meta };
+        const which: pick.Title = .{ .meta = e.meta };
         switch (e.end) {
             .exit => |x| {
-                try w.print("session {f} {s} at frame {d}", .{ which, if (x.reason == .@"error") "failed" else "ended", x.frame });
-                try w.writeAll(switch (x.reason) {
-                    .frame_limit => ": it has run all its frames",
-                    .kill => ": it was killed",
-                    .signal => ": a signal stopped it",
-                    .quit => ": it was closed",
-                    .@"error" => "; its log says why",
-                });
-                if (x.reason == .@"error") if (e.log_path) |p| try w.print(": {s}", .{p});
+                if (x.reason == .@"error") {
+                    try w.print("{f}: failed @ {d}", .{ which, x.frame });
+                    return e.writeLog(w);
+                }
+                try w.print("Ended {f}", .{which});
+                const why = switch (x.reason) {
+                    .frame_limit => "finished",
+                    .kill => "killed",
+                    .signal => "signal",
+                    .quit => return,
+                    .@"error" => unreachable,
+                };
+                try w.print(": {s} @ {d}", .{ why, x.frame });
             },
             .lost => {
-                try w.print("session {f} is gone: it crashed, or was killed", .{which});
-                if (e.log_path) |p| try w.print("; its log: {s}", .{p});
+                try w.print("{f}: crashed or killed", .{which});
+                try e.writeLog(w);
             },
-            .garbled => try w.print("session {f} sent something that isn't the protocol", .{which}),
-            .busy => try w.print("session {f} has as many clients as it takes", .{which}),
-            .other_protocol => try w.print("session {f} (remoo {f}) speaks another protocol than this remoo: {d}, not {d}", .{ which, text.escaped(e.meta.remoo), e.meta.protocol, proto.version }),
-            .unresponsive => try w.print("session {f} didn't answer within {d} s", .{ which, connect_timeout_s }),
-            .refused => try w.print("session {f} takes no more clients: it is ending", .{which}),
+            .garbled => try w.print("{f}: unavailable, bad reply", .{which}),
+            .busy => try w.print("{f}: unavailable, full", .{which}),
+            .other_protocol => try w.print("{f}: unavailable, remoo {f}", .{ which, text.escaped(e.meta.remoo) }),
+            .unresponsive => try w.print("{f}: unresponsive", .{which}),
+            .refused => try w.print("{f}: unavailable, ending", .{which}),
             .cant_connect => |err| switch (err) {
-                error.FileNotFound, error.ConnectionRefused => try w.print("session {f} has ended", .{which}),
-                else => try w.print("can't reach session {f}: {s}", .{ which, reason.of(err) }),
+                error.FileNotFound, error.ConnectionRefused => try w.print("{f}: ended", .{which}),
+                else => try w.print("{f}: unavailable, {s}", .{ which, reason.of(err) }),
             },
         }
     }
@@ -1323,21 +1356,21 @@ const testcore = @import("testcore_spec");
 const rom = @import("test_options").testcore_rom;
 
 test "how a session's end is told, and the exit code" {
-    const meta: registry.Metadata = .{ .id = "abcdef", .name = "bot", .pid = 1, .kind = .run, .protocol = 2, .remoo = "9.1", .rom = "", .core = "", .started = 0, .socket = "" };
+    const meta: registry.Metadata = .{ .id = "abcdef", .name = "bot", .pid = 1, .kind = .run, .protocol = 2, .remoo = "9.1", .rom = "/roms/mario.nes", .core = "", .started = 0, .socket = "" };
     const cases = [_]struct { Link.End, u8, []const u8 }{
-        .{ .{ .exit = .{ .reason = .frame_limit, .frame = 600 } }, 0, "session abcdef (bot) ended at frame 600: it has run all its frames" },
-        .{ .{ .exit = .{ .reason = .kill, .frame = 7 } }, 0, "session abcdef (bot) ended at frame 7: it was killed" },
-        .{ .{ .exit = .{ .reason = .signal, .frame = 7 } }, 0, "session abcdef (bot) ended at frame 7: a signal stopped it" },
-        .{ .{ .exit = .{ .reason = .quit, .frame = 7 } }, 0, "session abcdef (bot) ended at frame 7: it was closed" },
-        .{ .{ .exit = .{ .reason = .@"error", .frame = 7 } }, 1, "session abcdef (bot) failed at frame 7; its log says why" },
-        .{ .lost, 1, "session abcdef (bot) is gone: it crashed, or was killed" },
-        .{ .garbled, 1, "session abcdef (bot) sent something that isn't the protocol" },
-        .{ .busy, 1, "session abcdef (bot) has as many clients as it takes" },
-        .{ .other_protocol, 1, "session abcdef (bot) (remoo 9.1) speaks another protocol than this remoo: 2, not 1" },
-        .{ .unresponsive, 1, "session abcdef (bot) didn't answer within 5 s" },
-        .{ .refused, 1, "session abcdef (bot) takes no more clients: it is ending" },
-        .{ .{ .cant_connect = error.ConnectionRefused }, 1, "session abcdef (bot) has ended" },
-        .{ .{ .cant_connect = error.AccessDenied }, 1, "can't reach session abcdef (bot): permission denied" },
+        .{ .{ .exit = .{ .reason = .frame_limit, .frame = 600 } }, 0, "Ended mario (session bot): finished @ 600" },
+        .{ .{ .exit = .{ .reason = .kill, .frame = 7 } }, 0, "Ended mario (session bot): killed @ 7" },
+        .{ .{ .exit = .{ .reason = .signal, .frame = 7 } }, 0, "Ended mario (session bot): signal @ 7" },
+        .{ .{ .exit = .{ .reason = .quit, .frame = 7 } }, 0, "Ended mario (session bot)" },
+        .{ .{ .exit = .{ .reason = .@"error", .frame = 7 } }, 1, "mario (session bot): failed @ 7" },
+        .{ .lost, 1, "mario (session bot): crashed or killed" },
+        .{ .garbled, 1, "mario (session bot): unavailable, bad reply" },
+        .{ .busy, 1, "mario (session bot): unavailable, full" },
+        .{ .other_protocol, 1, "mario (session bot): unavailable, remoo 9.1" },
+        .{ .unresponsive, 1, "mario (session bot): unresponsive" },
+        .{ .refused, 1, "mario (session bot): unavailable, ending" },
+        .{ .{ .cant_connect = error.ConnectionRefused }, 1, "mario (session bot): ended" },
+        .{ .{ .cant_connect = error.AccessDenied }, 1, "mario (session bot): unavailable, permission denied" },
     };
     for (cases) |c| {
         const e: Ending = .{ .meta = &meta, .end = c[0] };
@@ -1390,7 +1423,7 @@ test "attach: a run that reaches its frame limit closes the client with exit 0" 
     const go: Order = .{ .in = &in, .args = &.{"resume"} };
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{.{ .bytes = "", .log = first_picture, .act = go.act() }});
     defer a.deinit();
-    try a.expectEnd(0, " ended at frame 40: it has run all its frames");
+    try a.expectEnd(0, ": finished @ ");
     try in.waitForNone();
 }
 
@@ -1408,7 +1441,7 @@ test "attach: a session that is killed gives exit 1 and a restored terminal" {
     const kill: Kill = .{ .pid = @intCast(pid) };
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{.{ .bytes = "", .log = first_picture, .act = .{ .ctx = &kill, .func = Kill.do } }});
     defer a.deinit();
-    try a.expectEnd(1, " is gone: it crashed, or was killed");
+    try a.expectEnd(1, ": crashed or killed");
     const leave = try a.r.leaveAt();
     try pty.expectBetween(a.r.out.items, 0, leave + 8, "\x1b[<u");
 }
@@ -1425,10 +1458,10 @@ test "attach: a paused session shows its picture, and closing the client leaves 
     var a: Attached = try .run(&in, &id, &.{ "--no-audio", "--keyboard", "kitty" }, &.{
         .{ .bytes = "\x1b[32u", .log = first_picture ++ "5, " },
         .{ .bytes = "\x1b[113u", .out = "quit / sessions" },
-        .{ .bytes = "\x1b[100u", .out = "detach: it keeps running" },
+        .{ .bytes = "\x1b[100u", .out = "end the session" },
     });
     defer a.deinit();
-    try a.expectEnd(0, "it keeps running");
+    try a.expectEnd(0, "remoo: Detached from testcore (session ");
     const out = a.r.out.items;
     const from = std.mem.find(u8, out, "\x1b[?1049h").?;
     const to = std.mem.find(u8, out, "pause / resume").?;
@@ -1461,7 +1494,7 @@ test "attach: detaching and attaching again keep the frame, pause, speed and mod
             .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
         });
         defer a.deinit();
-        try a.expectEnd(0, "remoo: detached from session ");
+        try a.expectEnd(0, "remoo: Detached from testcore (session ");
     }
     const running = try info(&in, &id);
     try testing.expect(!running.paused);
@@ -1477,7 +1510,7 @@ test "attach: detaching and attaching again keep the frame, pause, speed and mod
             .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
         });
         defer a.deinit();
-        try a.expectEnd(0, "remoo: detached from session ");
+        try a.expectEnd(0, "remoo: Detached from testcore (session ");
     }
     const stopped = try info(&in, &id);
     try testing.expect(stopped.paused and stopped.frame > running.frame);
@@ -1654,8 +1687,8 @@ test "attach: a session whose core is stuck is stopped, however its only client 
         });
         defer a.deinit();
         switch (by) {
-            .menu => try a.expectEnd(1, " didn't answer, so it was stopped; what it hadn't saved is lost"),
-            .impatient => try a.expectEnd(1, " hasn't answered; it was told to stop"),
+            .menu => try a.expectEnd(1, ": unresponsive, stopped"),
+            .impatient => try a.expectEnd(1, ": unresponsive, stopping"),
             .sigterm => {},
         }
         if (by == .menu) try in.expectNoFiles();
@@ -1675,7 +1708,7 @@ test "attach: ending a session that others show asks first; Esc cancels, Enter e
     var other = try @import("../testing/ControlClient.zig").remote(socket);
     defer other.close();
     try other.send("{\"id\":1,\"cmd\":\"join\"}\n");
-    const asks = "1 other client shows this session";
+    const asks = "Other clients: 1. End for all?";
     const again = sessionMenuThen(Keys.typed('x'));
     var a: Attached = try .run(&in, &id, quiet_kitty, &(sessionMenuThen(Keys.typed('x')) ++ [_]pty.Step{
         .{ .bytes = Keys.esc, .out = asks },
@@ -1711,7 +1744,7 @@ test "attach: a key reaches a playable core, and none reaches a watch-only one" 
         };
         var a: Attached = try .runWith(&in, &id, .{ .extra = quiet_kitty, .env = &.{"COLORTERM=truecolor"} }, leave_by);
         defer a.deinit();
-        try a.expectEnd(0, "remoo: detached from session ");
+        try a.expectEnd(0, "remoo: Detached from testcore (session ");
         try testing.expectEqual(playable, std.mem.find(u8, a.r.out.items, flash) != null);
         if (!playable) {
             try testing.expect(std.mem.find(u8, a.r.out.items, "watching") != null);
@@ -1742,7 +1775,7 @@ test "attach: a panel is drawn over the game's picture, and the picture comes ba
         .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
     });
     defer a.deinit();
-    try a.expectEnd(0, "remoo: detached from session ");
+    try a.expectEnd(0, "remoo: Detached from testcore (session ");
     const out = a.r.out.items;
     const named = std.mem.find(u8, out, "Name: bo").?;
     const status = std.mem.findPos(u8, out, named, "STATES").?;
@@ -1822,7 +1855,7 @@ test "attach: SRAM is exported, changed and imported from the menus; Esc at each
         .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
     });
     defer a.deinit();
-    try a.expectEnd(0, "remoo: detached from session ");
+    try a.expectEnd(0, "remoo: Detached from testcore (session ");
     try SramCount.do(&imported);
     const file = try in.tmp.dir.readFileAlloc(testing.io, "saves/saves/other/copy", testing.allocator, .limited(1 << 20));
     defer testing.allocator.free(file);
@@ -1839,7 +1872,7 @@ test "attach: with sound it plays the session's, or says why there is none" {
     const go: Order = .{ .in = &in, .args = &.{"resume"} };
     var a: Attached = try .run(&in, &id, &.{ "--keyboard", "kitty" }, &.{.{ .bytes = "", .log = first_picture, .act = go.act() }});
     defer a.deinit();
-    try a.expectEnd(0, " ended at frame 90: it has run all its frames");
+    try a.expectEnd(0, ": finished @ ");
     const on = std.mem.count(u8, a.r.log_text, "info(play): audio: on, after ");
     const none = std.mem.count(u8, a.r.log_text, "(play): audio: none: ");
     if (on + none != 1) {
@@ -1856,16 +1889,16 @@ test "attach: another session from the session explorer; the first runs on, and 
     const first = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "first" });
     try Instances.waitForNextSecond();
     const second = try in.start(&.{ "--playable", "--speed", "1", "--rom", rom, "--name", "second" });
-    var a: Attached = try .run(&in, &first, quiet_kitty, &(sessionMenuThen(Keys.typed('e')) ++ [_]pty.Step{
+    var a: Attached = try .run(&in, &first, quiet_kitty, &(sessionMenuThen(Keys.typed('s')) ++ [_]pty.Step{
         .{ .bytes = comptime Keys.typed('G') ++ Keys.typed('a'), .out = "second" },
         .{ .bytes = Keys.space, .log = first_picture },
         .{ .bytes = Keys.typed('q'), .out = menu_shown },
         .{ .bytes = Keys.typed('d'), .out = session_menu_shown },
     }));
     defer a.deinit();
-    try a.expectEnd(0, "(second); it keeps running");
-    try pty.expectContains(a.r.log_text, &("info(app): detached from ".* ++ first));
-    try pty.expectContains(a.r.log_text, &("info(app): attached to ".* ++ second));
+    try a.expectEnd(0, "remoo: Detached from testcore (session second)");
+    try pty.expectContains(a.r.log_text, "info(messages): Detached from testcore (session first)\n");
+    try pty.expectContains(a.r.log_text, "info(messages): Attached to testcore (session second)\n");
     try expectRunsOn(&in, &first);
     try expectRunsOn(&in, &second);
 }
