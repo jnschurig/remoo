@@ -539,7 +539,7 @@ controls.gb = controls.gb or {
 return { controls = controls }
 ```
 
-The inputs are `south`, `east`, `west`, `north`, `dpup`, `dpdown`, `dpleft`, `dpright`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3` (the sticks pressed in), `start`, `select`, `guide`, `lstick-up`, `lstick-down`, `lstick-left`, `lstick-right`, the same four for `rstick`, `paddle1`–`paddle4`, `touchpad` and `misc`. An unknown name, or one input on two buttons of a controller or on two functions, is an error naming the key path. An input that `config.lua` binds in `global` and that a game button also uses gives a warning.
+The inputs are `south`, `east`, `west`, `north`, `dpup`, `dpdown`, `dpleft`, `dpright`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3` (the sticks pressed in), `start`, `select`, `guide`, `lstick-up`, `lstick-down`, `lstick-left`, `lstick-right`, the same four for `rstick`, `paddle1`–`paddle4`, `touchpad`, `misc` and `misc2`. An unknown name, or one input on two buttons of a controller or on two functions, is an error naming the key path. An input that `config.lua` binds in `global` and that a game button also uses gives a warning.
 
 **`config init`** writes two files: `config.lua`, with every key at its default commented out and `controls = require "controls"` in effect, and `controls.lua`, with every system's defaults commented out and the reserved keys listed. If either exists, on a terminal it names them and asks once (`y` replaces, anything else changes nothing and exits 1); without a terminal it refuses (exit 1) unless you pass `--force`. Replacing renames each existing file to a backup first (`config.lua.bak`, or the first free `config.lua.1.bak`, `config.lua.2.bak`, …), so no backup is overwritten, and prints each backup's path.
 

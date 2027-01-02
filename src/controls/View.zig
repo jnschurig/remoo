@@ -5,11 +5,11 @@ const boxes = @import("../ui/boxes.zig");
 const common = @import("../ui/common.zig");
 const panel = @import("../ui/panel.zig");
 const text = @import("../term/text.zig");
-const Geom = panel.Geom;
 const Line = panel.Line;
 const map = @import("map.zig");
 const Screen = @import("Screen.zig");
 const gamepad = @import("../gamepad/input.zig");
+const Color = @import("../gamepad/labels.zig").Color;
 
 const View = @This();
 
@@ -54,7 +54,7 @@ pub fn init(frame: panel.Frame) View {
 pub fn draw(v: *View, w: *Writer, s: *Screen) Writer.Error!void {
     if (try v.frame.drawTooSmall(w)) return;
     try drawHeader(w, v.frame);
-    try drawBody(w, v.frame.geom(), s);
+    try drawBody(w, v.frame, s);
     try v.frame.drawBottom(w);
     const overflow = try v.drawOverlay(w, s);
     try v.drawStatus(w, s, overflow);
@@ -66,7 +66,8 @@ fn drawHeader(w: *Writer, frame: panel.Frame) Writer.Error!void {
     try frame.endHeader(&l);
 }
 
-fn drawBody(w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
+fn drawBody(w: *Writer, frame: panel.Frame, s: *Screen) Writer.Error!void {
+    const g = frame.geom();
     const total = g.bodyRows();
     var row = g.firstRow();
     const last = row + total;
@@ -125,7 +126,7 @@ fn drawBody(w: *Writer, g: Geom, s: *Screen) Writer.Error!void {
             else => {
                 try l.plain("│");
                 const at = row_scroll + i - 3;
-                if (at < s.rowCount()) try bindingRow(&l, s, at);
+                if (at < s.rowCount()) try bindingRow(&l, s, at, frame.basic_color);
             },
         } else try l.plain(if (i == 1) "┤" else "│");
         try l.end();
@@ -208,7 +209,7 @@ fn headerRow(l: *Line, s: *const Screen) Writer.Error!void {
     try l.w.writeAll(sgr.no_dim);
 }
 
-fn bindingRow(l: *Line, s: *const Screen, at: usize) Writer.Error!void {
+fn bindingRow(l: *Line, s: *const Screen, at: usize, basic_color: bool) Writer.Error!void {
     const cols: Cols = .of(l, s);
     const selected = at == s.row;
     const base = l.at;
@@ -246,9 +247,10 @@ fn bindingRow(l: *Line, s: *const Screen, at: usize) Writer.Error!void {
     var buf: [gamepad.longest_label + covered_mark.len]u8 = undefined;
     const input = s.padOf(t);
     try cell(l, .{
-        .text = if (input) |i| std.mem.print(&buf, "{s}{s}", .{ i.label(), if (covered) covered_mark else "" }) catch unreachable else unbound_text,
+        .text = if (input) |i| std.mem.print(&buf, "{s}{s}", .{ s.padLabel(t, i), if (covered) covered_mark else "" }) catch unreachable else unbound_text,
         .dim = input == null or covered,
         .selected = selected and (t == .function or s.column == .pad),
+        .color = if (input == null or covered or basic_color) null else s.labelsFor(t).color(input.?),
         .cols = pad_cols,
     });
 }
@@ -257,15 +259,29 @@ const Cell = struct {
     text: []const u8,
     dim: bool,
     selected: bool,
+    color: ?Color = null,
     cols: usize,
 };
+
+fn colorCode(c: Color) []const u8 {
+    return switch (c) {
+        .blue => sgr.info_fg,
+        .red => sgr.warning_fg,
+        .pink => sgr.pink_fg,
+        .green => sgr.green_fg,
+        .yellow => sgr.caution_fg,
+    };
+}
 
 fn cell(l: *Line, c: Cell) Writer.Error!void {
     const base = l.at;
     if (c.selected) try l.w.writeAll(sgr.reverse);
     try l.plain(" ");
     if (c.dim) try l.w.writeAll(sgr.dim);
+    const color = if (c.selected) null else c.color;
+    if (color) |k| try l.w.writeAll(colorCode(k));
     try l.escaped(c.text, c.cols - 1, false);
+    if (color != null) try l.w.writeAll(sgr.default_fg);
     if (c.dim) try l.w.writeAll(sgr.no_dim);
     try l.padTo(base + c.cols);
     if (c.selected) try l.w.writeAll(sgr.no_reverse);
@@ -726,4 +742,106 @@ test "every key and gamepad label is readable in 40 columns" {
     _ = h.ctl.pad(.r3);
     try h.render();
     try h.term.expectReads("for controller 1 Left · Esc cancels R3 reserved as Normal speed (Global)");
+}
+
+const labels = @import("../gamepad/labels.zig");
+
+fn gamepadOf(name: []const u8, model: labels.Model) @import("../gamepad/Ports.zig").Identity {
+    return .init(.{ .name = name, .labels = labels.for_tests.sample(model) });
+}
+
+test "the gamepad column shows what is printed on the controller's own gamepad, also after it is gone" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.label_style = .symbols;
+    h.ctl.screen.setGamepad(0, gamepadOf("DualSense", .ps5));
+    h.ctl.screen.setGamepad(1, gamepadOf("Odd Pad", .unknown));
+    h.openAt(.snes);
+    try h.render();
+    try testing.expectEqualStrings(" SNES     │ Up      e            D-pad ↑", h.trimmed(5));
+    try testing.expectEqualStrings("          │ B       k            ✕", h.trimmed(10));
+    try testing.expectEqualStrings("          │ X       i            △", h.trimmed(11));
+    h.ctl.screen.setGamepad(0, null);
+    try h.render();
+    try testing.expect(h.lineHas(4, "Gamepad: none"));
+    try testing.expectEqualStrings("          │ B       k            ✕", h.trimmed(10));
+    h.ctl.screen.setGamepad(0, gamepadOf("Xbox", .xbox));
+    try h.render();
+    try testing.expectEqualStrings("          │ B       k            A", h.trimmed(10));
+    h.ctl.screen.label_style = .words;
+    h.ctl.screen.setGamepad(0, gamepadOf("DualSense", .ps5));
+    try h.render();
+    try testing.expectEqualStrings("          │ B       k            Cross", h.trimmed(10));
+    h.char('L');
+    try h.render();
+    try testing.expectEqualStrings("          │ B       unbound      j01", h.trimmed(10));
+    try testing.expectEqualStrings(" SNES     │ Up      unbound      D-pad up", h.trimmed(5));
+}
+
+test "symbols have their brand's color, but not when selected, covered or in basic colors" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.ctl.bindPads(.snes);
+    h.ctl.screen.label_style = .symbols;
+    h.ctl.screen.setGamepad(0, gamepadOf("DualSense", .ps5));
+    h.openAt(.snes);
+    try h.render();
+    try testing.expectEqual(75, h.term.at(10, 34).fg);
+    try testing.expectEqual(114, h.term.at(11, 34).fg);
+    try testing.expectEqual(null, h.term.at(10, 22).fg);
+    try testing.expectEqual(null, h.term.at(5, 34).fg);
+    h.ctl.screen.column = .pad;
+    for (0..5) |_| h.char('j');
+    try h.render();
+    try testing.expect(h.term.at(10, 34).bg);
+    try testing.expectEqual(null, h.term.at(10, 34).fg);
+    h.view.frame.basic_color = true;
+    try h.render();
+    try testing.expectEqual(null, h.term.at(11, 34).fg);
+    h.view.frame.basic_color = false;
+    h.ctl.store.global.mapping.pad.set(.mute, .north);
+    try h.render();
+    try testing.expect(h.lineHas(12, "△*"));
+    try testing.expectEqual(null, h.term.at(12, 34).fg);
+}
+
+test "Global shows the labels of the connected gamepad with the lowest number" {
+    var h = try Harness.create(60, 18);
+    defer h.destroy();
+    h.ctl.screen.label_style = .symbols;
+    h.ctl.store.global.mapping.pad.set(.pause, .south);
+    h.ctl.openGlobal();
+    try h.render();
+    try testing.expect(h.lineHas(6, " South"));
+    h.ctl.screen.setGamepad(3, gamepadOf("DualSense", .ps5));
+    try h.render();
+    try testing.expect(h.lineHas(6, " ✕"));
+    h.ctl.screen.setGamepad(1, gamepadOf("Pro Controller", .nintendo_switch));
+    try h.render();
+    try testing.expect(h.lineHas(6, " B"));
+    h.ctl.screen.setGamepad(1, null);
+    try h.render();
+    try testing.expect(h.lineHas(6, " ✕"));
+}
+
+test "every model's labels fit in 40 columns" {
+    for (std.enums.values(labels.Model)) |m| for ([_]labels.Style{ .symbols, .words }) |style| {
+        var h = try Harness.create(40, 24);
+        defer h.destroy();
+        h.ctl.screen.label_style = style;
+        h.ctl.screen.setGamepad(0, gamepadOf("Pad", m));
+        h.openAt(.retropad);
+        const buttons = map.System.retropad.buttons();
+        const inputs = std.enums.values(gamepad.Input);
+        var from: usize = 0;
+        while (from < inputs.len) : (from += buttons.len) {
+            const some = inputs[from..@min(from + buttons.len, inputs.len)];
+            const pad = &h.ctl.store.systems.getPtr(.retropad).mapping.controllers[0].pad;
+            pad.* = .initFill(null);
+            for (some, buttons[0..some.len]) |i, b| pad.set(b, i);
+            try h.render();
+            for (some, 0..) |i, n| try testing.expect(std.mem.endsWith(u8, h.trimmed(@intCast(5 + n)), h.ctl.screen.padLabel(.{ .button = .{ .port = 0, .button = .a } }, i)));
+        }
+    };
 }

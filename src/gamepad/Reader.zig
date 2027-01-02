@@ -386,6 +386,7 @@ const Pad = struct {
             .vendor = gamepad.vendor(),
             .product = gamepad.product(),
             .serial = gamepad.serial(),
+            .labels = gamepad.labels(),
         });
         log.info("connected: {f}", .{pad.identity});
     }

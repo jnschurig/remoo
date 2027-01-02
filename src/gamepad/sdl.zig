@@ -1,4 +1,5 @@
 const std = @import("std");
+const Labels = @import("labels.zig").Labels;
 
 const log = std.log.scoped(.gamepad);
 
@@ -10,6 +11,7 @@ const LogFn = *const fn (priority: c_int, message: [*:0]const u8) callconv(.c) v
 extern fn remoo_sdl_start(log_fn: LogFn, hardware: bool) callconv(.c) bool;
 extern fn remoo_sdl_poll() callconv(.c) void;
 extern fn remoo_sdl_read(gamepad: *Handle, state: *State) callconv(.c) void;
+extern fn remoo_sdl_describe(gamepad: *Handle, description: *Description) callconv(.c) void;
 extern fn remoo_sdl_attach_virtual(name: [*:0]const u8, vendor: u16, product: u16) callconv(.c) u32;
 
 extern fn SDL_Quit() callconv(.c) void;
@@ -28,7 +30,10 @@ extern fn SDL_GetGamepadSerial(gamepad: *Handle) callconv(.c) ?[*:0]const u8;
 extern fn SDL_GetGamepadVendor(gamepad: *Handle) callconv(.c) u16;
 extern fn SDL_GetGamepadProduct(gamepad: *Handle) callconv(.c) u16;
 extern fn SDL_AddGamepadMapping(mapping: [*:0]const u8) callconv(.c) c_int;
+extern fn SDL_SetGamepadMapping(id: u32, mapping: [*:0]const u8) callconv(.c) bool;
 extern fn SDL_IsJoystickVirtual(id: u32) callconv(.c) bool;
+extern fn SDL_GetGamepadJoystick(gamepad: *Handle) callconv(.c) ?*Joystick;
+extern fn SDL_GetJoystickName(joystick: *Joystick) callconv(.c) ?[*:0]const u8;
 extern fn SDL_OpenJoystick(id: u32) callconv(.c) ?*Joystick;
 extern fn SDL_CloseJoystick(joystick: *Joystick) callconv(.c) void;
 extern fn SDL_SetJoystickVirtualButton(joystick: *Joystick, button: c_int, down: bool) callconv(.c) bool;
@@ -88,6 +93,51 @@ pub const State = extern struct {
     pub fn axis(state: State, which: Axis) i16 {
         return state.axes[@backingInt(which)];
     }
+};
+
+pub const Type = enum(u8) {
+    unknown,
+    standard,
+    xbox360,
+    xbox_one,
+    ps3,
+    ps4,
+    ps5,
+    switch_pro,
+    joycon_left,
+    joycon_right,
+    joycon_pair,
+    gamecube,
+    steam,
+    _,
+};
+
+pub const FaceLabel = enum(u8) {
+    unknown,
+    a,
+    b,
+    x,
+    y,
+    cross,
+    circle,
+    square,
+    triangle,
+};
+
+pub const Face = extern struct {
+    south: FaceLabel = .unknown,
+    east: FaceLabel = .unknown,
+    west: FaceLabel = .unknown,
+    north: FaceLabel = .unknown,
+};
+
+pub const Description = extern struct {
+    type: Type = .unknown,
+    driver: u8 = 0,
+    face: Face = .{},
+    buttons: [std.enums.values(Button).len]u8 = @splat(0),
+    left_trigger: u8 = 0,
+    right_trigger: u8 = 0,
 };
 
 pub const Hardware = enum { real, virtual_only };
@@ -176,6 +226,17 @@ pub const Gamepad = struct {
         return SDL_GetGamepadProduct(gamepad.handle);
     }
 
+    pub fn labels(gamepad: Gamepad) Labels {
+        var description: Description = .{};
+        remoo_sdl_describe(gamepad.handle, &description);
+        return .of(&description, gamepad.deviceName(), gamepad.vendor(), gamepad.product());
+    }
+
+    fn deviceName(gamepad: Gamepad) []const u8 {
+        const joystick = SDL_GetGamepadJoystick(gamepad.handle) orelse return "";
+        return std.mem.span(SDL_GetJoystickName(joystick) orelse return "");
+    }
+
     pub fn read(gamepad: Gamepad) State {
         var state: State = .{};
         remoo_sdl_read(gamepad.handle, &state);
@@ -235,6 +296,10 @@ pub const for_tests = struct {
         const thread = try std.Thread.spawn(.{}, Run.call, .{&run});
         thread.join();
         return run.result;
+    }
+
+    pub fn map(id: Id, comptime mapping: []const u8) Error!void {
+        if (!SDL_SetGamepadMapping(@backingInt(id), "00000000000000000000000000000000," ++ mapping)) return error.Sdl;
     }
 };
 

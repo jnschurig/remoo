@@ -8,6 +8,15 @@ typedef struct {
 } remoo_sdl_state;
 
 typedef struct {
+   Uint8 type;
+   Uint8 driver;
+   Uint8 face[4];
+   Uint8 buttons[SDL_GAMEPAD_BUTTON_COUNT];
+   Uint8 left_trigger;
+   Uint8 right_trigger;
+} remoo_sdl_description;
+
+typedef struct {
    const char *name;
    const char *value;
 } remoo_sdl_hint;
@@ -71,6 +80,44 @@ void remoo_sdl_read(SDL_Gamepad *gamepad, remoo_sdl_state *state)
          state->buttons |= 1U << i;
    for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; i++)
       state->axes[i] = SDL_GetGamepadAxis(gamepad, (SDL_GamepadAxis)i);
+}
+
+static Uint8 *number_of(remoo_sdl_description *to, const SDL_GamepadBinding *binding)
+{
+   if (binding->output_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
+      const int button = binding->output.button;
+      return button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT ? &to->buttons[button] : NULL;
+   }
+   if (binding->output_type != SDL_GAMEPAD_BINDTYPE_AXIS)
+      return NULL;
+   switch (binding->output.axis.axis) {
+   case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+      return &to->left_trigger;
+   case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+      return &to->right_trigger;
+   default:
+      return NULL;
+   }
+}
+
+void remoo_sdl_describe(SDL_Gamepad *gamepad, remoo_sdl_description *to)
+{
+   SDL_zerop(to);
+   to->type = (Uint8)SDL_GetGamepadType(gamepad);
+   to->driver = SDL_GetJoystickGUID(SDL_GetGamepadJoystick(gamepad)).data[14];
+   for (int i = 0; i < 4; i++)
+      to->face[i] = (Uint8)SDL_GetGamepadButtonLabel(gamepad, (SDL_GamepadButton)(SDL_GAMEPAD_BUTTON_SOUTH + i));
+   int count = 0;
+   SDL_GamepadBinding **bindings = SDL_GetGamepadBindings(gamepad, &count);
+   for (int i = 0; i < count; i++) {
+      if (bindings[i]->input_type != SDL_GAMEPAD_BINDTYPE_BUTTON)
+         continue;
+      const int button = bindings[i]->input.button;
+      Uint8 *number = number_of(to, bindings[i]);
+      if (number && *number == 0 && button >= 0 && button < 255)
+         *number = (Uint8)(button + 1);
+   }
+   SDL_free((void *)bindings);
 }
 
 SDL_JoystickID remoo_sdl_attach_virtual(const char *name, Uint16 vendor, Uint16 product)

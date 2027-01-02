@@ -34,6 +34,7 @@ pub const Input = enum {
     paddle4,
     touchpad,
     misc,
+    misc2,
 
     pub fn configName(i: Input) []const u8 {
         return config_names.get(i);
@@ -100,6 +101,7 @@ const labels: std.EnumArray(Input, []const u8) = .init(.{
     .paddle4 = "Paddle 4",
     .touchpad = "Touchpad",
     .misc = "Misc",
+    .misc2 = "Misc 2",
 });
 
 pub fn parse(text: []const u8) ?Input {
@@ -134,7 +136,8 @@ fn fromButton(b: sdl.Button) ?Input {
         .left_paddle1 => .paddle3,
         .left_paddle2 => .paddle4,
         .touchpad => .touchpad,
-        .misc2, .misc3, .misc4, .misc5, .misc6 => null,
+        .misc2 => .misc2,
+        .misc3, .misc4, .misc5, .misc6 => null,
     };
 }
 

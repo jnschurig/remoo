@@ -385,6 +385,7 @@ test {
     _ = @import("libretro/core_log.zig");
     _ = @import("gamepad/sdl.zig");
     _ = @import("gamepad/input.zig");
+    _ = @import("gamepad/labels.zig");
     _ = @import("gamepad/Analog.zig");
     _ = @import("gamepad/Ports.zig");
     _ = @import("gamepad/Reader.zig");

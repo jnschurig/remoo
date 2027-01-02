@@ -9,6 +9,7 @@ pub const Cell = struct {
     cp: u21 = ' ',
     bg: bool = false,
     dim: bool = false,
+    fg: ?u8 = null,
 };
 
 pub const max_cells = 200 * 60;
@@ -21,6 +22,7 @@ col: u32 = 1,
 bg_set: bool = false,
 reverse: bool = false,
 dim: bool = false,
+fg: ?u8 = null,
 
 pub fn init(cols: u32, rows: u32) TestScreen {
     std.debug.assert(cols * rows <= max_cells);
@@ -33,7 +35,7 @@ pub fn at(s: *const TestScreen, row: u32, col: u32) Cell {
 
 fn put(s: *TestScreen, cp: u21, bg: bool) void {
     if (s.row >= 1 and s.row <= s.rows and s.col >= 1 and s.col <= s.cols)
-        s.cells[(s.row - 1) * s.cols + (s.col - 1)] = .{ .cp = cp, .bg = bg, .dim = s.dim };
+        s.cells[(s.row - 1) * s.cols + (s.col - 1)] = .{ .cp = cp, .bg = bg, .dim = s.dim, .fg = s.fg };
     s.col += 1;
 }
 
@@ -104,7 +106,9 @@ fn csi(s: *TestScreen, params: []const u8, final: u8) !void {
                     s.bg_set = false;
                     s.reverse = false;
                     s.dim = false;
+                    s.fg = null;
                 },
+                39 => s.fg = null,
                 2 => s.dim = true,
                 22 => s.dim = false,
                 7 => s.reverse = true,
@@ -112,6 +116,7 @@ fn csi(s: *TestScreen, params: []const u8, final: u8) !void {
                 49 => s.bg_set = false,
                 38, 48 => {
                     if (nums[k] == 48) s.bg_set = true;
+                    if (nums[k] == 38 and k + 2 < n and nums[k + 1] == 5) s.fg = @intCast(nums[k + 2]);
                     if (k + 1 < n and nums[k + 1] == 5) k += 2 else if (k + 1 < n and nums[k + 1] == 2) k += 4;
                 },
                 else => {},

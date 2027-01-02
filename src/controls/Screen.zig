@@ -10,6 +10,7 @@ const map = @import("map.zig");
 const Store = @import("Store.zig");
 const Input = @import("../gamepad/input.zig").Input;
 const Ports = @import("../gamepad/Ports.zig");
+const labels = @import("../gamepad/labels.zig");
 
 const log = std.log.scoped(.controls);
 
@@ -148,6 +149,8 @@ const max_err_lines = 4;
 config: Config,
 store: *Store,
 gamepads: [map.max_controllers]?Ports.Identity = @splat(null),
+last_labels: [map.max_controllers]labels.Labels = @splat(.positions),
+label_style: labels.Style = .words,
 is_open: bool = false,
 layer: Layer = .list,
 section: map.Section = .snes,
@@ -174,6 +177,23 @@ pub fn open(s: *Screen, at: ?map.System, out: *Effects) void {
     if (at) |sys| s.openSection(.of(sys));
     log.info("controls opened at {s}", .{if (at) |sys| @tagName(sys) else "the system list"});
     out.push(.redraw);
+}
+
+pub fn setGamepad(s: *Screen, port: u8, identity: ?Ports.Identity) void {
+    s.gamepads[port] = identity;
+    if (identity) |id| s.last_labels[port] = id.labels;
+}
+
+pub fn labelsFor(s: *const Screen, t: Target) *const labels.Labels {
+    switch (t) {
+        .button => |sl| return &s.last_labels[sl.port],
+        .function => for (&s.gamepads) |*g| if (g.*) |*id| return &id.labels,
+    }
+    return &.positions;
+}
+
+pub fn padLabel(s: *const Screen, t: Target, i: Input) []const u8 {
+    return s.labelsFor(t).text(i, s.label_style);
 }
 
 pub fn showError(s: *Screen, lines: []const []const u8, out: *Effects) void {
@@ -261,7 +281,7 @@ pub fn writePrompt(s: *const Screen, w: *Writer) Writer.Error!void {
                 try writeSlot(k.from, w);
             },
             .pad => |i| {
-                try w.print("{s} is ", .{i.input.label()});
+                try w.print("{s} is ", .{s.padLabel(p.target, i.input)});
                 try writeTarget(i.from, w);
             },
         }
@@ -405,7 +425,7 @@ pub fn padPressed(s: *Screen, from_port: ?u8, i: Input, out: *Effects) void {
     s.msg.clear();
     const from: Target = switch (p.target) {
         .button => |sl| from: {
-            if (s.global().find(i)) |f| return s.msg.set("{s} reserved as {s} (Global)", .{ i.label(), functionLabel(f) });
+            if (s.global().find(i)) |f| return s.msg.set("{s} reserved as {s} (Global)", .{ s.padLabel(p.target, i), functionLabel(f) });
             break :from .{ .button = .{ .port = sl.port, .button = s.mapping().findPad(sl.port, i) orelse return s.bindPad(p.target, i, out) } };
         },
         .function => .{ .function = s.global().find(i) orelse return s.bindPad(p.target, i, out) },
@@ -756,13 +776,13 @@ fn bindPad(s: *Screen, t: Target, i: Input, out: *Effects) void {
             var g = s.global().*;
             const moved = g.bind(f, i) != null;
             log.info("global: {t} bound to gamepad {f}{s}", .{ f, i, if (moved) " (moved)" else "" });
-            s.tellCovered(i);
+            s.tellCovered(t, i);
             s.applyGlobal(g, out);
         },
     }
 }
 
-fn tellCovered(s: *Screen, i: Input) void {
+fn tellCovered(s: *Screen, t: Target, i: Input) void {
     var buttons: std.EnumSet(map.Button) = .empty;
     for (std.enums.values(map.System)) |sys| {
         const m = s.store.mapping(sys);
@@ -773,7 +793,7 @@ fn tellCovered(s: *Screen, i: Input) void {
     var w: Writer = .fixed(&buf);
     var it = buttons.iterator();
     while (it.next()) |b| w.print("{s}{s}", .{ if (w.end > 0) ", " else "", buttonLabel(b) }) catch break;
-    s.msg.set("{s} no longer presses {s} in games", .{ i.label(), w.buffered() });
+    s.msg.set("{s} no longer presses {s} in games", .{ s.padLabel(t, i), w.buffered() });
 }
 
 fn quoted(k: keys.Key) std.fmt.Alt(keys.Key, writeKeyQuoted) {
@@ -1493,4 +1513,31 @@ test "key labels" {
         try writeKey(c[0], &w);
         try testing.expectEqualStrings(c[1], w.buffered());
     }
+}
+
+test "prompts and messages name a button as it is printed on the gamepad" {
+    var h = try Harness.create(.{});
+    defer h.destroy();
+    h.bindPads(.snes);
+    h.screen.label_style = .symbols;
+    h.screen.setGamepad(0, .init(.{ .name = "DualSense", .labels = labels.for_tests.sample(.ps5) }));
+    h.store.global.mapping.pad.set(.pause, .start);
+    h.openAt(.snes);
+    h.selectRow(.a);
+    _ = h.named(.enter);
+    _ = h.pad(.south);
+    try testing.expectEqualStrings("✕ is controller 1 B.\nEnter: move it here · Esc: cancel", try h.promptText());
+    _ = h.pad(.start);
+    try testing.expectEqualStrings("Options reserved as Pause (Global)", h.msg());
+    _ = h.named(.escape);
+
+    h.openGlobal();
+    h.selectFunction(.mute);
+    _ = h.named(.enter);
+    _ = h.pad(.east);
+    try testing.expectEqualStrings("○ no longer presses A in games", h.msg());
+    h.screen.setGamepad(0, null);
+    _ = h.named(.enter);
+    _ = h.pad(.west);
+    try testing.expectEqualStrings("West no longer presses Y in games", h.msg());
 }

@@ -53,6 +53,7 @@ pub fn init(h: *Host, gpa: Allocator, io: Io, store: Store, screen_cfg: Screen.C
         .out = .init(gpa),
     };
     h.screen = .init(screen_cfg, &h.store);
+    h.screen.label_style = if (frame.icons == .ascii) .words else .symbols;
     h.pinned.pin();
 }
 
@@ -107,7 +108,7 @@ pub fn padPressed(h: *Host, port: ?u8, i: Input) Outcome {
 }
 
 pub fn setGamepad(h: *Host, port: u8, identity: ?Ports.Identity) void {
-    h.screen.gamepads[port] = identity;
+    h.screen.setGamepad(port, identity);
 }
 
 pub fn resize(h: *Host, cols: u32, rows: u32) void {

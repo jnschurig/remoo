@@ -14,6 +14,8 @@ pub const alert_style = "\x1b[97;41m";
 pub const warning_fg = "\x1b[38;5;203m";
 pub const caution_fg = "\x1b[38;5;221m";
 pub const info_fg = "\x1b[38;5;75m";
+pub const green_fg = "\x1b[38;5;114m";
+pub const pink_fg = "\x1b[38;5;212m";
 pub const default_fg = "\x1b[39m";
 
 pub fn cup(w: *std.Io.Writer, row: u32, col: u32) !void {

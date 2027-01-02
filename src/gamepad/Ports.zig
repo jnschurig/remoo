@@ -1,5 +1,6 @@
 const std = @import("std");
 const max_controllers = @import("../controls/map.zig").max_controllers;
+const Labels = @import("labels.zig").Labels;
 
 const Ports = @This();
 
@@ -15,12 +16,14 @@ pub const Identity = struct {
     product: u16,
     name: Text(128),
     serial: ?Text(64),
+    labels: Labels,
 
     pub const Fields = struct {
         name: []const u8,
         vendor: u16 = 0,
         product: u16 = 0,
         serial: ?[]const u8 = null,
+        labels: Labels = .positions,
     };
 
     pub fn init(f: Fields) Identity {
@@ -30,6 +33,7 @@ pub const Identity = struct {
             .product = f.product,
             .name = .init(f.name),
             .serial = if (serial.len > 0) .init(serial) else null,
+            .labels = f.labels,
         };
     }
 
