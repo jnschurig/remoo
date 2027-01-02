@@ -1521,7 +1521,7 @@ test "attach: detaching and attaching again keep the frame, pause, speed and mod
     try testing.expectEqual(2, stopped.speed);
 
     var a: Attached = try .run(&in, &id, quiet, &.{
-        .{ .bytes = Keys.typed('i'), .out = "TUI" },
+        .{ .bytes = Keys.typed('i'), .log = first_picture, .out = "TUI" },
         .{ .bytes = Keys.space, .out = "GAME" },
         .{ .bytes = Keys.typed('q'), .out = menu_shown },
         .{ .bytes = Keys.typed('x'), .out = session_menu_shown },

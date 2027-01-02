@@ -114,11 +114,15 @@ pub fn expectNone(in: *const Instances) !void {
 }
 
 pub fn waitForNone(in: *const Instances) !void {
-    const d: wait.Deadline = .start(testing.io, "every instance to be gone");
+    return in.waitForCount(0, "every instance to be gone");
+}
+
+pub fn waitForCount(in: *const Instances, n: usize, what: []const u8) !void {
+    const d: wait.Deadline = .start(testing.io, what);
     while (true) {
         var l = try in.list();
         defer l.deinit();
-        if (l.entries.len == 0) return;
+        if (l.entries.len == n) return;
         try d.tick();
     }
 }

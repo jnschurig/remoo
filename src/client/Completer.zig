@@ -855,6 +855,7 @@ test "sessions are listed once '@' is typed, the one shown first, and narrowed a
     try testing.expectEqual(null, r.p.offers);
 
     try in.expectRun(&.{ "kill", "bot-1" }, 0, "killed at frame 0\n", "");
+    try in.waitForCount(2, "the killed session to be gone");
     r.p.close();
     r.p.open();
     try r.typed("kill @bot-");
