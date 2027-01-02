@@ -177,8 +177,7 @@ test "gamepads: bad lines in gamecontrollerdb.txt are told" {
     const config = try testing.allocator.printSentinel("{s}/config.lua", .{Io.Dir.path.dirname(in.path).?}, 0);
     defer testing.allocator.free(config);
     var a = try attach(&pads, quiet ++ [_][:0]const u8{ "--config", config }, &([_]pty.Step{
-        .{ .bytes = "", .out = "gamecontrollerdb.txt: 1 bad line" },
-        .{ .bytes = "", .log = Attached.first_picture },
+        .{ .bytes = "", .log = Attached.first_picture, .out = "gamecontrollerdb.txt: 1 bad line" },
     } ++ then_quit));
     defer a.deinit();
     try a.r.expectExit(0);
